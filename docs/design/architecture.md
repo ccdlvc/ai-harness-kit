@@ -144,6 +144,53 @@ capture   hooks: session stop, review finding, verify failure, user correction
   → decay       unused for N months, or referenced symbols removed (code graph) → archived
 ```
 
+Experience record (illustrative):
+
+```toml
+id = "exp-0001-token-context-mapping"
+type = "failure"                      # episodic | failure
+trigger = "token valid locally, rejected by downstream gateway"
+symbols = ["AuthForwarder.forward"]   # anchors to code; used for staleness
+domain = "authentication"
+reuse_scope = "project"               # feature | project | stack | org
+confidence = "verified"               # candidate | verified | proven
+evidence = ["verify/run-4/result.json", "commit:abc123"]
+attempts_failed = ["refresh access token", "increase timeout"]
+root_cause = "wrong tenant context mapping before forwarding"
+resolution = "validate context keys before forwarding; add contract test"
+use_count = 0
+last_used = 2026-12-01
+supersedes = []
+```
+
+Capture sources, preferring events that already carry evidence:
+
+| Source | Automatic | Evidence |
+|---|---|---|
+| verify fail → pass within a feature | yes | both `result.json` files and the diff between them |
+| review finding resolved | yes | finding + fixing commit |
+| user overrides a judge decision | yes (ledger) | user's reason |
+| post-release incident | semi | APM link |
+| session stop: agent summarizes lessons | candidate only | none → expires unless evidence is added |
+
+Pollution guards:
+
+1. **No evidence, no memory.** Candidates without machine-checkable evidence expire when the feature closes.
+2. **Judge checks:** reusable beyond this task, specific and actionable, no contradiction with official knowledge (a contradiction becomes an owner question, not a memory).
+3. **Merge, don't duplicate:** the three nearest records are compared; the same lesson increments `use_count` and appends evidence.
+4. **Batch approval** during the release-stage harvest, one review screen, no interruptions while coding.
+5. **Least scope:** default `project`; `stack`/`org` only after the same lesson appears in two or more projects.
+
+Retrieval rules: experience is always labeled with confidence and evidence age
+and never overrides official knowledge; records whose anchored symbols are gone
+are excluded as stale; use followed by success raises the score, two "wrong"
+marks archive it.
+
+Storage: candidate and verified records live in the user's directory
+(`~/.ai-harness/experience/<scope>/`). Records that reach `proven` (reused
+successfully at least twice) are proposed into `<repo>/docs/experience/` through
+a PR, so the team shares only mature experience.
+
 ## 5. Knowledge
 
 | Tool | Answers | Stages |
