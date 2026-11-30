@@ -1,0 +1,9 @@
+# Impact analysis — PROJ-1
+## Affected Components
+`receipts.receipt_total` (AC-1), `receipts.render_receipt` (AC-2).
+## Consumers
+None outside the module.
+## Tests
+`tests/test_receipts.py`: one test per AC.
+## Risks
+Float amounts would lose precision; integers only.

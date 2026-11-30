@@ -1,0 +1,25 @@
+{
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "harness hook session-start", "timeout": 15 }] }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "harness hook prompt-submit", "timeout": 15 }] }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [{ "type": "command", "command": "harness hook pre-tool", "timeout": 30 }]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash|Edit|Write|MultiEdit",
+        "hooks": [{ "type": "command", "command": "harness hook post-tool", "timeout": 15 }]
+      }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "harness hook stop", "timeout": 30 }] }
+    ]
+  }
+}

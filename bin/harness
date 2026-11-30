@@ -1,0 +1,17 @@
+#!/bin/sh
+# Launcher: find Python >= 3.11 and run the kit's CLI. Symlinked into ~/.local/bin by install.sh.
+set -e
+SELF="$0"
+while [ -L "$SELF" ]; do
+  LINK=$(readlink "$SELF")
+  case "$LINK" in /*) SELF="$LINK" ;; *) SELF="$(dirname "$SELF")/$LINK" ;; esac
+done
+KIT="$(cd "$(dirname "$SELF")/.." && pwd)"
+for PY in "${AI_HARNESS_PYTHON:-}" python3.13 python3.12 python3.11 python3; do
+  [ -n "$PY" ] || continue
+  if command -v "$PY" >/dev/null 2>&1 && "$PY" -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
+    PYTHONPATH="$KIT${PYTHONPATH:+:$PYTHONPATH}" exec "$PY" -m aiharness "$@"
+  fi
+done
+echo "harness: Python >= 3.11 is required (set AI_HARNESS_PYTHON to its path)" >&2
+exit 1

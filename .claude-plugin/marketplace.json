@@ -1,0 +1,11 @@
+{
+  "name": "ai-harness-kit",
+  "owner": { "name": "ai-harness-kit contributors" },
+  "plugins": [
+    {
+      "name": "ai-harness",
+      "source": "./plugin",
+      "description": "Spec-driven, test-driven harness: SDD stages, TDD evidence, review roles, judge gate, scoped knowledge, experience memory."
+    }
+  ]
+}

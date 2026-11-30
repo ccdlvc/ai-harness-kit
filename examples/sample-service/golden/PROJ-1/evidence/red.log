@@ -1,0 +1,2 @@
+FAILED (errors=2)
+ImportError: cannot import name receipt_total
