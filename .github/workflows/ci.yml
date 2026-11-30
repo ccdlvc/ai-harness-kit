@@ -1,0 +1,36 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Configure git
+        run: git config --global user.email ci@example.com && git config --global user.name ci
+      - name: Unit, integration and golden replay tests
+        run: PYTHONPATH=.:tests python -m unittest discover -s tests -v
+      - name: Parse every TOML and JSON file
+        run: |
+          python - <<'PY'
+          import json, pathlib, tomllib
+          for p in pathlib.Path(".").rglob("*.toml"):
+              tomllib.loads(p.read_text())
+          for p in pathlib.Path(".").rglob("*.json"):
+              json.loads(p.read_text())
+          print("ok")
+          PY
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

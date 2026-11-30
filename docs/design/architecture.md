@@ -28,7 +28,7 @@ Later layers override earlier ones. Only the kit is public.
 | **Kit** | this repo | public | CLI, stage engine, judge interface, knowledge adapters, Claude Code plugin, generic profiles, synthetic examples |
 | **Org pack** (optional) | separate private repo | private to an organization | knowledge sources, ticket system, compliance rules, shared conventions, observability, notify channel, extra agents |
 | **Project overlay** | `<repo>/.harness/` | committed to the project repo | profile, matrix, layers, roles, invariants |
-| **User config** | `~/.config/ai-harness/config.toml` | the user's machine | org pack location, local paths, judge backend, secret env-var names |
+| **User config** | `~/.ai-harness/config.toml` | the user's machine | org pack location, local paths, judge backend, secret env-var names |
 
 Rules:
 
@@ -530,8 +530,8 @@ harness doctor
 
 | Component | Requires | `harness install <x>` does | Runtime |
 |---|---|---|---|
-| `rag` ([mcp-local-rag](https://www.npmjs.com/package/mcp-local-rag)) | Node ≥ 18 | install a pinned version, pre-fetch the embedding model to `~/.cache/ai-harness/models`, create `~/.local/share/ai-harness/rag/`, render `.mcp.json` entries | stdio MCP, started by the agent |
-| `kev` ([jaredpalmer/kev](https://github.com/jaredpalmer/kev), Apache-2.0) | uv, Python 3.12–3.13; Apple Silicon (MLX) or CUDA GPU | clone at a pinned tag into `~/.local/share/ai-harness/kev`, `uv sync --extra serve`, pick model size from RAM/GPU, verify weight checksums | `harness jev up\|down\|status` → HTTP `127.0.0.1:8009` |
+| `rag` ([mcp-local-rag](https://www.npmjs.com/package/mcp-local-rag)) | Node ≥ 18 | install a pinned version, pre-fetch the embedding model to `~/.ai-harness/cache/models`, create `~/.ai-harness/rag/`, render `.mcp.json` entries | stdio MCP, started by the agent |
+| `kev` ([jaredpalmer/kev](https://github.com/jaredpalmer/kev), Apache-2.0) | uv, Python 3.12–3.13; Apple Silicon (MLX) or CUDA GPU | clone at a pinned tag into `~/.ai-harness/kev`, `uv sync --extra serve`, pick model size from RAM/GPU, verify weight checksums | `harness jev up\|down\|status` → HTTP `127.0.0.1:8009` |
 | `graph` ([graphify](https://github.com/Graphify-Labs/graphify), PyPI `graphifyy`) — **installed by default** | Python, uv | `uv tool install graphifyy==<pinned>`, `graphify install --platform claude` (or the user's agent), build the first index of the repo on `harness init` | CLI (`query`, `explain`, `path`, `section`, `merge-graphs`) + post-edit `graphify update .` hook |
 
 Graphify is the default index and search tool for code **and** documents: it

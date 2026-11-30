@@ -1,0 +1,40 @@
+# Example org pack (keep the real one in a PRIVATE repository).
+# Register it on each machine: harness org add <git-url-or-path> --name example-org
+version = 1
+name = "example-org"
+model_provider = "anthropic"
+
+[ticket]
+system = "jira"
+pattern = 'PROJ-\d+'
+
+[intake]
+jira_url_env = "HARNESS_TRACKER_URL"
+
+[knowledge.wiki]
+type = "confluence"
+site = "https://example.atlassian.net"
+spaces = ["ENG"]
+keywords = ["payments", "orders"]
+
+[knowledge.freshness_days]
+company = 90
+
+[compliance]
+sensitive_domain = true             # security-reviewer always runs
+sensitive_fields_file = "compliance/sensitive-fields.md"
+external_notify = "metadata-only"
+
+[egress]                            # which classifications may reach which model provider
+public = ["*"]
+internal = ["anthropic"]
+confidential = []
+secret = []
+
+[observability]
+apm = "datadog"
+site = "datadoghq.com"
+
+[notify]
+type = "slack"
+webhook_env = "HARNESS_SLACK_WEBHOOK"

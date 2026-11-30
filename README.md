@@ -1,0 +1,131 @@
+# ai-harness-kit
+
+A clone-and-run harness that makes coding agents follow **spec-driven, test-driven** delivery in any
+repository, for any feature:
+
+```
+biz-spec → epic → story → impact → hld → technical-solution → contract
+   ══ gate: upstream recorded, nothing stale, no blocking question ══
+implementation (RED → GREEN → refactor) → review (code · architecture · security) → verification → release
+```
+
+Every stage produces an artifact, every transition is checked, every decision is recorded. The CLI holds
+the state; the agent (Claude Code, or any agent that reads `AGENTS.md`) does the thinking.
+
+- **Zero runtime dependencies** — Python ≥ 3.11 standard library, git.
+- **Degrades, never breaks** — missing components lower the tier; an unavailable judge means "ask the human".
+- **Organization-neutral** — company specifics live in a private *org pack*, not in this repository.
+
+## Quick start
+
+```bash
+git clone https://github.com/<owner>/ai-harness-kit ~/ai-harness-kit
+~/ai-harness-kit/install.sh                  # CLI, Claude Code plugin, graphify, user config, doctor
+~/ai-harness-kit/install.sh --with rag,kev   # optional: local RAG and the local Kev judge
+
+cd ~/code/my-service
+harness init            # detect stack → draft .harness/_proposal/ → review → harness init --accept
+harness feature-init PROJ-123 --title "Receipt total" \
+  --from https://example.atlassian.net/browse/PROJ-123 \
+  --from https://example.atlassian.net/wiki/spaces/ENG/pages/1001
+harness status          # stage table, open questions, next action
+```
+
+In Claude Code: `/feature PROJ-123 <links>` runs the whole flow with the `sdd-harness` skill.
+
+## Concepts
+
+| Concept | What it is |
+|---|---|
+| **Stages** | The workflow as data (`core/stages.toml`): artifact, required sections, exit checks, judge checks, retrieval scopes. Override per project with `[[stage_overrides]]`. |
+| **Intake** | Business spec, epic and story are *imported* from tracker/wiki links (Jira, Confluence, GitHub, URL, file, paste), snapshotted with their revision. A changed revision makes the stage and everything after it stale. |
+| **Checkpoint** | `harness record` stores checksums of artifacts and pinned sources; changed pins mark the stage and its downstream stages stale. Open questions block only the stages they affect. |
+| **Roles** | analyst (author mode only), architect, layer engineers (rendered per repo), code-, architecture-, security-reviewer, qa-verifier. |
+| **Judge** | One interface (`rank`, `verify`, `evaluate`, `gate`) with backends `kev` (local calibrated model), `llm` (small model as judge) and `none` (the user decides). Every call goes to a training-ready decision ledger. |
+| **Knowledge** | Scopes `company`, `project`, `cross`, `engineering`, `experience` as directories; metadata in front matter; search via mcp-local-rag or a built-in keyword engine; status, egress and freshness filters. |
+| **Context router** | Stage × task type × signals → a budgeted pack of pointers (L1); bodies on demand (L2); a short session primer (L0). Hooks inject pointers only when a signal appears (stack trace, failing test, known symbol, ticket link). |
+| **Experience** | Evidence-backed lessons (failures, fixes) with pollution guards: no evidence → no memory, judge checks, dedupe, least scope, decay. Proven lessons are proposed to the team via PR. |
+| **Feedback** | Corrections (including human rework of agent code) are clustered into rule, skill and guardrail proposals. Agents propose; people decide. |
+| **Hooks** | Gate risky commands, protect policy files, keep engineers inside their layer, refresh the code graph, notify. |
+
+## Configuration layers
+
+| Layer | Where | Holds |
+|---|---|---|
+| Kit | this repository | engine, defaults, generic profiles (`generic`, `python`, `node-ts`, `spring-gradle`), plugin |
+| Org pack (optional, private) | its own repository, `harness org add <git-url> --name <org>` | wiki/tracker, compliance, egress policy, notification, extra profiles — see `examples/org-pack/` |
+| Project | `<repo>/.harness/harness.toml` (committed) | profile, `extends`, layers, matrix, verify suites, stage overrides |
+| User | `~/.ai-harness/config.toml` | org packs, `[override.*]` (judge backend, proposal page, notify) — env var *names* only, never secrets |
+
+```toml
+# .harness/harness.toml
+version = 1
+profile = "spring-gradle"
+org = "none"
+extends = ["stack/spring-gradle"]
+
+[matrix]
+tenant = ["tenant-a", "tenant-b"]
+
+[layers.api]
+paths = ["**/controller/**", "**/dto/**"]
+
+[verify]
+suites = ["build", "check", "component:${matrix.tenant}"]
+[verify.commands]
+component = "./gradlew cucumber -Ptenant=${tenant}"
+```
+
+Generated files (`.claude/agents/*-engineer.md`, the `AGENTS.md` block, `.mcp.json`, `.gitignore` entries)
+are rendered from config: edit `harness.toml`, then `harness render`.
+
+## Commands
+
+```
+harness init [--profile P] [--yes] | --accept     harness render [--dry-run]     harness doctor
+harness feature-init <ID> [--size small] [--from URL]…    harness status|resume [ID]    harness use <ID>
+harness intake [ID] --from URL | --paste STAGE | --refresh
+harness artifact <ID> <stage>    harness record [ID] --stage S [--confirm]    harness check [ID] --before S
+harness question add|resolve|assume [ID] --text … [--owner …] [--affects a,b] [--qid Q1]
+harness context prepare "<task>" [--stage S] [--task-type T] | expand <item> | l0
+harness knowledge search "<q>" [--scope …] | link | harvest [ID] | publish [ID]
+harness memory capture|promote|recall|mark|decay|propose …
+harness feedback review [--scope …] | decide <pid> accept|reject | scan-rework
+harness verify [ID] [--suite …]      # exit 0 pass · 1 fail · 2 blocked
+harness install rag|kev|graph [--dry-run]    harness jev up|down|status    harness org add <src> --name N
+harness notify flush|test    harness eval report|run|baseline    harness judge gate|rank …
+harness hook <event>    harness mcp
+```
+
+## Optional components
+
+| Component | Needs | Gives |
+|---|---|---|
+| `graph` — [graphify](https://github.com/Graphify-Labs/graphify) (installed by default) | uv | code and document graph: `graphify query / explain / path`, cross-repo `merge-graphs` |
+| `rag` — [mcp-local-rag](https://www.npmjs.com/package/mcp-local-rag) | Node ≥ 18 | semantic + keyword search over the knowledge scopes |
+| `kev` — [Kev](https://github.com/jaredpalmer/kev) (Apache-2.0) | uv, Apple Silicon or CUDA GPU | local calibrated judge on `127.0.0.1:8009`; model size picked from RAM (`0.8b` / `4b`) |
+
+Versions are pinned in `core/versions.toml`. Without `kev`, set `ANTHROPIC_API_KEY` for the `llm` judge, or
+work with `none` (every judged decision is asked).
+
+## Security and data egress
+
+"Local RAG" does not mean data stays local: retrieved context goes to the model provider. Each knowledge
+file can carry a `classification`; the org pack's `[egress]` table lists which classifications may reach
+which provider, and anything else is dropped from context. Wiki proposals and notifications are redacted
+(secrets, tokens, e-mail addresses, org-defined sensitive fields); notifications carry metadata only.
+Production tools are read-only by default.
+
+## Development
+
+```bash
+PYTHONPATH=.:tests python3 -m unittest discover -s tests     # unit, integration and golden replay
+```
+
+`examples/sample-service` is a synthetic repository; `tests/test_golden.py` drives it through every stage
+with the real CLI. Design notes: `docs/design/architecture.md`.
+
+## License
+
+Apache-2.0. Kev, graphify and mcp-local-rag are separate projects under their own licenses; this kit
+installs them on request and does not vendor them.

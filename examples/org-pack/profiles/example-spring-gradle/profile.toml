@@ -1,0 +1,6 @@
+# An org-specific stack: extends the kit's spring-gradle profile with company conventions.
+# Use it from a project with: extends = ["stack/spring-gradle", "stack/example-spring-gradle"]
+name = "example-spring-gradle"
+
+[verify]
+blocked_patterns = ["Cannot connect to the Docker daemon", "401 Unauthorized", "Could not resolve all files"]
