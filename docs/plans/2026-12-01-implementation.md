@@ -31,3 +31,14 @@ the design's recommended options.
 | 14 | `hooks`, `mcp_server` | Claude Code hook entrypoints, stdio MCP server | hook JSON contracts, MCP handshake |
 | 15 | plugin, profiles, templates | skills, 7 role agents, hooks.json, marketplace; spring-gradle / python / node-ts / generic | parse all TOML/JSON |
 | 16 | sample, CI, README, LICENSE, install.sh | golden replay, GitHub Actions, docs | golden replay |
+
+## Status (2026-12-01)
+
+All 16 tasks implemented; `PYTHONPATH=.:tests python3 -m unittest discover -s tests` green, including the
+golden replay. Smoke-tested read-only on a real Spring/Gradle repo (profile detected, tier
+core+knowledge+judge) and against a live Kev server (gate → ask_user/block, rank).
+
+Deliberately not done (needs the user):
+- No `git push`, no GitHub repository, no real install into `~/.local/bin` or Claude Code.
+- No migration of an existing hand-made harness (design §9.1) — it removes files, so it waits for review.
+- The upstream `harness` meta-skill was not vendored: `harness-init` covers its role for now.
