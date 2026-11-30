@@ -1,0 +1,26 @@
+# Context recipes per task type. Shares are percentages of [context].budget_tokens
+# (rules / rag / code / experience / reserve). Starting values; tune with `harness eval report`.
+
+[recipes.implement]
+scopes = ["project", "engineering"]
+shares = { rules = 20, rag = 15, code = 40, experience = 5, reserve = 20 }
+
+[recipes.debug]
+scopes = ["project"]
+shares = { rules = 15, rag = 5, code = 30, experience = 30, reserve = 20 }
+
+[recipes.discovery]
+scopes = ["company", "cross", "project"]
+shares = { rules = 10, rag = 50, code = 15, experience = 5, reserve = 20 }
+
+[recipes.refactor]
+scopes = ["engineering", "project"]
+shares = { rules = 20, rag = 5, code = 50, experience = 5, reserve = 20 }
+
+[recipes.review]
+scopes = ["engineering", "project"]
+shares = { rules = 20, rag = 10, code = 40, experience = 10, reserve = 20 }
+
+[recipes.docs]
+scopes = ["company", "project"]
+shares = { rules = 10, rag = 45, code = 25, experience = 0, reserve = 20 }

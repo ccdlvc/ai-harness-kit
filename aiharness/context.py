@@ -1,0 +1,173 @@
+"""Context router (design §5.2): which sources, when, within a token budget.
+
+L0 at session start, L1 pointers at stage start or on a detected signal, L2 bodies on demand.
+"""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from . import config, experience, feature, graph
+from . import stages as stages_mod
+from .knowledge import search as ksearch
+from .util import append_jsonl, estimate_tokens, kit_root, load_toml, now_iso, read_json, read_jsonl, write_json
+
+POINTER_TOKENS = 60
+STACK = re.compile(r"Traceback \(most recent call last\)|^\s+at [\w.$]+\([\w.]*:\d+\)|Exception in thread|^panic:", re.M)
+FAILING = re.compile(r"\bFAIL(ED)?\b|AssertionError|Tests? failed|BUILD FAILED|\d+ failing")
+SYMBOL = re.compile(r"\b[A-Z][a-z0-9]+[A-Z]\w*(?:[.#][a-z_]\w*)?\b|\b[A-Z]\w+[.#][a-z_]\w*\b")
+LINK = re.compile(r"https?://\S+/(?:browse|pages|issues)/\S+")
+DIFF = re.compile(r"^diff --git|^@@ -\d", re.M)
+KEYWORDS = [("refactor", re.compile(r"\b(refactor|rename|extract|restructure)\b", re.I)),
+            ("review", re.compile(r"\b(review|audit)\b", re.I)),
+            ("docs", re.compile(r"\b(document|readme|docs?)\b", re.I)),
+            ("discovery", re.compile(r"\b(why|how does|where is|investigate|explain|impact)\b", re.I))]
+
+
+def detect_signals(text: str) -> dict:
+    return {"stack_trace": bool(STACK.search(text)), "failing_test": bool(FAILING.search(text)),
+            "symbols": list(dict.fromkeys(SYMBOL.findall(text)))[:5], "links": LINK.findall(text)[:3],
+            "diff": bool(DIFF.search(text))}
+
+
+def task_type(cfg: dict, explicit: str | None = None, stage: str | None = None, prompt: str | None = None) -> str:
+    if explicit:
+        return explicit
+    if stage:
+        return stages_mod.get(stages_mod.load(cfg), stage).get("task_type", "implement")
+    if prompt:
+        sig = detect_signals(prompt)
+        if sig["stack_trace"] or sig["failing_test"]:
+            return "debug"
+        if sig["diff"]:
+            return "review"
+        for name, pattern in KEYWORDS:
+            if pattern.search(prompt):
+                return name
+    return "implement"
+
+
+def _store(repo: Path) -> Path:
+    return repo / ".harness" / "context"
+
+
+def _log(repo: Path, **entry) -> None:
+    append_jsonl(_store(repo) / "log.jsonl", {"at": now_iso(), **entry})
+
+
+def _rules(repo: Path, cfg: dict) -> list[dict]:
+    items = []
+    inv = repo / cfg.get("invariants_file", ".harness/invariants.md")
+    if inv.is_file():
+        text = inv.read_text()
+        first = next((l.strip("-# ") for l in text.splitlines() if l.strip("-# ").strip()), "invariants")
+        items.append({"id": "rules:invariants", "source": "rules", "title": "Project invariants",
+                      "summary": first[:160], "score": 1.0, "full": text})
+    return items
+
+
+def _rag(repo: Path, cfg: dict, query: str, scopes: list[str], n: int) -> list[dict]:
+    hits = ksearch.verify(cfg, query, ksearch.search(repo, cfg, query, scopes, top=n))
+    return [{"id": f"rag:{h['id']}", "source": "rag", "title": h.get("title", ""),
+             "summary": " ".join(h["text"].split())[:160], "score": h.get("relevance") or h.get("score", 0),
+             "full": h["text"], "ref": h["ref"], "note": "unverified" if h["verdict"] == "unverified" else ""}
+            for h in hits][:n]
+
+
+def _code(repo: Path, query: str, n: int) -> list[dict]:
+    items = []
+    out = graph.query(repo, query)
+    if out:
+        items.append({"id": "graph:query", "source": "code", "title": "code graph",
+                      "summary": " ".join(out.split())[:160], "score": 0.8, "full": out})
+    for sym in detect_signals(query)["symbols"]:
+        exp = graph.explain(repo, sym)
+        if exp:
+            items.append({"id": f"graph:{sym}", "source": "code", "title": sym,
+                          "summary": " ".join(exp.split())[:160], "score": 0.7, "full": exp})
+    return items[:n]
+
+
+def _experience(repo: Path, query: str, n: int) -> list[dict]:
+    return [{"id": f"exp:{h['id']}", "source": "experience", "title": h["meta"].get("type", ""),
+             "summary": h["summary"][:160], "score": h["score"], "full": h["full"],
+             "note": h["meta"].get("confidence", "")} for h in experience.recall(repo, query, top=n)]
+
+
+def prepare(repo: Path, query: str, stage: str | None = None, task_type_: str | None = None,
+            feature_id: str | None = None, budget: int | None = None, **kw) -> dict:
+    cfg = config.load(repo)
+    ttype = task_type(cfg, explicit=task_type_ or kw.get("task_type"), stage=stage, prompt=query)
+    recipe = load_toml(kit_root() / "core" / "context.toml")["recipes"][ttype]
+    recipe = {**recipe, **cfg.get("context", {}).get("recipes", {}).get(ttype, {})}
+    budget = budget or cfg.get("context", {}).get("budget_tokens", 8000)
+    top = cfg.get("context", {}).get("top_per_source", 5)
+    cap = {k: max(1, min(top, int(budget * v / 100) // POINTER_TOKENS)) for k, v in recipe["shares"].items()}
+    scopes = recipe["scopes"]
+    if stage:
+        scopes = stages_mod.get(stages_mod.load(cfg), stage).get("retrieval", {}).get("scopes", scopes)
+    fid = feature_id or kw.get("feature") or feature.active(repo)
+    rag_items = _rag(repo, cfg, query, scopes, cap["rag"]) if recipe["shares"]["rag"] else []
+    items = (_rules(repo, cfg)[: cap["rules"]] + rag_items + _code(repo, query, cap["code"])
+             + (_experience(repo, query, cap["experience"]) if recipe["shares"]["experience"] else []))
+    lines, used, kept = [f"Context ({ttype}) — expand with: harness context expand <id>"], 0, []
+    used = estimate_tokens(lines[0])
+    for item in items:
+        note = f" [{item['note']}]" if item.get("note") else ""
+        line = f"- {item['id']} — {item['title']}: {item['summary']}{note}"
+        if used + estimate_tokens(line) > budget:
+            break
+        lines.append(line)
+        used += estimate_tokens(line)
+        kept.append(item)
+    write_json(_store(repo) / "pack.json", {i["id"]: {"source": i["source"], "full": i["full"],
+                                                      "ref": i.get("ref")} for i in kept})
+    _log(repo, kind="pack", feature=fid, stage=stage, task_type=ttype, query=query[:200],
+         injected=[i["id"] for i in kept], tokens=used)
+    if recipe["shares"]["rag"] and not rag_items and ttype in ("discovery", "docs"):
+        _log(repo, kind="gap", feature=fid, stage=stage, query=query[:200], scopes=scopes)
+    return {"task_type": ttype, "items": kept, "tokens": used, "text": "\n".join(lines)}
+
+
+def expand(repo: Path, item_id: str) -> str:
+    pack = read_json(_store(repo) / "pack.json", {})
+    if item_id not in pack:
+        raise KeyError(f"{item_id} is not in the last context pack; run: harness context prepare")
+    _log(repo, kind="expand", id=item_id)
+    return pack[item_id]["full"]
+
+
+def signal_pointers(repo: Path, text: str) -> str:
+    sig = detect_signals(text)
+    if not (sig["stack_trace"] or sig["failing_test"] or sig["symbols"] or sig["links"] or sig["diff"]):
+        return ""
+    cfg = config.load(repo)
+    limit = cfg.get("context", {}).get("signal_max_tokens", 300)
+    pack = prepare(repo, text[:400], budget=limit)
+    return pack["text"][: limit * 4] if len(pack["items"]) else ""
+
+
+def l0(repo: Path) -> str:
+    cfg = config.load(repo)
+    limit = cfg.get("context", {}).get("l0_max_tokens", 1500) * 4
+    parts = ["## Harness"]
+    inv = repo / cfg.get("invariants_file", ".harness/invariants.md")
+    if inv.is_file():
+        parts.append("Invariants:\n" + "\n".join(inv.read_text().splitlines()[:12]))
+    fid = feature.active(repo)
+    if fid:
+        try:
+            state = feature.load(repo, fid)
+            parts.append(f"Active feature {fid} — {state['title']} (stage: {state['stage']})")
+            parts.append("Next: " + feature.next_action(repo, fid))
+        except feature.FeatureError:
+            pass
+    parts.append("Tools: harness context prepare|expand · harness status · graphify query")
+    return "\n".join(parts)[:limit]
+
+
+def precision(repo: Path) -> float | None:
+    log = read_jsonl(_store(repo) / "log.jsonl")
+    injected = sum(len(e.get("injected", [])) for e in log if e.get("kind") == "pack")
+    expanded = len({e["id"] for e in log if e.get("kind") == "expand"})
+    return round(expanded / injected, 3) if injected else None
