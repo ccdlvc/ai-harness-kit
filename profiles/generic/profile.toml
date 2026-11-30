@@ -1,0 +1,19 @@
+# Fallback profile when no stack is detected. Edit verify commands in .harness/harness.toml.
+name = "generic"
+
+[detect]
+files = []
+
+[verify]
+suites = ["test"]
+[verify.commands]
+test = "make test"
+
+[layers.code]
+paths = ["src/**", "lib/**"]
+agent = "code-engineer"
+description = "Application code"
+[layers.test]
+paths = ["tests/**", "test/**"]
+agent = "test-engineer"
+description = "Automated tests"

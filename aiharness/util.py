@@ -1,0 +1,132 @@
+"""Small stdlib helpers shared by every module."""
+from __future__ import annotations
+
+import datetime as _dt
+import hashlib
+import json
+import os
+import re
+import subprocess
+import tempfile
+import tomllib
+from pathlib import Path
+from typing import Any, Iterable
+
+SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$")
+
+
+def kit_root() -> Path:
+    return Path(__file__).resolve().parent.parent
+
+
+def harness_home() -> Path:
+    return Path(os.environ.get("AI_HARNESS_HOME", Path.home() / ".ai-harness")).expanduser()
+
+
+def load_toml(path: Path) -> dict:
+    if not path.is_file():
+        return {}
+    with path.open("rb") as handle:
+        return tomllib.load(handle)
+
+
+def deep_merge(*layers: dict) -> dict:
+    """Merge tables recursively; later layers win; lists are replaced. Inputs are not mutated."""
+    result: dict = {}
+    for layer in layers:
+        for key, value in layer.items():
+            if isinstance(value, dict) and isinstance(result.get(key), dict):
+                result[key] = deep_merge(result[key], value)
+            elif isinstance(value, dict):
+                result[key] = deep_merge(value)
+            else:
+                result[key] = list(value) if isinstance(value, list) else value
+    return result
+
+
+def sha256_file(path: Path) -> str | None:
+    if not path.is_file():
+        return None
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def sha256_text(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def now_iso() -> str:
+    return _dt.datetime.now(_dt.timezone.utc).replace(microsecond=0).isoformat()
+
+
+def today() -> _dt.date:
+    return _dt.date.today()
+
+
+def git(repo: Path, *args: str) -> str | None:
+    result = subprocess.run(["git", "-C", str(repo), *args], text=True, capture_output=True, check=False)
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def repo_root(start: Path) -> Path:
+    top = git(start, "rev-parse", "--show-toplevel")
+    return Path(top) if top else start.resolve()
+
+
+def read_json(path: Path, default: Any = None) -> Any:
+    if not path.is_file():
+        return default
+    return json.loads(path.read_text())
+
+
+def write_json(path: Path, data: Any) -> None:
+    """Atomic write so an interrupted run never leaves a half-written state file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    with os.fdopen(fd, "w") as handle:
+        handle.write(json.dumps(data, ensure_ascii=False, indent=2, default=str) + "\n")
+    os.replace(tmp, path)
+
+
+def append_jsonl(path: Path, obj: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as handle:
+        handle.write(json.dumps(obj, ensure_ascii=False, default=str) + "\n")
+
+
+def read_jsonl(path: Path) -> list[dict]:
+    if not path.is_file():
+        return []
+    out = []
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if line:
+            try:
+                out.append(json.loads(line))
+            except json.JSONDecodeError:
+                continue  # a torn last line from a crash must not break readers
+    return out
+
+
+def estimate_tokens(text: str) -> int:
+    return len(text) // 4
+
+
+def words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9_]{3,}", text.lower())}
+
+
+def jaccard(a: str, b: str) -> float:
+    wa, wb = words(a), words(b)
+    if not wa or not wb:
+        return 0.0
+    return len(wa & wb) / len(wa | wb)
+
+
+def safe_id(value: str, what: str = "id") -> str:
+    if not SAFE_ID.match(value or ""):
+        raise ValueError(f"invalid {what}: {value!r} (letters, digits, . _ - only)")
+    return value
+
+
+def first(items: Iterable, default: Any = None) -> Any:
+    return next(iter(items), default)

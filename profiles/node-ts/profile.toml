@@ -1,0 +1,23 @@
+name = "node-ts"
+
+[detect]
+files = ["package.json", "tsconfig.json"]
+
+[verify]
+suites = ["build", "unit"]
+[verify.commands]
+build = "npm run build --if-present"
+unit = "npm test --silent"
+
+[layers.api]
+paths = ["src/**/routes/**", "src/**/controllers/**", "src/**/api/**"]
+agent = "api-engineer"
+description = "HTTP handlers and request validation"
+[layers.domain]
+paths = ["src/**/services/**", "src/**/domain/**", "src/**/lib/**"]
+agent = "domain-engineer"
+description = "Business logic"
+[layers.test]
+paths = ["test/**", "tests/**", "**/*.test.ts", "**/*.spec.ts"]
+agent = "test-engineer"
+description = "Unit and integration tests"

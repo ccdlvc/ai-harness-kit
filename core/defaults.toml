@@ -1,0 +1,103 @@
+# Kit defaults. Every layer (stack profile, org pack, project, user override) may override.
+version = 1
+org = "none"
+language = "en"
+invariants_file = ".harness/invariants.md"
+
+[judge]
+backend = "auto"                     # auto | kev | llm | none
+[judge.kev]
+url = "http://127.0.0.1:8009"
+model = "kev-latest"
+[judge.llm]
+model = "claude-haiku-5-5"
+api_key_env = "ANTHROPIC_API_KEY"
+url = "https://api.anthropic.com/v1/messages"
+# Scores from different backends are not on the same scale.
+[judge.thresholds.kev]
+keep = 0.75
+review = 0.60
+auto = 0.85
+[judge.thresholds.llm]
+keep = 0.80
+review = 0.65
+auto = 0.92
+
+[features]
+commit = false
+size = "standard"
+
+[verify]
+suites = ["unit"]
+coverage_min = 0.8
+blocked_exit_codes = [2, 126, 127]
+blocked_patterns = ["Cannot connect to the Docker daemon", "command not found", "401 Unauthorized"]
+[verify.commands]
+unit = "true"
+
+[matrix]
+
+[context]
+budget_tokens = 8000
+l0_max_tokens = 1500
+signal_max_tokens = 300
+top_per_source = 5
+
+[knowledge]
+scopes = ["company", "project", "cross", "engineering", "experience"]
+rag_version = "0.23.3"
+[knowledge.freshness_days]
+company = 120
+cross = 120
+engineering = 365
+[knowledge.publish]
+parent_page = ""                     # set in user config: the user's own proposal page
+base_url_env = "HARNESS_WIKI_URL"
+user_env = "HARNESS_WIKI_USER"
+token_env = "HARNESS_WIKI_TOKEN"
+
+[intake]
+jira_url_env = "HARNESS_TRACKER_URL"
+jira_user_env = "HARNESS_TRACKER_USER"
+jira_token_env = "HARNESS_TRACKER_TOKEN"
+github_token_env = "GITHUB_TOKEN"
+
+[experience]
+decay_days = 180
+proven_uses = 2
+dedupe_similarity = 0.6
+
+[feedback]
+rule_threshold = 3                   # same correction N times → rule proposal
+cross_project_threshold = 2          # or seen in N projects
+skill_threshold = 3
+
+[notify]
+type = "none"                        # none | slack | telegram
+events = ["gate_ask", "verify_failed", "verify_blocked", "review_changes_requested", "feature_done", "proposal_ready"]
+webhook_env = "HARNESS_SLACK_WEBHOOK"
+telegram_token_env = "HARNESS_TELEGRAM_TOKEN"
+telegram_chat_env = "HARNESS_TELEGRAM_CHAT"
+
+[egress]
+# classification → providers allowed to receive it ("*" = any)
+public = ["*"]
+internal = ["*"]
+confidential = []
+secret = []
+
+[protected]
+paths = [".harness/invariants.md", ".harness/policy/**", ".harness/harness.toml", ".claude/settings.json"]
+
+[[gate_actions]]
+name = "dependency-change"
+pattern = '(npm|pnpm|yarn)\s+(add|install|remove)\s+\S|pip\s+install\s|uv\s+(add|remove)\s|go\s+get\s|cargo\s+add\s|--write-locks|--update-locks'
+[[gate_actions]]
+name = "git-destructive"
+pattern = 'git\s+(reset\s+--hard|clean\s+-\w*f|push|checkout\s+--\s|restore\s+--source|branch\s+-D|rebase)'
+[[gate_actions]]
+name = "file-destructive"
+pattern = 'rm\s+-\w*r\w*f|rm\s+-\w*f\w*r|find\s.*-delete'
+[[gate_actions]]
+name = "delete-test"
+pattern = '(rm|git\s+rm)\s+.*(test|spec|\.feature)'

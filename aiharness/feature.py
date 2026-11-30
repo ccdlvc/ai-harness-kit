@@ -1,0 +1,314 @@
+"""Feature checkpoint: stage records with checksums, stale propagation, questions, next action."""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from . import checks, config, events, stages as stages_mod
+from . import judge as judge_mod
+from .judge import ledger
+from .judge.kev import JudgeUnavailable
+from .util import kit_root, now_iso, read_json, safe_id, sha256_file, sha256_text, write_json
+
+OK_VERDICTS = {"approve", "auto-approve"}
+
+
+class FeatureError(Exception):
+    pass
+
+
+class NeedsConfirmation(FeatureError):
+    def __init__(self, stage: str, items: list[dict]):
+        self.items = items
+        lines = "\n".join(f"  - {i['check']} (judge: {i.get('verdict')})" for i in items)
+        super().__init__(f"stage {stage}: the judge could not approve these checks:\n{lines}\n"
+                         "Review them, then re-run with --confirm to record your approval.")
+
+
+def feature_dir(repo: Path, fid: str) -> Path:
+    return repo / ".harness" / "features" / safe_id(fid, "feature id")
+
+
+def state_path(repo: Path, fid: str) -> Path:
+    return feature_dir(repo, fid) / "state.json"
+
+
+def load(repo: Path, fid: str) -> dict:
+    state = read_json(state_path(repo, fid))
+    if state is None:
+        raise FeatureError(f"feature {fid} not found; run: harness feature-init {fid}")
+    return state
+
+
+def save(repo: Path, state: dict) -> None:
+    write_json(state_path(repo, state["id"]), state)
+
+
+def active(repo: Path) -> str | None:
+    marker = repo / ".harness" / "active"
+    return marker.read_text().strip() if marker.is_file() else None
+
+
+def set_active(repo: Path, fid: str) -> None:
+    marker = repo / ".harness" / "active"
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(fid + "\n")
+
+
+def _small_template(fid: str, title: str, stage_list: list[dict]) -> str:
+    parts = [f"# {fid} — {title}\n", "> One file, one section per stage. Replace each comment.\n"]
+    for stage in stage_list:
+        parts.append(f"## {stage['title']} [{stage['id']}]\n\n<!-- {stage['id']} -->\n")
+    return "\n".join(parts)
+
+
+def init_feature(repo: Path, fid: str, title: str | None = None, size: str | None = None,
+                 sources: list[dict] | tuple = ()) -> dict:
+    try:
+        fdir = feature_dir(repo, fid)
+    except ValueError as exc:
+        raise FeatureError(str(exc)) from exc
+    if state_path(repo, fid).exists():
+        raise FeatureError(f"feature {fid} already exists; use: harness resume {fid}")
+    cfg = config.load(repo)
+    size = size or cfg.get("features", {}).get("size", "standard")
+    if size not in ("small", "standard"):
+        raise FeatureError("size must be 'small' or 'standard'")
+    stage_list = stages_mod.load(cfg)
+    fdir.mkdir(parents=True, exist_ok=True)
+    if size == "small":
+        (fdir / "feature.md").write_text(_small_template(fid, title or fid, stage_list))
+    state = {
+        "id": fid, "title": title or fid, "size": size, "created": now_iso(),
+        "head": None, "stage": stage_list[0]["id"],
+        "stages": {s["id"]: {"status": "pending"} for s in stage_list},
+        "questions": [], "intake": list(sources),
+    }
+    save(repo, state)
+    set_active(repo, fid)
+    events.emit(repo, "feature_init", feature=fid, size=size)
+    return state
+
+
+def artifact_path(repo: Path, state: dict, stage: dict) -> Path:
+    fdir = feature_dir(repo, state["id"])
+    return fdir / ("feature.md" if state["size"] == "small" else stage["artifact"])
+
+
+def write_template(repo: Path, fid: str, sid: str) -> Path:
+    """Create the stage artifact from its template (or from required sections) if missing."""
+    state = load(repo, fid)
+    stage = stages_mod.get(stages_mod.load(config.load(repo)), sid)
+    path = artifact_path(repo, state, stage)
+    if path.exists():
+        return path
+    tpl = kit_root() / "core" / "templates" / stage["artifact"]
+    if tpl.is_file():
+        text = tpl.read_text().replace("{{id}}", fid)
+    else:
+        body = "".join(f"## {s}\n\n<!-- -->\n\n" for s in stage.get("required_sections", []))
+        text = f"# {stage['title']} — {fid}\n\n{body}"
+    path.write_text(text)
+    return path
+
+
+def small_section(text: str, sid: str) -> str | None:
+    match = re.search(rf"^## .*\[{re.escape(sid)}\]\s*$", text, re.M)
+    if not match:
+        return None
+    rest = text[match.end():]
+    nxt = re.search(r"^## ", rest, re.M)
+    return rest[: nxt.start()] if nxt else rest
+
+
+def _content(text: str) -> str:
+    return re.sub(r"<!--.*?-->", "", text, flags=re.S).strip()
+
+
+def _digest(repo: Path, state: dict, entry: dict) -> str | None:
+    path = repo / entry["path"]
+    if entry.get("section"):
+        if not path.is_file():
+            return None
+        section = small_section(path.read_text(), entry["section"])
+        return sha256_text(section) if section is not None else None
+    return sha256_file(path)
+
+
+def _rel(repo: Path, path: Path) -> str:
+    path = path if path.is_absolute() else (repo / path)
+    try:
+        return str(path.resolve().relative_to(repo.resolve()))
+    except ValueError as exc:
+        raise FeatureError(f"{path} is outside the repository") from exc
+
+
+def refresh(repo: Path, fid: str) -> list[str]:
+    """Mark stages whose pinned files changed, and everything downstream, as stale."""
+    state = load(repo, fid)
+    stage_list = stages_mod.load(config.load(repo))
+    changed = []
+    for sid, rec in state["stages"].items():
+        if rec.get("status") != "recorded":
+            continue
+        for entry in rec.get("artifacts", []) + rec.get("pins", []):
+            if _digest(repo, state, entry) != entry.get("sha256"):
+                changed.append(sid)
+                break
+    for sid in changed:
+        state["stages"][sid]["status"] = "stale"
+        for down in stages_mod.downstream(stage_list, sid):
+            if state["stages"].get(down, {}).get("status") == "recorded":
+                state["stages"][down]["status"] = "stale"
+    if changed:
+        save(repo, state)
+        events.emit(repo, "stale", feature=fid, stages=changed)
+    return changed
+
+
+def _blocking_questions(state: dict, scope: set[str]) -> list[dict]:
+    return [q for q in state["questions"]
+            if q["status"] == "open" and not q.get("assumption") and scope & set(q.get("affects", []))]
+
+
+def check_before(repo: Path, fid: str, target: str) -> list[str]:
+    refresh(repo, fid)
+    state = load(repo, fid)
+    stage_list = stages_mod.load(config.load(repo))
+    problems = []
+    for sid in stages_mod.upstream(stage_list, target):
+        status = state["stages"].get(sid, {}).get("status", "pending")
+        if status == "stale":
+            problems.append(f"stage {sid} is stale (its sources changed); re-check it and record again")
+        elif status != "recorded":
+            problems.append(f"stage {sid} is not recorded")
+    scope = set(stages_mod.upstream(stage_list, target)) | {target}
+    for q in _blocking_questions(state, scope):
+        problems.append(f"question {q['id']} (owner: {q['owner']}) blocks {target}: {q['text']}")
+    return problems
+
+
+def _judge_checks(repo: Path, cfg: dict, fid: str, sid: str, text: str, questions: list[str]) -> tuple[str, list[dict]]:
+    if not questions:
+        return "none", []
+    judge = judge_mod.get(cfg)
+    try:
+        result = judge.evaluate(text[:6000], questions)
+    except JudgeUnavailable:
+        result = judge_mod.none.NoneJudge().evaluate(text, questions)
+    ledger.record(repo, feature=fid, stage=sid, kind="evaluate", task=f"exit checks for {sid}",
+                  candidates=questions, result=result, profile=cfg.get("profile"))
+    failing = [c for c in result["checks"] if c["verdict"] not in OK_VERDICTS]
+    return result["backend"], failing
+
+
+def record(repo: Path, fid: str, sid: str, artifacts: list[str] | None = None,
+           pins: list[str] | tuple = (), confirm: bool = False) -> dict:
+    cfg = config.load(repo)
+    stage_list = stages_mod.load(cfg)
+    stage = stages_mod.get(stage_list, sid)
+    problems = [p for p in check_before(repo, fid, sid)]
+    if problems:
+        raise FeatureError(f"cannot record {sid}:\n  " + "\n  ".join(problems))
+    state = load(repo, fid)
+    fdir = feature_dir(repo, fid)
+    main = artifact_path(repo, state, stage)
+    if not main.is_file():
+        raise FeatureError(f"artifact missing: {main} (create it with: harness artifact {fid} {sid})")
+    if state["size"] == "small":
+        text = small_section(main.read_text(), sid) or ""
+        if not _content(text):
+            raise FeatureError(f"section [{sid}] in {main.name} is empty")
+        art_entries = [{"path": _rel(repo, main), "section": sid, "sha256": sha256_text(text)}]
+    else:
+        text = main.read_text()
+        missing = checks.missing_sections(text, stage.get("required_sections", []))
+        if missing:
+            raise FeatureError(f"{main.name} is missing sections: {', '.join(missing)}")
+        art_entries = [{"path": _rel(repo, main), "sha256": sha256_file(main)}]
+    for extra in artifacts or []:
+        path = Path(extra)
+        art_entries.append({"path": _rel(repo, path), "sha256": sha256_file(repo / _rel(repo, path))})
+    ctx = {"text": text, "feature_dir": fdir, "repo": repo, "stage": sid}
+    failed = [msg for name in stage.get("exit", {}).get("checks", []) for ok, msg in [checks.run(name, ctx)] if not ok]
+    if failed:
+        raise FeatureError(f"exit checks failed for {sid}:\n  " + "\n  ".join(failed))
+    backend, failing = _judge_checks(repo, cfg, fid, sid, text, stage.get("exit", {}).get("judge", []))
+    if failing and not confirm:
+        raise NeedsConfirmation(sid, failing)
+    if failing:
+        ledger.record(repo, feature=fid, stage=sid, kind="evaluate", task=f"user confirmation for {sid}",
+                      human={"choice": "approve", "override": backend != "none", "reason": "confirmed by user"})
+    pin_entries = [{"path": _rel(repo, Path(p)), "sha256": sha256_file(repo / _rel(repo, Path(p)))} for p in pins]
+    pin_entries += [{"path": s["snapshot"], "sha256": s["sha256"]} for s in state.get("intake", [])
+                    if s.get("stage") == sid and s.get("snapshot")]
+    state["stages"][sid] = {"status": "recorded", "recorded_at": now_iso(), "artifacts": art_entries,
+                            "pins": pin_entries, "judge": backend, "user_confirmed": bool(failing)}
+    nxt = next((s["id"] for s in stage_list if state["stages"][s["id"]]["status"] != "recorded"), None)
+    state["stage"] = nxt or "done"
+    save(repo, state)
+    events.emit(repo, "stage_recorded", feature=fid, stage=sid, judge=backend)
+    if nxt is None:
+        events.emit(repo, "feature_done", feature=fid)
+    return state
+
+
+def add_question(repo: Path, fid: str, text: str, owner: str = "product", affects: list[str] | None = None) -> str:
+    state = load(repo, fid)
+    qid = f"Q{len(state['questions']) + 1}"
+    state["questions"].append({"id": qid, "text": text, "owner": owner, "affects": affects or [],
+                               "status": "open", "created": now_iso()})
+    save(repo, state)
+    events.emit(repo, "question_added", feature=fid, question=qid, owner=owner)
+    return qid
+
+
+def _question(state: dict, qid: str) -> dict:
+    for q in state["questions"]:
+        if q["id"] == qid:
+            return q
+    raise FeatureError(f"question {qid} not found")
+
+
+def assume(repo: Path, fid: str, qid: str, assumption: str) -> None:
+    state = load(repo, fid)
+    _question(state, qid)["assumption"] = assumption
+    save(repo, state)
+
+
+def resolve(repo: Path, fid: str, qid: str, answer: str) -> None:
+    state = load(repo, fid)
+    q = _question(state, qid)
+    q.update(status="resolved", answer=answer, resolved=now_iso())
+    save(repo, state)
+
+
+def next_action(repo: Path, fid: str) -> str:
+    refresh(repo, fid)
+    state = load(repo, fid)
+    stage_list = stages_mod.load(config.load(repo))
+    for stage in stage_list:
+        status = state["stages"][stage["id"]]["status"]
+        if status != "recorded":
+            roles = ", ".join(stage.get("roles", []))
+            verb = "re-check" if status == "stale" else ("import" if stage.get("intake") else "produce")
+            path = artifact_path(repo, state, stage)
+            return (f"{stage['id']} ({stage['title']}): {verb} {path.relative_to(repo)} — roles: {roles}; "
+                    f"then: harness record {fid} --stage {stage['id']}")
+    return "all stages recorded — feature done"
+
+
+def status_text(repo: Path, fid: str) -> str:
+    refresh(repo, fid)
+    state = load(repo, fid)
+    marks = {"recorded": "✔", "stale": "!", "pending": "·"}
+    lines = [f"{state['id']} — {state['title']} (size: {state['size']})"]
+    for sid, rec in state["stages"].items():
+        extra = f"  judge={rec.get('judge')}" if rec.get("judge") else ""
+        lines.append(f"  {marks.get(rec['status'], '?')} {sid:<20} {rec['status']}{extra}")
+    open_q = [q for q in state["questions"] if q["status"] == "open"]
+    for q in open_q:
+        tag = f" [assumed: {q['assumption']}]" if q.get("assumption") else ""
+        lines.append(f"  ? {q['id']} ({q['owner']} → {', '.join(q['affects'])}): {q['text']}{tag}")
+    lines.append(f"Next: {next_action(repo, fid)}")
+    return "\n".join(lines)

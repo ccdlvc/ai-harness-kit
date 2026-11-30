@@ -1,0 +1,127 @@
+import json
+import os
+import time
+import unittest
+
+from helpers import TempRepoCase
+from aiharness import checks, feature
+
+STORY = """# Story
+## Stories
+As a buyer I want a receipt.
+## Acceptance Criteria
+- AC-1: receipt is emailed
+- AC-2: receipt has total
+## Examples
+AC-1: order 1 -> mail sent. AC-2: total 10.
+## Open Questions
+none
+"""
+
+
+class ChecksTest(TempRepoCase):
+    def test_ac_checks(self):
+        ok, _ = checks.run("ac_ids_unique", {"text": STORY})
+        self.assertTrue(ok)
+        dup = STORY.replace("AC-2: receipt has total", "AC-1: receipt has total")
+        self.assertFalse(checks.run("ac_ids_unique", {"text": dup})[0])
+        missing = STORY.replace("AC-2: total 10.", "")
+        self.assertFalse(checks.run("every_ac_has_example", {"text": missing})[0])
+
+    def test_required_sections(self):
+        missing = checks.missing_sections(STORY, ["Stories", "Examples", "Risks"])
+        self.assertEqual(missing, ["Risks"])
+
+    def test_red_before_green(self):
+        fdir = self.repo / "f"
+        (fdir / "evidence").mkdir(parents=True)
+        (fdir / "evidence" / "red.log").write_text("1 test FAILED")
+        time.sleep(0.01)
+        (fdir / "evidence" / "green.log").write_text("ok")
+        self.assertTrue(checks.run("red_before_green", {"feature_dir": fdir})[0])
+        (fdir / "evidence" / "red.log").write_text("all good")
+        self.assertFalse(checks.run("red_before_green", {"feature_dir": fdir})[0])
+
+    def test_unknown_check_fails_loudly(self):
+        with self.assertRaises(KeyError):
+            checks.run("nope", {})
+
+
+class FeatureLifecycleTest(TempRepoCase):
+    def _story(self, fid="PROJ-1"):
+        path = feature.feature_dir(self.repo, fid) / "story.md"
+        path.write_text(STORY)
+        return path
+
+    def test_init_creates_state_and_active(self):
+        state = feature.init_feature(self.repo, "PROJ-1", title="Receipts")
+        self.assertEqual(state["stages"]["biz-spec"]["status"], "pending")
+        self.assertEqual(feature.active(self.repo), "PROJ-1")
+        with self.assertRaises(feature.FeatureError):
+            feature.init_feature(self.repo, "../evil")
+
+    def test_record_requires_upstream(self):
+        feature.init_feature(self.repo, "PROJ-1")
+        self._story()
+        with self.assertRaises(feature.FeatureError) as ctx:
+            feature.record(self.repo, "PROJ-1", "story", confirm=True)
+        self.assertIn("biz-spec", str(ctx.exception))
+
+    def _record_intake(self, fid="PROJ-1"):
+        fdir = feature.feature_dir(self.repo, fid)
+        (fdir / "biz-spec.md").write_text("# Biz\n## Goal\nx\n## Rules\ny\n## Scope\nz\n")
+        (fdir / "epic.md").write_text("# Epic\n## Outcome\nx\n## Dependencies\nnone\n")
+        self._story(fid)
+        for sid in ("biz-spec", "epic", "story"):
+            feature.record(self.repo, fid, sid, confirm=True)
+
+    def test_judge_none_needs_confirmation(self):
+        feature.init_feature(self.repo, "PROJ-1")
+        fdir = feature.feature_dir(self.repo, "PROJ-1")
+        (fdir / "biz-spec.md").write_text("# Biz\n## Goal\nx\n## Rules\ny\n## Scope\nz\n")
+        with self.assertRaises(feature.NeedsConfirmation):
+            feature.record(self.repo, "PROJ-1", "biz-spec")
+
+    def test_stale_propagates_downstream(self):
+        feature.init_feature(self.repo, "PROJ-1")
+        self._record_intake()
+        story = self._story()
+        story.write_text(STORY + "\nchanged\n")
+        stale = feature.refresh(self.repo, "PROJ-1")
+        self.assertEqual(stale, ["story"])
+        problems = feature.check_before(self.repo, "PROJ-1", "impact")
+        self.assertTrue(any("story" in p for p in problems))
+
+    def test_open_question_blocks_affected_stage_until_assumed(self):
+        feature.init_feature(self.repo, "PROJ-1")
+        self._record_intake()
+        qid = feature.add_question(self.repo, "PROJ-1", "Refunds included?", owner="product", affects=["impact"])
+        self.assertTrue(any(qid in p for p in feature.check_before(self.repo, "PROJ-1", "impact")))
+        feature.assume(self.repo, "PROJ-1", qid, "refunds out of scope")
+        self.assertEqual(feature.check_before(self.repo, "PROJ-1", "impact"), [])
+
+    def test_small_size_uses_sections_of_one_file(self):
+        feature.init_feature(self.repo, "PROJ-2", size="small")
+        fmd = feature.feature_dir(self.repo, "PROJ-2") / "feature.md"
+        self.assertTrue(fmd.exists())
+        text = fmd.read_text().replace("<!-- biz-spec -->", "Goal: send receipts")
+        fmd.write_text(text)
+        feature.record(self.repo, "PROJ-2", "biz-spec", confirm=True)
+        self.assertEqual(feature.load(self.repo, "PROJ-2")["stages"]["biz-spec"]["status"], "recorded")
+
+    def test_events_written(self):
+        feature.init_feature(self.repo, "PROJ-1")
+        self._record_intake()
+        lines = (self.repo / ".harness" / "events.jsonl").read_text().splitlines()
+        types = [json.loads(l)["type"] for l in lines]
+        self.assertIn("feature_init", types)
+        self.assertEqual(types.count("stage_recorded"), 3)
+
+    def test_next_action_points_to_first_open_stage(self):
+        feature.init_feature(self.repo, "PROJ-1")
+        self._record_intake()
+        self.assertIn("impact", feature.next_action(self.repo, "PROJ-1"))
+
+
+if __name__ == "__main__":
+    unittest.main()

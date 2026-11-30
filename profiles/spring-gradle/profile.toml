@@ -1,0 +1,42 @@
+# Spring Boot + Gradle services with JUnit, Testcontainers and an optional BDD component suite.
+name = "spring-gradle"
+conventions = "conventions.md"
+
+[detect]
+files = ["build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"]
+
+[verify]
+suites = ["build", "check", "component"]
+coverage_min = 0.6
+blocked_patterns = ["Cannot connect to the Docker daemon", "Could not find a valid Docker environment",
+                    "401 Unauthorized", "Could not resolve all files", "command not found"]
+[verify.commands]
+build = "./gradlew compileJava compileTestJava"
+check = "./gradlew check"
+component = "./gradlew cucumber"
+
+[layers.api]
+paths = ["**/controller/**", "**/dto/**", "**/validation/**", "**/filter/**"]
+agent = "api-engineer"
+description = "REST controllers, DTOs, input validation, filters"
+invariants = ["Controllers stay thin: map DTO ↔ service, no business logic.",
+              "Validate input at the boundary with bean validation.",
+              "Response contracts change only when the ticket requires it."]
+[layers.domain]
+paths = ["**/service/**", "**/domain/**", "**/utils/**"]
+agent = "domain-engineer"
+description = "Business logic, orchestration, providers"
+invariants = ["Variant-specific behaviour goes through configuration or strategy beans, not scattered if-statements."]
+[layers.infra]
+paths = ["**/infra/**", "**/config/**", "**/repository/**", "src/main/resources/**", "build.gradle*"]
+agent = "infra-engineer"
+description = "Persistence, messaging, HTTP clients, configuration, migrations, build"
+invariants = ["Applied database migrations are immutable; add a new versioned migration.",
+              "New sensitive fields in logs or payloads must be masked.",
+              "Dependency and lockfile changes go through the action gate."]
+[layers.test]
+paths = ["src/test/**/component/**", "src/test/**/cucumber/**", "src/test/resources/features*/**"]
+agent = "test-engineer"
+description = "Component / BDD tests and fixtures"
+invariants = ["Data cases use Scenario Outline + Examples (valid, boundary, error).",
+              "Never delete a scenario to make the suite green; delete it only with the behaviour it covers."]

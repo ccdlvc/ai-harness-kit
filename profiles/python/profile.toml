@@ -1,0 +1,19 @@
+name = "python"
+
+[detect]
+files = ["pyproject.toml", "setup.py", "setup.cfg", "requirements.txt"]
+
+[verify]
+suites = ["unit"]
+[verify.commands]
+unit = "python3 -m pytest -q"
+
+[layers.code]
+paths = ["src/**", "app/**", "*/**/*.py"]
+agent = "python-engineer"
+description = "Application code"
+invariants = ["Type annotations on public functions.", "No secrets in code; read them from the environment."]
+[layers.test]
+paths = ["tests/**", "test/**"]
+agent = "test-engineer"
+description = "pytest / unittest suites"

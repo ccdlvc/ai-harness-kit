@@ -1,0 +1,125 @@
+"""Deterministic exit checks. Each takes a context dict and returns (ok, message)."""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Callable
+
+AC_DEF = re.compile(r"^\s*(?:[-*]\s*)?\**(AC-\d+)\**\s*[:\-—]", re.M)
+AC_REF = re.compile(r"\bAC-\d+\b")
+FAIL_MARK = re.compile(r"FAIL|FAILED|failed|AssertionError|Error:|BUILD FAILED|\bE\s+assert", re.M)
+TEST_DIRS = ("src/test", "tests", "test", "spec", "__tests__", "src/it")
+
+
+def sections(text: str) -> dict[str, str]:
+    """Map lowercase heading → body, for any heading level."""
+    out: dict[str, str] = {}
+    current = None
+    for line in text.splitlines():
+        match = re.match(r"^#{1,6}\s+(.*?)\s*$", line)
+        if match:
+            current = match.group(1).strip().lower()
+            out.setdefault(current, "")
+        elif current is not None:
+            out[current] += line + "\n"
+    return out
+
+
+def missing_sections(text: str, required: list[str]) -> list[str]:
+    have = sections(text)
+    return [r for r in required if r.lower() not in have]
+
+
+def ac_definitions(text: str) -> list[str]:
+    """AC ids defined in the 'Acceptance Criteria' section (whole text if there is none)."""
+    return AC_DEF.findall(sections(text).get("acceptance criteria", text))
+
+
+def _ac_ids_unique(ctx: dict) -> tuple[bool, str]:
+    ids = ac_definitions(ctx["text"])
+    if not ids:
+        return False, "no acceptance criteria found (expected lines like '- AC-1: ...')"
+    dup = sorted({i for i in ids if ids.count(i) > 1})
+    return (not dup, f"duplicate AC ids: {', '.join(dup)}" if dup else f"{len(ids)} AC ids")
+
+
+def _every_ac_has_example(ctx: dict) -> tuple[bool, str]:
+    examples = sections(ctx["text"]).get("examples", "")
+    missing = [i for i in dict.fromkeys(ac_definitions(ctx["text"])) if i not in examples]
+    return (not missing, f"ACs without example: {', '.join(missing)}" if missing else "every AC has an example")
+
+
+def _red_before_green(ctx: dict) -> tuple[bool, str]:
+    evidence = Path(ctx["feature_dir"]) / "evidence"
+    red, green = evidence / "red.log", evidence / "green.log"
+    if not red.is_file() or not green.is_file():
+        return False, f"save test output to {red} (failing) and {green} (passing)"
+    if not FAIL_MARK.search(red.read_text(errors="replace")):
+        return False, "red.log shows no failing test"
+    if red.stat().st_mtime > green.stat().st_mtime:
+        return False, "red.log is newer than green.log"
+    return True, "RED captured before GREEN"
+
+
+def _tests_added_for_each_ac(ctx: dict) -> tuple[bool, str]:
+    story = Path(ctx["feature_dir"]) / "story.md"
+    source = story.read_text() if story.is_file() else ctx.get("story_text", "")
+    ids = list(dict.fromkeys(ac_definitions(source)))
+    if not ids:
+        return True, "no AC ids to trace"
+    repo = Path(ctx["repo"])
+    found: set[str] = set()
+    for rel in TEST_DIRS:
+        base = repo / rel
+        if not base.is_dir():
+            continue
+        for path in base.rglob("*"):
+            if path.is_file() and path.stat().st_size < 2_000_000:
+                found.update(AC_REF.findall(path.read_text(errors="ignore")))
+    missing = [i for i in ids if i not in found]
+    return (not missing, f"no test references {', '.join(missing)} (tag tests with the AC id)" if missing
+            else "every AC is referenced by a test")
+
+
+def _all_active_reviewers_approve(ctx: dict) -> tuple[bool, str]:
+    import json
+    review = Path(ctx["feature_dir"]) / "review"
+    files = sorted(review.glob("*.json")) if review.is_dir() else []
+    if not files:
+        return False, f"no reviewer verdicts in {review}"
+    pending = [f.stem for f in files if json.loads(f.read_text()).get("verdict") != "approve"]
+    return (not pending, f"not approved: {', '.join(pending)}" if pending else f"{len(files)} reviewers approve")
+
+
+def _verification_passed(ctx: dict) -> tuple[bool, str]:
+    import json
+    runs = sorted((Path(ctx["feature_dir"]) / "verify").glob("*/result.json"))
+    if not runs:
+        return False, "no verification run; use: harness verify <id>"
+    outcome = json.loads(runs[-1].read_text()).get("outcome")
+    return outcome == "pass", f"latest verification: {outcome}"
+
+
+def _harvest_done(ctx: dict) -> tuple[bool, str]:
+    delta = Path(ctx["feature_dir"]) / "knowledge-delta.md"
+    if not delta.is_file():
+        return False, "run: harness knowledge harvest <id>"
+    open_items = re.findall(r"^- \[ \] .*$", delta.read_text(), re.M)
+    return (not open_items, f"{len(open_items)} harvest items still open" if open_items else "harvest complete")
+
+
+REGISTRY: dict[str, Callable[[dict], tuple[bool, str]]] = {
+    "ac_ids_unique": _ac_ids_unique,
+    "every_ac_has_example": _every_ac_has_example,
+    "red_before_green": _red_before_green,
+    "tests_added_for_each_ac": _tests_added_for_each_ac,
+    "all_active_reviewers_approve": _all_active_reviewers_approve,
+    "verification_passed": _verification_passed,
+    "harvest_done": _harvest_done,
+}
+
+
+def run(name: str, ctx: dict) -> tuple[bool, str]:
+    if name not in REGISTRY:
+        raise KeyError(f"unknown check {name!r}; known: {', '.join(REGISTRY)}")
+    return REGISTRY[name](ctx)

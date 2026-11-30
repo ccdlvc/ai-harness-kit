@@ -1,0 +1,129 @@
+# The default SDD → TDD workflow. Override per project with [[stage_overrides]] (same id).
+
+[[stages]]
+id = "biz-spec"
+title = "Business specification"
+intake = true
+roles = ["analyst"]
+task_type = "discovery"
+after = []
+artifact = "biz-spec.md"
+required_sections = ["Goal", "Rules", "Scope"]
+exit.judge = ["Is the business goal stated clearly?"]
+retrieval.scopes = ["company"]
+
+[[stages]]
+id = "epic"
+title = "Epic"
+intake = true
+roles = ["analyst"]
+task_type = "discovery"
+after = ["biz-spec"]
+artifact = "epic.md"
+required_sections = ["Outcome", "Dependencies"]
+retrieval.scopes = ["company"]
+
+[[stages]]
+id = "story"
+title = "Stories and acceptance criteria"
+intake = true
+roles = ["analyst"]
+task_type = "discovery"
+after = ["epic"]
+artifact = "story.md"
+required_sections = ["Stories", "Acceptance Criteria", "Examples", "Open Questions"]
+blocking_questions = true
+exit.checks = ["ac_ids_unique", "every_ac_has_example"]
+exit.judge = ["Is every acceptance criterion testable?"]
+retrieval.scopes = ["company", "project"]
+
+[[stages]]
+id = "impact"
+title = "Impact analysis"
+roles = ["architect"]
+task_type = "discovery"
+after = ["story"]
+artifact = "impact.md"
+required_sections = ["Affected Components", "Consumers", "Tests", "Risks"]
+exit.judge = ["Does every acceptance criterion map to at least one component and one test?"]
+retrieval.scopes = ["company", "project", "cross", "experience"]
+retrieval.graph = true
+
+[[stages]]
+id = "hld"
+title = "High-level design"
+roles = ["architect"]
+task_type = "discovery"
+after = ["impact"]
+artifact = "hld.md"
+required_sections = ["Boundaries", "Data Flow", "Rollout and Rollback"]
+retrieval.scopes = ["project", "cross", "engineering"]
+retrieval.graph = true
+
+[[stages]]
+id = "technical-solution"
+title = "Technical solution"
+roles = ["architect"]
+task_type = "discovery"
+after = ["hld"]
+artifact = "technical-solution.md"
+required_sections = ["Options", "Decision", "Changes", "Test Matrix"]
+exit.judge = ["Is the chosen option justified against the alternatives?"]
+retrieval.scopes = ["project", "engineering", "experience"]
+retrieval.graph = true
+
+[[stages]]
+id = "contract"
+title = "API and event contract"
+roles = ["architect", "security-reviewer"]
+task_type = "discovery"
+after = ["technical-solution"]
+artifact = "contract.md"
+required_sections = ["Interfaces", "Compatibility", "Examples"]
+exit.judge = ["Is backward compatibility for existing consumers addressed?"]
+retrieval.scopes = ["project", "cross"]
+
+[[stages]]
+id = "implementation"
+title = "Implementation (RED → GREEN → refactor)"
+roles = ["layer-engineers"]
+task_type = "implement"
+after = ["contract"]
+gate_before = true
+artifact = "implementation.md"
+required_sections = ["Changes", "Evidence"]
+exit.checks = ["red_before_green", "tests_added_for_each_ac"]
+retrieval.scopes = ["project", "engineering", "experience"]
+retrieval.graph = true
+
+[[stages]]
+id = "review"
+title = "Review (code · architecture · security)"
+roles = ["code-reviewer", "architecture-reviewer?", "security-reviewer?"]
+task_type = "review"
+after = ["implementation"]
+artifact = "review.md"
+required_sections = ["Findings", "Verdict"]
+exit.checks = ["all_active_reviewers_approve"]
+retrieval.scopes = ["engineering", "experience"]
+retrieval.graph = true
+
+[[stages]]
+id = "verification"
+title = "Verification"
+roles = ["qa-verifier"]
+task_type = "review"
+after = ["review"]
+artifact = "verification.md"
+required_sections = ["Result"]
+exit.checks = ["verification_passed"]
+
+[[stages]]
+id = "release"
+title = "Release, observation and knowledge harvest"
+roles = ["architect"]
+task_type = "debug"
+after = ["verification"]
+artifact = "release.md"
+required_sections = ["Deployment", "Observation"]
+exit.checks = ["harvest_done"]
