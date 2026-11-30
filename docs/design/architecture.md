@@ -1,0 +1,447 @@
+# ai-harness-kit — Architecture
+
+> Status: design draft. Source material for the public README and docs.
+> This document must stay organization-neutral: every name, URL, ticket key and
+> domain rule below is a placeholder (`example-org`, `PROJ-123`, `tenant-a`).
+
+## 1. Goal
+
+Clone the kit, run one command, and get a spec-driven, test-driven AI workflow in
+**any repository** for **any feature**:
+
+```
+biz-spec → epic → story → impact → high-level design → technical solution → contract
+   ══ gate: open questions resolved, artifacts recorded ══
+implementation (RED → GREEN → refactor) → review (code · architecture · security)
+   → verification → release / observe
+```
+
+Every stage produces an artifact. Every transition is checked. Every decision is
+recorded.
+
+## 2. Config layers
+
+Later layers override earlier ones. Only the kit is public.
+
+| Layer | Location | Visibility | Holds |
+|---|---|---|---|
+| **Kit** | this repo | public | CLI, stage engine, judge interface, knowledge adapters, Claude Code plugin, generic profiles, synthetic examples |
+| **Org pack** (optional) | separate private repo | private to an organization | knowledge sources, ticket system, compliance rules, shared conventions, observability, notify channel, extra agents |
+| **Project overlay** | `<repo>/.harness/` | committed to the project repo | profile, matrix, layers, roles, invariants |
+| **User config** | `~/.config/ai-harness/config.toml` | the user's machine | org pack location, local paths, judge backend, secret env-var names |
+
+Rules:
+
+- No absolute paths and no secrets in the project overlay or the org pack.
+- Secrets come from environment variables or the OS keychain. Config stores only the variable name.
+- `.mcp.json` and agent files are **rendered** from config, never hand-edited.
+- Without an org pack the kit runs on generic defaults (`org: none`).
+
+### 2.1 Why an org pack
+
+Some knowledge is true for every repo in an organization but must not be public.
+Without an org pack it is either copied into every project overlay (and drifts) or
+hard-coded into the kit (which then cannot be open-sourced).
+
+| Group | Example (placeholder) | Consumed by |
+|---|---|---|
+| Knowledge sources | wiki site, spaces, keywords, sync schedule | knowledge sync, `company` RAG collection |
+| Ticket system | tracker type, key pattern `PROJ-\d+`, where acceptance criteria live | `feature-init`, `story` stage |
+| Compliance | sensitive fields, redaction rules, "no content in external notifications" | policy hooks, `security-reviewer` |
+| Shared conventions | migrations are immutable, log masking, artifact registry | extended profiles |
+| Observability | APM site, tag conventions | `release` stage |
+| Notify | team channel | notifier |
+| Extra agents/skills | domain expert agents, vendor checklists | roles |
+
+`harness org add <git-url>` registers a pack. A single-repo user can skip it.
+
+## 3. Capability tiers
+
+Missing components reduce features. They never break the workflow.
+
+| Tier | Requires | Enables |
+|---|---|---|
+| Core | git, python3, Claude Code | stage engine, templates, checkpoints, verify wrapper, agents |
+| +Knowledge | Node (local RAG MCP), code graph tool | scoped RAG collections, graph-based impact analysis |
+| +Judge | a judge backend | ranking, relevance verification, automatic action gating |
+| +Integrations | personal tokens | ticket/wiki sync, APM MCP, notifications |
+
+`harness doctor` reports the active tier and the judge backend in use.
+
+## 4. Judge
+
+One interface, pluggable backends:
+
+```
+rank(task, candidates) · verify(task, chunks) · evaluate(task, checks) · gate(action, intent)
+  → { probs, verdict, backend, model }
+```
+
+| Backend | When | Notes |
+|---|---|---|
+| `kev` | local scoring service reachable (`harness jev up`) | highest quality |
+| `llm` | no local service | small LLM as judge, fixed prompt, JSON probabilities |
+| `none` | nothing available | gate → ask user · verify → mark `unverified` · rank → user picks |
+
+`judge.backend: auto` picks the first available. Thresholds are per backend
+because scores are not on the same scale.
+
+### 4.1 Decision ledger
+
+Every judge call and human decision is appended to a ledger. The schema is
+training-ready from day one:
+
+```json
+{
+  "id": "PROJ-123/technical-solution/001",
+  "repo": "example-service", "profile": "spring-gradle",
+  "stage": "technical-solution", "kind": "rank|verify|gate|review_finding",
+  "state": { "task": "...", "context_refs": ["wiki:1001@v3", "graph:OrderService"] },
+  "candidates": ["patch OrderService", "new PricingStrategy"],
+  "jev": { "probs": {}, "backend": "kev", "model": "kev-latest" },
+  "human": { "choice": "new PricingStrategy", "override": true, "reason": "..." },
+  "outcome": { "label": "good|bad|unknown", "evidence": "verify/run-3/result.json", "at": "..." }
+}
+```
+
+- `context_refs` stores references with revisions, never content, so no sensitive data enters the ledger.
+- Phase 1: the ledger is indexed as the `experience` RAG collection; the judge reads precedents as context.
+- Phase 2: `kev`-backend records plus human overrides become fine-tuning data.
+
+## 5. Knowledge
+
+| Tool | Answers | Stages |
+|---|---|---|
+| Local RAG | "What do the spec, wiki and docs say?" | biz-spec, story, impact, contract |
+| Code graph | "Which symbols, files, variants does this criterion touch?" | impact, technical-solution, review |
+| Judge | "Is this relevant? Which option is better? Is this action safe?" | filtering, ranking, gating |
+
+Pipeline: RAG recalls broadly → judge filters precisely → code graph grounds in real code.
+
+RAG collections: `company` (from the org pack), `project:<name>`, `experience` (ledger).
+
+### 5.1 Knowledge write-back
+
+RAG is an index, never a write target. Knowledge is written to its **source**,
+then re-indexed.
+
+| Collection | Source | Written by | How | Re-indexed when |
+|---|---|---|---|---|
+| `company` | wiki | business / architecture owner | developer publishes a proposal to **their own page**; owner promotes it | sync schedule, after promotion |
+| `project` | `<repo>/docs/` (ADR, contracts, runbooks) | developer | in the same PR as the code | `docs/` checksum changes |
+| `experience` | decision ledger | harness | append | every `record` |
+| not indexed | `.harness/features/<id>/` | harness | — | only promoted items reach the collections above |
+
+Routing a piece of knowledge:
+
+1. Only true for this feature, or temporary → stays in the feature directory.
+2. A decision with an outcome → `experience` (automatic).
+3. About this repo's code, design, contract or operations → `project` (`docs/`, in the PR).
+4. A business rule, a contract between services, or anything another team relies on → `company` proposal. For cross-service contracts the source of truth is the owning repo's `docs/`; the wiki links to it.
+5. Code contradicts the wiki → never edit silently; open a question for the owner.
+
+`Judge.evaluate` may suggest the scope; the user decides.
+
+Signals by stage:
+
+| Stage | Signal | Proposes |
+|---|---|---|
+| impact | RAG keeps no chunk, but the code implements a rule (knowledge gap) | company |
+| impact | code and wiki disagree | question to owner |
+| technical-solution | an architectural choice is made | project `docs/adr/` |
+| contract | API, event or schema changes | project `docs/contracts/`; company if external consumers exist |
+| review | diff changes a symbol that `docs/` mentions (doc drift, via code graph + search) | project; reviewer blocks |
+| review | the same finding type recurs in ≥ 3 features | project invariant or org-pack rule |
+| release | knowledge harvest (mandatory exit check) | all of the above |
+| post-release | an incident linked to the feature | experience + project runbook |
+
+```
+harness knowledge harvest PROJ-123
+ → knowledge-delta.md (each item: scope, target, source)
+ → project items: written to the working tree, shipped with the PR
+ → company items: redacted per org compliance, then published as a child page of
+   the user's own proposal page (knowledge.publish.parent_page in user config),
+   title "[harness] PROJ-123 — <topic>", labels harness-proposed + ticket key;
+   the page id is stored so re-runs update the same page
+ → owner gets the link (notify / mention) and promotes it into the team space
+ → release records only when every item is done or marked "skip: <reason>"
+```
+
+Publishing under the user's own page keeps team spaces free of noise. Proposed
+pages are indexed with `status = "proposed"`: retrieval shows them as
+unverified, and they never count as a source for acceptance criteria. After
+promotion, the official page replaces them.
+
+## 6. Roles and layers
+
+**Layers** own code paths (who writes code). **Roles** own stages (who produces or
+judges an artifact).
+
+| Role | Stages | Triggered | Output |
+|---|---|---|---|
+| `analyst` | biz-spec, epic, story | only in `author` intake mode (see §6.1) | SDD artifacts, acceptance criteria IDs |
+| `architect` | impact, hld, technical-solution, contract | always (one combined file for small features) | design artifacts, ledger decisions |
+| `<layer>-engineer` | implementation | per touched layer | code + tests, RED → GREEN evidence |
+| `code-reviewer` | review | always | findings JSON, verdict |
+| `architecture-reviewer` | review | diff touches contract, boundary, migration, dependency | check against hld/contract, verdict |
+| `security-reviewer` | contract, review | diff touches auth, input boundary, sensitive data/logs, secrets, queries, external calls, dependencies; always when the org pack marks the domain sensitive | OWASP + org compliance findings, verdict |
+| `qa-verifier` | verification | always | gate run, verdict |
+
+Reviewers run in parallel on the same diff. Verification starts only when all
+active reviewers approve. `changes_requested` routes findings to the owning
+engineer; after two rounds the user decides.
+
+### 6.1 Intake: upstream stages are owned outside the developer
+
+The kit serves developers. Business spec, epic and story are written by product
+or business analysts in their own tools. By default the developer **imports**
+them instead of authoring them.
+
+| Mode | Default | What happens |
+|---|---|---|
+| `import` | yes | developer pastes links; the kit fetches, snapshots and normalizes them |
+| `author` | no | `analyst` role drafts the artifacts (teams without a PO/BA, side projects) |
+| `paste` | fallback | no adapter or token: content comes from stdin/clipboard/file |
+
+```
+harness feature-init PROJ-123 \
+  --from https://example.atlassian.net/browse/PROJ-123 \
+  --from https://example.atlassian.net/wiki/spaces/ENG/pages/1001
+```
+
+1. **Fetch** through an adapter (`jira`, `confluence`, `github-issue`, `url`, `file`), via MCP or API token.
+2. **Snapshot** raw content with its revision (issue `updated`, page `version`) into `intake/`.
+3. **Normalize** into `biz-spec.md` / `epic.md` / `story.md`, marked read-only, each line traceable to its source.
+4. **Intake checks** from the developer's view: acceptance criteria present, IDs assigned, each one testable, scope stated.
+5. Findings become **questions for the owner** (`owner: product`), not edits by the developer. A question blocks only the stages it `affects`; the developer may continue with an explicit, recorded assumption.
+
+`harness intake refresh <id>` re-fetches. A changed revision marks the intake
+stages and every downstream stage `stale`.
+
+## 7. `harness init`
+
+```
+harness init [--profile auto] [--dry-run]
+ 1. detect    build files → profile; no match → ask
+ 2. scaffold  profile skeleton: project.toml with TODOs, agent templates
+ 3. propose   Claude scans the repo (code graph if present) and drafts layers,
+              suites, invariants, matrix → .harness/_proposal/ (not applied)
+ 4. review    diff proposal vs current; accept / edit / drop per item
+ 5. render    project.toml + invariants.md → agents, AGENTS.md block
+              (markers harness:begin/end), .mcp.json from user config
+ 6. doctor    report tier
+```
+
+Step 3 is generative; step 5 is deterministic. Re-running `render` always yields
+the same files, so editing `project.toml` is the primary way to adjust.
+
+All config files are TOML so the CLI runs on the Python 3.11+ standard library
+(`tomllib`) with zero dependencies.
+
+### 7.1 `.harness/project.toml` boilerplate
+
+```toml
+version = 1
+profile = "spring-gradle"
+org = "none"                       # or the name of a registered org pack
+invariants_file = ".harness/invariants.md"
+
+[matrix]                           # generic variants: tenant / region / brand
+tenant = ["tenant-a", "tenant-b"]
+
+[layers.api]
+paths = ["**/controller/**", "**/dto/**"]
+[layers.domain]
+paths = ["**/service/**"]
+[layers.infra]
+paths = ["**/infra/**", "**/config/**", "src/main/resources/**"]
+[layers.test]
+paths = ["src/test/**/component/**", "src/test/resources/features/**"]
+
+[roles.architecture-reviewer]
+trigger = ["contract", "migration", "new-boundary"]
+
+[verify]
+suites = ["build", "unit", "component:${matrix.tenant}"]
+coverage_min = 0.8
+
+[knowledge]
+docs = ["docs/"]
+```
+
+### 7.2 `org.toml` boilerplate (lives in the private org pack)
+
+```toml
+version = 1
+name = "example-org"
+profiles = ["profiles/example-spring-gradle"]
+
+[ticket]
+system = "jira"
+pattern = 'PROJ-\d+'
+
+[knowledge.wiki]
+type = "confluence"
+site = "https://example.atlassian.net"
+spaces = ["ENG"]
+keywords = ["payments"]
+
+[compliance]
+sensitive_domain = true
+sensitive_fields_file = "compliance/sensitive-fields.md"
+external_notify = "metadata-only"
+
+[observability]
+apm = "datadog"
+site = "datadoghq.com"
+
+[notify]
+type = "slack"
+webhook_env = "HARNESS_SLACK_WEBHOOK"
+```
+
+### 7.3 Installation and optional components
+
+The CLI is stdlib-only. Optional components install on demand and are pinned for
+reproducibility.
+
+```bash
+git clone https://github.com/<owner>/ai-harness-kit ~/ai-harness-kit
+~/ai-harness-kit/install.sh                 # CLI + Claude Code plugin + user config + doctor
+~/ai-harness-kit/install.sh --with rag,kev  # same, plus optional components
+harness install rag | kev | graph           # add a component later
+harness doctor
+```
+
+| Component | Requires | `harness install <x>` does | Runtime |
+|---|---|---|---|
+| `rag` ([mcp-local-rag](https://www.npmjs.com/package/mcp-local-rag)) | Node ≥ 18 | install a pinned version, pre-fetch the embedding model to `~/.cache/ai-harness/models`, create `~/.local/share/ai-harness/rag/`, render `.mcp.json` entries | stdio MCP, started by the agent |
+| `kev` ([jaredpalmer/kev](https://github.com/jaredpalmer/kev), Apache-2.0) | uv, Python 3.12–3.13; Apple Silicon (MLX) or CUDA GPU | clone at a pinned tag into `~/.local/share/ai-harness/kev`, `uv sync --extra serve`, pick model size from RAM/GPU, verify weight checksums | `harness jev up\|down\|status` → HTTP `127.0.0.1:8009` |
+| `graph` (graphify) | Python | install a pinned version | CLI + post-edit hook |
+
+Kev model choice (from the Kev model cards): `kev-0.8b` for any Apple Silicon or
+4 GB GPU, `kev-4b` for a 32 GB Mac or L40S/H100 (recommended default), larger sizes
+for bigger hardware. Weights are pinned to a release tag (`@v1.0`) and downloaded
+from the model hub on first run.
+
+Instead of running Kev locally, a user may point `judge.kev.url` at any endpoint
+speaking the same System One API (a shared team server or the hosted service).
+Kev's own fine-tuning loop is the path for phase 2 of the decision ledger (§4.1).
+
+## 8. Stage engine
+
+The workflow is data (`core/stages.toml`), not code. Profiles and org packs add,
+remove or adjust stages without touching the engine.
+
+```toml
+[[stages]]
+id = "story"
+intake = true                          # import by default (§6.1)
+after = ["epic"]
+template = "story.md"
+path = "{{feature_dir}}/story.md"
+required_sections = ["Stories", "Acceptance Criteria", "Examples", "Open Questions"]
+blocking_questions = true
+exit.checks = ["ac_ids_unique", "every_ac_has_example"]
+exit.judge = ["Is every acceptance criterion testable?"]
+retrieval.rag = { collections = ["company", "project"], top = 8 }
+retrieval.graph = false
+
+[[stages]]
+id = "implementation"
+roles = ["layer-engineers"]
+after = ["contract"]
+gate_before = true
+evidence = ["red_output", "green_output"]
+exit.checks = ["red_before_green", "tests_added_for_each_ac"]
+
+[[stages]]
+id = "review"
+roles = ["code-reviewer", "architecture-reviewer?", "security-reviewer?"]   # ? = by trigger
+exit.checks = ["all_active_reviewers_approve"]
+```
+
+Default stages: `biz-spec → epic → story → impact → hld → technical-solution →
+contract → implementation → review → verification → release`.
+
+- **Size:** `small` (one layer, no contract change) keeps one `feature.md` with a section per stage; `standard` uses one file per stage. Size can be raised mid-feature, never lowered.
+- **Checkpoint:** `record` stores checksums of the artifact and pinned sources (files, wiki revisions). A changed pin marks that stage and all later stages `stale`.
+- **Questions:** structured (`id, text, owner, affects, status`). An open question blocks `record` only for the stages it affects.
+- **Judge exit checks with backend `none`:** ask the user; never skip.
+- **Storage:** `<repo>/.harness/features/<id>/`, git-ignored by default; `[features] commit = true` in `project.toml` opts in.
+- **Events:** every record and transition appends to `events.jsonl` for notifiers.
+
+```
+feature-init <id> [--size] [--from <url>]…   status · resume · intake refresh
+context <id> --stage S [--live]               record <id> --stage S --artifact …
+check <id> --before S                         verify <id> [--profile]
+question add|resolve <id> …
+```
+
+## 9. Delivery
+
+### 9.1 Adopting the kit in a repo that already has a hand-made harness
+
+1. Move organization-wide content into a private org pack.
+2. Run `harness init --dry-run`; compare the rendered agents and invariants with the existing harness files.
+3. Import an in-flight feature checkpoint into `.harness/features/`.
+4. Keep the old harness until a replay of a completed feature through the kit gives equivalent results, then remove it (through the action gate).
+
+### 9.2 Testing the kit
+
+- Unit tests with stdlib `unittest`; no test dependencies.
+- `examples/sample-service`: a synthetic repo with golden feature `PROJ-1`, replayed to check stage transitions, stale propagation, blocking questions, and gating with the `none` and a fake judge backend.
+- Judge backends are tested against a fake HTTP server speaking the System One API.
+- CI (GitHub Actions): unit tests, gitleaks, parse every TOML file.
+
+### 9.3 Error handling
+
+One rule everywhere: degrade, never pass silently. A missing component lowers
+the tier; an unreachable judge falls back to asking the user; a failed intake
+fetch falls back to paste mode; verification distinguishes `blocked` from `fail`.
+
+### 9.4 Sub-projects and MVP
+
+| # | Sub-project | Depends on |
+|---|---|---|
+| 1 | Core kit | — |
+| 2 | Knowledge (collections, wiki/tracker adapters, context router, write-back) | 1 |
+| 3 | Judge (interface, kev/llm/none, ledger) | 1 |
+| 4 | Notify and observability | 1 |
+| 5 | Feedback and eval | 2, 3 |
+
+Order: 1 → 3 → 2 → 4 → 5. Sub-project 1 ships with the judge interface wired to
+the `none` backend, so it is usable on its own.
+
+| MVP of sub-project 1 | Later |
+|---|---|
+| CLI: `init`, `doctor`, `feature-init` (`--from`, paste), `status`, `resume`, `record`, `check`, `context` (offline), `verify`, `question` | `context --live`, full adapters, harvest publishing (2) |
+| default `stages.toml` + templates | kev/llm backends, ledger (3) |
+| `spring-gradle` profile | notify (4), eval (5) |
+| plugin: `sdd-harness` skill, 7 role agents, gate and layer-scope hooks | |
+| `install.sh` + installers for `rag`, `kev`, `graph` | |
+| sample service + golden feature + CI | |
+
+## 10. Repository layout
+
+```
+ai-harness-kit/
+├─ install.sh · README.md · LICENSE
+├─ cli/harness.py
+├─ core/
+│  ├─ stages.toml
+│  ├─ templates/<stage>.md
+│  ├─ judge/ (interface, kev, llm, none) · mcp/jev_mcp.py
+│  └─ knowledge/
+├─ plugin/            # Claude Code plugin: skills · agents · hooks · commands
+├─ profiles/spring-gradle/ (profile.toml, verify.sh, agents/*.md.tmpl, conventions.md)
+├─ examples/sample-service/ + golden/   # synthetic only
+└─ tests/
+```
+
+## 11. Open-source hygiene
+
+- Only synthetic examples ship. No real tickets, specs, service names, hosts or domain rules.
+- Organization content lives in the org pack; personal content in user config; feature work in the project repo.
+- CI runs a secret and sensitive-data scan (e.g. gitleaks) on every push.
+- Vendored third-party skills keep their license and attribution.

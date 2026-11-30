@@ -1,0 +1,9 @@
+# Real pilot data — never commit (organization-specific)
+pilot-state/
+local-examples/
+
+# Local harness state
+.harness/features/
+__pycache__/
+*.pyc
+.DS_Store
