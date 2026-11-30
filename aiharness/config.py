@@ -59,6 +59,30 @@ def extends_chain(project: dict) -> list[str]:
     return chain
 
 
+# Keys that decide where data and credentials go. A cloned repo's harness.toml must not be able to
+# redirect a token or widen egress, so these come only from trusted layers (kit, stacks, org, user).
+TRUSTED_ONLY = [("judge", "kev", "url"), ("judge", "llm", "url"), ("judge", "llm", "api_key_env"),
+                ("judge", "backend"), ("knowledge", "publish"), ("intake",), ("notify",), ("egress",),
+                ("model_provider",), ("protected",), ("gate_actions",), ("compliance",)]
+
+
+def _get(d: dict, path: tuple) -> object:
+    for key in path:
+        if not isinstance(d, dict) or key not in d:
+            return None
+        d = d[key]
+    return d
+
+
+def _set(d: dict, path: tuple, value: object) -> None:
+    for key in path[:-1]:
+        d = d.setdefault(key, {})
+    if value is None:
+        d.pop(path[-1], None)
+    else:
+        d[path[-1]] = value
+
+
 def load(repo: Path) -> dict:
     """Return the merged configuration for a repo (never mutates inputs)."""
     user = load_user()
@@ -67,9 +91,10 @@ def load(repo: Path) -> dict:
     layers = [load_toml(kit_root() / "core" / "defaults.toml")]
     for entry in chain:
         layers.append(load_toml(resolve_extends(entry, user)))
-    layers.append(project)
-    layers.append(user.get("override", {}))
-    merged = deep_merge(*layers)
+    trusted = deep_merge(*layers, user.get("override", {}))
+    merged = deep_merge(*layers, project, user.get("override", {}))
+    for path in TRUSTED_ONLY:
+        _set(merged, path, _get(trusted, path))
     merged["_extends"] = chain
     merged["_user"] = user
     merged["_repo"] = str(repo)

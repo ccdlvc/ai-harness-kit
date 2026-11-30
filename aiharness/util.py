@@ -9,6 +9,8 @@ import re
 import subprocess
 import tempfile
 import tomllib
+import urllib.parse
+import urllib.request
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -142,8 +144,48 @@ def repo_files(repo: Path, limit: int = 20000) -> list[str]:
     return files
 
 
+MAX_HTTP_BYTES = 5 * 2**20
+
+
+class _StripAuthOnRedirect(urllib.request.HTTPRedirectHandler):
+    """Never forward credentials to a different host on redirect."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None and urllib.parse.urlparse(newurl).netloc != urllib.parse.urlparse(req.full_url).netloc:
+            for key in ("Authorization", "X-api-key", "x-api-key"):
+                new.headers.pop(key, None)
+                new.unredirected_hdrs.pop(key, None)
+        return new
+
+
+def http_open(req, timeout: float = 30) -> tuple[bytes, dict]:
+    """urlopen with a size cap and credential-stripping redirects."""
+    opener = urllib.request.build_opener(_StripAuthOnRedirect)
+    with opener.open(req, timeout=timeout) as resp:
+        data = resp.read(MAX_HTTP_BYTES + 1)
+        if len(data) > MAX_HTTP_BYTES:
+            raise ValueError(f"response larger than {MAX_HTTP_BYTES} bytes")
+        return data, dict(resp.headers)
+
+
+def credential_host_ok(url: str, allowed_base: str) -> bool:
+    """Credentials go only to the configured host, over https (plain http only for localhost)."""
+    target, allowed = urllib.parse.urlparse(url), urllib.parse.urlparse(allowed_base or "")
+    if not allowed.netloc or target.netloc != allowed.netloc:
+        return False
+    return target.scheme == "https" or target.hostname in ("127.0.0.1", "localhost")
+
+
+def worktree_digest(repo: Path) -> str:
+    """Fingerprint of HEAD + uncommitted changes, to tell whether a verification run is still current."""
+    parts = [git(repo, "rev-parse", "HEAD") or "", git(repo, "status", "--porcelain") or "",
+             git(repo, "diff", "HEAD") or ""]
+    return sha256_text("\n".join(parts))[:16]
+
+
 def safe_id(value: str, what: str = "id") -> str:
-    if not SAFE_ID.match(value or ""):
+    if not isinstance(value, str) or not SAFE_ID.fullmatch(value):
         raise ValueError(f"invalid {what}: {value!r} (letters, digits, . _ - only)")
     return value
 

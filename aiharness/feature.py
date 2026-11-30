@@ -26,7 +26,10 @@ class NeedsConfirmation(FeatureError):
 
 
 def feature_dir(repo: Path, fid: str) -> Path:
-    return repo / ".harness" / "features" / safe_id(fid, "feature id")
+    try:
+        return repo / ".harness" / "features" / safe_id(fid, "feature id")
+    except ValueError as exc:
+        raise FeatureError(str(exc)) from exc
 
 
 def state_path(repo: Path, fid: str) -> Path:
@@ -37,6 +40,8 @@ def load(repo: Path, fid: str) -> dict:
     state = read_json(state_path(repo, fid))
     if state is None:
         raise FeatureError(f"feature {fid} not found; run: harness feature-init {fid}")
+    for stage in stages_mod.load(config.load(repo)):  # stages added by overrides after feature-init
+        state["stages"].setdefault(stage["id"], {"status": "pending"})
     return state
 
 
@@ -226,6 +231,9 @@ def record(repo: Path, fid: str, sid: str, artifacts: list[str] | None = None,
         if missing:
             raise FeatureError(f"{main.name} is missing sections: {', '.join(missing)}")
         art_entries = [{"path": _rel(repo, main), "sha256": sha256_file(main)}]
+    for extra in list(artifacts or []) + list(pins):
+        if not (repo / _rel(repo, Path(extra))).is_file():
+            raise FeatureError(f"file not found: {extra}")
     for extra in artifacts or []:
         path = Path(extra)
         art_entries.append({"path": _rel(repo, path), "sha256": sha256_file(repo / _rel(repo, path))})

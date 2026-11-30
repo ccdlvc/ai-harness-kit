@@ -11,7 +11,7 @@ BIN_DIR="${AI_HARNESS_BIN:-$HOME/.local/bin}"
 WITH=""; GRAPH=1; DRY=0
 while [ $# -gt 0 ]; do
   case "$1" in
-    --with) WITH="$2"; shift 2 ;;
+    --with) [ $# -ge 2 ] || { echo "--with needs a list, e.g. --with rag,kev" >&2; exit 2; }; WITH="$2"; shift 2 ;;
     --with=*) WITH="${1#--with=}"; shift ;;
     --no-graph) GRAPH=0; shift ;;
     --dry-run) DRY=1; shift ;;
@@ -26,6 +26,9 @@ need git
 "$KIT/bin/harness" --help >/dev/null 2>&1 || { echo "Python >= 3.11 is required" >&2; exit 1; }
 
 run mkdir -p "$BIN_DIR" "$HOME_DIR"
+if [ -e "$BIN_DIR/harness" ] && [ "$(readlink "$BIN_DIR/harness")" != "$KIT/bin/harness" ]; then
+  echo "refusing to replace existing $BIN_DIR/harness (not ours); set AI_HARNESS_BIN to another directory" >&2; exit 1
+fi
 run ln -sf "$KIT/bin/harness" "$BIN_DIR/harness"
 case ":$PATH:" in *":$BIN_DIR:"*) ;; *) echo "note: add $BIN_DIR to PATH" ;; esac
 

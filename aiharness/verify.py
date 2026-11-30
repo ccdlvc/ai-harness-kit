@@ -7,12 +7,13 @@ from __future__ import annotations
 
 import os
 import re
+import signal
 import subprocess
 import time
 from pathlib import Path
 
 from . import config, events, experience, feature
-from .util import git, now_iso, read_json, write_json
+from .util import git, now_iso, read_json, worktree_digest, write_json
 
 MATRIX_SUITE = re.compile(r"^([\w-]+):\$\{matrix\.(\w+)\}$")
 
@@ -38,25 +39,50 @@ def expand(cfg: dict) -> list[dict]:
 def _classify(rc: int, output: str, vcfg: dict) -> str:
     if rc == 0:
         return "pass"
-    if rc in vcfg.get("blocked_exit_codes", [2, 126, 127]) or any(
-            p in output for p in vcfg.get("blocked_patterns", [])):
+    tail = "\n".join(output.splitlines()[-40:])  # a test that merely prints a pattern must still fail
+    if rc in vcfg.get("blocked_exit_codes", [126, 127]) or any(p in tail for p in vcfg.get("blocked_patterns", [])):
         return "blocked"
     return "fail"
 
 
+def runs(base: Path) -> list[Path]:
+    """result.json files ordered by run number (numeric, not lexical)."""
+    found = [p for p in base.glob("*/result.json") if p.parent.name.isdigit()] if base.is_dir() else []
+    return sorted(found, key=lambda p: int(p.parent.name))
+
+
 def _run_dir(base: Path) -> Path:
     base.mkdir(parents=True, exist_ok=True)
-    existing = [int(p.name) for p in base.iterdir() if p.is_dir() and p.name.isdigit()]
-    run = base / f"{(max(existing) + 1) if existing else 1:03d}"
-    run.mkdir()
-    return run
+    while True:
+        existing = [int(p.name) for p in base.iterdir() if p.is_dir() and p.name.isdigit()]
+        run = base / f"{(max(existing) + 1) if existing else 1:03d}"
+        try:
+            run.mkdir()
+            return run
+        except FileExistsError:  # a concurrent run took this number
+            continue
+
+
+def _execute(command: str, cwd: Path, env: dict, timeout: int) -> tuple[str, int]:
+    proc = subprocess.Popen(command, shell=True, cwd=cwd, env=env, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True, errors="replace", start_new_session=True)
+    try:
+        out, _ = proc.communicate(timeout=timeout)
+        return out or "", proc.returncode
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)  # kill the whole tree, not just the shell
+        except OSError:
+            pass
+        out, _ = proc.communicate()
+        return f"{out or ''}\ntimeout after {timeout}s", 124
 
 
 def run(repo: Path, fid: str | None = None, only: list[str] | None = None, timeout: int = 3600) -> dict:
     cfg = config.load(repo)
     vcfg = cfg.get("verify", {})
     base = (feature.feature_dir(repo, fid) if fid else repo / ".harness") / "verify"
-    previous = sorted(base.glob("*/result.json")) if base.is_dir() else []
+    previous = runs(base)
     rundir = _run_dir(base)
     started, results = time.time(), []
     for suite in expand(cfg):
@@ -68,12 +94,7 @@ def run(repo: Path, fid: str | None = None, only: list[str] | None = None, timeo
             results.append({"name": suite["name"], "outcome": "blocked", "rc": None, "log": log.name, "seconds": 0})
             continue
         t0 = time.time()
-        try:
-            proc = subprocess.run(suite["command"], shell=True, cwd=repo, capture_output=True, text=True,
-                                  timeout=timeout, env={**os.environ, **suite["env"]})
-            output, rc = proc.stdout + proc.stderr, proc.returncode
-        except subprocess.TimeoutExpired as exc:
-            output, rc = f"timeout after {timeout}s\n{exc.stdout or ''}", 124
+        output, rc = _execute(suite["command"], repo, {**os.environ, **suite["env"]}, timeout)
         log.write_text(f"$ {suite['command']}\n{output}")
         results.append({"name": suite["name"], "outcome": _classify(rc, output, vcfg), "rc": rc,
                         "log": log.name, "seconds": round(time.time() - t0, 1)})
@@ -81,7 +102,8 @@ def run(repo: Path, fid: str | None = None, only: list[str] | None = None, timeo
     outcome = "fail" if "fail" in outcomes else ("blocked" if "blocked" in outcomes or not results else "pass")
     result = {"outcome": outcome, "suites": results, "started": now_iso(),
               "seconds": round(time.time() - started, 1), "head": git(repo, "rev-parse", "HEAD"),
-              "dirty": bool(git(repo, "status", "--porcelain")), "profile": cfg.get("profile")}
+              "dirty": bool(git(repo, "status", "--porcelain")), "profile": cfg.get("profile"),
+              "partial": bool(only), "worktree": worktree_digest(repo)}
     write_json(rundir / "result.json", result)
     events.emit(repo, f"verify_{outcome if outcome != 'fail' else 'failed'}", feature=fid,
                 suites=[r["name"] for r in results if r["outcome"] != "pass"])

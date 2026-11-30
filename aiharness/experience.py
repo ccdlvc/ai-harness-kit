@@ -13,7 +13,7 @@ from . import config, events, feature, graph
 from . import judge as judge_mod
 from .judge.kev import JudgeUnavailable
 from .knowledge import frontmatter
-from .util import git, harness_home, jaccard, kit_root, load_toml, today
+from .util import git, harness_home, jaccard, kit_root, load_toml, now_iso, safe_id, today
 
 PROMOTE_CHECKS = ["Is this lesson reusable beyond the task where it was learned?",
                   "Is it specific and actionable?",
@@ -29,10 +29,17 @@ def _defaults() -> dict:
 
 
 def personal_dir(scope: str) -> Path:
+    if scope not in SCOPES:
+        raise ExperienceError(f"reuse_scope must be one of {', '.join(SCOPES)}")
     return harness_home() / "experience" / scope
 
 
+SCOPES = ("feature", "project", "stack", "org")
+SHA = re.compile(r"^[0-9a-f]{7,40}$")
+
+
 def write_record(directory: Path, meta: dict, notes: str) -> Path:
+    safe_id(meta["id"], "experience id")
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"{meta['id']}.md"
     path.write_text(frontmatter.dump(meta, notes))
@@ -49,9 +56,19 @@ def _key(meta: dict) -> str:
 
 def capture(repo: Path, fid: str, rec: dict, notes: str = "") -> Path:
     slug = re.sub(r"[^a-z0-9]+", "-", rec.get("trigger", "lesson").lower()).strip("-")[:40]
-    meta = {"id": f"exp-{today():%Y%m%d}-{slug}", "type": "episodic", "project": repo.name,
+    if rec.get("reuse_scope", "project") not in SCOPES:
+        raise ExperienceError(f"reuse_scope must be one of {', '.join(SCOPES)}")
+    base = f"exp-{now_iso()[:19].replace('-', '').replace(':', '').replace('T', '-')}-{slug or 'lesson'}"
+    cdir = feature.feature_dir(repo, fid) / "experience"
+    rid = base
+    n = 1
+    while (cdir / f"{rid}.md").exists():  # never overwrite a candidate the user already filled in
+        n += 1
+        rid = f"{base}-{n}"
+    meta = {"id": rid, "type": "episodic", "project": repo.name,
             "reuse_scope": "project", "confidence": "candidate", "status": "active", "evidence": [],
-            "symbols": [], "use_count": 0, "wrong_count": 0, "created": str(today()), **rec}
+            "symbols": [], "use_count": 0, "wrong_count": 0, "created": str(today()),
+            **{k: v for k, v in rec.items() if k != "id"}}
     path = write_record(feature.feature_dir(repo, fid) / "experience", meta, notes)
     events.emit(repo, "experience_candidate", feature=fid, id=meta["id"])
     return path
@@ -59,18 +76,27 @@ def capture(repo: Path, fid: str, rec: dict, notes: str = "") -> Path:
 
 def _evidence_ok(repo: Path, fid: str, item: str) -> bool:
     if item.startswith("commit:"):
-        return git(repo, "cat-file", "-e", item.split(":", 1)[1] + "^{commit}") is not None
-    if re.match(r"^https?://", item):
+        sha = item.split(":", 1)[1]
+        return bool(SHA.match(sha)) and git(repo, "cat-file", "-e", sha + "^{commit}") is not None
+    if re.match(r"^https://", item):
         return True
-    return (repo / item).exists() or (feature.feature_dir(repo, fid) / item).exists()
+    for base in (repo, feature.feature_dir(repo, fid)):
+        path = (base / item).resolve()
+        if path.is_relative_to(repo.resolve()) and path.exists():
+            return True
+    return False
 
 
 def _all_records() -> list[tuple[Path, dict, str]]:
     root = harness_home() / "experience"
     out = []
     for path in sorted(root.glob("*/*.md")) if root.is_dir() else []:
-        meta, body = read_record(path)
-        out.append((path, meta, body))
+        try:
+            meta, body = read_record(path)
+        except (ValueError, OSError):  # one corrupt file must not break recall for everything
+            continue
+        if isinstance(meta.get("id"), str):
+            out.append((path, meta, body))
     return out
 
 
@@ -85,10 +111,17 @@ def _judge_ok(repo: Path, text: str) -> tuple[bool, str]:
 
 
 def promote(repo: Path, fid: str, name: str, approve: bool = False) -> Path:
+    safe_id(name, "candidate name")
     cand = feature.feature_dir(repo, fid) / "experience" / f"{name}.md"
     if not cand.is_file():
         raise ExperienceError(f"candidate {name} not found in {cand.parent}")
-    meta, notes = read_record(cand)
+    try:
+        meta, notes = read_record(cand)
+    except ValueError as exc:
+        raise ExperienceError(f"candidate {name} has unreadable front matter: {exc}") from exc
+    safe_id(str(meta.get("id", "")), "experience id")
+    if meta.get("reuse_scope", "project") not in SCOPES:
+        raise ExperienceError(f"reuse_scope must be one of {', '.join(SCOPES)}")
     evidence = meta.get("evidence", [])
     bad = [e for e in evidence if not _evidence_ok(repo, fid, e)]
     if not evidence or bad:
@@ -159,8 +192,12 @@ def recall(repo: Path, query: str, top: int = 5) -> list[dict]:
         seen.setdefault(meta.get("id"), (path, meta, body))
     shared = repo / "docs" / "experience"
     for path in sorted(shared.glob("*.md")) if shared.is_dir() else []:
-        meta, body = read_record(path)
-        seen.setdefault(meta.get("id"), (path, meta, body))
+        try:
+            meta, body = read_record(path)
+        except (ValueError, OSError):
+            continue
+        if isinstance(meta.get("id"), str):
+            seen.setdefault(meta.get("id"), (path, meta, body))
     hits = []
     for path, meta, body in seen.values():
         if not _visible(repo, meta):

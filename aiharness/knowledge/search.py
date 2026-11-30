@@ -61,7 +61,7 @@ def _rag_cli(query: str, dirs: list[Path], top: int, cfg: dict) -> list[dict] | 
         return None
     version = cfg.get("knowledge", {}).get("rag_version", "0.23.3")
     cmd = ["npx", "-y", f"mcp-local-rag@{version}", "--db-path", str(db),
-           "--cache-dir", str(harness_home() / "cache" / "models"), "query", query]
+           "--cache-dir", str(harness_home() / "cache" / "models"), "query", query.lstrip("-") or "?"]
     for d in dirs:
         cmd += ["--scope", str(d.resolve())]
     try:
@@ -122,13 +122,13 @@ def search(repo: Path, cfg: dict, query: str, scope_list: list[str], top: int = 
     return [_annotate(h, repo, cfg) for h in kept][:top]
 
 
-def verify(cfg: dict, task: str, hits: list[dict]) -> list[dict]:
+def verify(cfg: dict, task: str, hits: list[dict], use_judge: bool = True) -> list[dict]:
     if not hits:
         return []
-    judge = judge_mod.get(cfg)
+    judge = judge_mod.get(cfg) if use_judge else judge_mod.none.NoneJudge()
     try:
         result = judge.verify(task, [h["text"] for h in hits])
-    except JudgeUnavailable:
+    except (JudgeUnavailable, KeyError, ValueError):
         result = judge_mod.none.NoneJudge().verify(task, [h["text"] for h in hits])
     out = []
     for hit, res in zip(hits, result["results"]):

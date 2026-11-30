@@ -694,3 +694,12 @@ stdlib Python CLI with no daemon. MCP servers run over stdio and are started by
 the agent; background work runs from hooks (`graphify update` after edits, sync
 on demand). A daemon is reconsidered only when measurements show a need for a
 file watcher or continuous multi-repo indexing.
+
+### 11.2 Trusted configuration keys
+
+A cloned repository is untrusted input. Keys that decide where data and credentials go — judge endpoints
+and key variables, wiki/tracker settings, notification targets, egress policy, protected paths, gate
+patterns, compliance — are read only from trusted layers (kit, stack profiles, org pack, user config),
+never from `.harness/harness.toml`. Credentials are sent only over https to the host named in the user's
+base-URL variable, and are dropped on cross-host redirects. Commands, prompts and queries are redacted
+before they are written to the ledger or logs.

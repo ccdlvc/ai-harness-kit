@@ -22,6 +22,12 @@ A guarantee holds the room until 18:00.
 """
 
 
+class FrontmatterEscapeTest(unittest.TestCase):
+    def test_multiline_and_control_chars_roundtrip(self):
+        meta = {"id": "x", "root_cause": 'line one\nline "two"\t\x01 done'}
+        self.assertEqual(frontmatter.parse(frontmatter.dump(meta, "b"))[0]["root_cause"], meta["root_cause"])
+
+
 class FrontmatterTest(unittest.TestCase):
     def test_roundtrip_toml(self):
         meta, body = frontmatter.parse(DOC)
@@ -118,7 +124,7 @@ class PublishTest(TempRepoCase):
             return 200, {}
 
         with FakeServer({"/wiki/rest/api/content/900/label": labels, "/wiki/rest/api/content": content}) as srv:
-            os.environ.update(HARNESS_WIKI_USER="u", HARNESS_WIKI_TOKEN="t")
+            os.environ.update(HARNESS_WIKI_USER="u", HARNESS_WIKI_TOKEN="t", HARNESS_WIKI_URL=srv.url)
             (self.home / "config.toml").write_text(
                 f'[override.knowledge.publish]\nparent_page = "{srv.url}/wiki/spaces/~me/pages/500/Proposals"\n')
             feature.init_feature(self.repo, "PROJ-1")

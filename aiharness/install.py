@@ -105,16 +105,21 @@ def jev_up(size: str | None = None) -> str:
     return f"started kev (pid {proc.pid}) on 127.0.0.1:{KEV_PORT}; first start downloads weights; log: {log}"
 
 
+def _is_kev(pid: int) -> bool:
+    """Guard against pid reuse: only a process running kev.serve counts."""
+    out = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout
+    return "kev.serve" in out
+
+
 def jev_status() -> str:
     pidfile = _pidfile()
     if not pidfile.is_file():
         return "stopped"
-    pid = int(pidfile.read_text())
     try:
-        os.kill(pid, 0)
-        return f"running (pid {pid})"
-    except OSError:
-        return "stopped (stale pid file)"
+        pid = int(pidfile.read_text())
+    except ValueError:
+        return "stopped (unreadable pid file)"
+    return f"running (pid {pid})" if _is_kev(pid) else "stopped (stale pid file)"
 
 
 def jev_down() -> str:
@@ -122,9 +127,11 @@ def jev_down() -> str:
     if not pidfile.is_file():
         return "not running"
     pid = int(pidfile.read_text())
+    pidfile.unlink()
+    if not _is_kev(pid):
+        return "not running (removed stale pid file)"
     try:
         os.killpg(pid, signal.SIGTERM)
     except OSError:
         pass
-    pidfile.unlink()
     return f"stopped pid {pid}"

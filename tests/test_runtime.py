@@ -90,7 +90,7 @@ class NotifyTest(TempRepoCase):
 
         with FakeServer({"/hook": hook}) as srv:
             os.environ["HARNESS_SLACK_WEBHOOK"] = f"{srv.url}/hook"
-            self.write(".harness/harness.toml", '[notify]\ntype = "slack"\n')
+            (self.home / "config.toml").write_text('[override.notify]\ntype = "slack"\n')
             events.emit(self.repo, "verify_failed", feature="PROJ-1", detail="customer email a@b.com in log")
             events.emit(self.repo, "stage_recorded", feature="PROJ-1", stage="story")
             sent = notify.flush(self.repo)

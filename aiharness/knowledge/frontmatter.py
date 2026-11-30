@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as _dt
+import json
 import re
 import tomllib
 
@@ -42,7 +43,7 @@ def _value(v) -> str:
         return v.isoformat()
     if isinstance(v, list):
         return "[" + ", ".join(_value(x) for x in v) + "]"
-    return '"' + str(v).replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return json.dumps(str(v), ensure_ascii=False)  # JSON string escapes are valid TOML basic strings
 
 
 def dump(meta: dict, body: str) -> str:

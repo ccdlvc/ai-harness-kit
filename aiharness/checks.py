@@ -93,11 +93,17 @@ def _all_active_reviewers_approve(ctx: dict) -> tuple[bool, str]:
 
 def _verification_passed(ctx: dict) -> tuple[bool, str]:
     import json
-    runs = sorted((Path(ctx["feature_dir"]) / "verify").glob("*/result.json"))
-    if not runs:
+    from .util import worktree_digest
+    from .verify import runs
+    found = runs(Path(ctx["feature_dir"]) / "verify")
+    if not found:
         return False, "no verification run; use: harness verify <id>"
-    outcome = json.loads(runs[-1].read_text()).get("outcome")
-    return outcome == "pass", f"latest verification: {outcome}"
+    result = json.loads(found[-1].read_text())
+    if result.get("partial"):
+        return False, "latest verification ran only some suites; run the full gate: harness verify <id>"
+    if result.get("worktree") and result["worktree"] != worktree_digest(Path(ctx["repo"])):
+        return False, "code changed since the latest verification; run it again"
+    return result.get("outcome") == "pass", f"latest verification: {result.get('outcome')}"
 
 
 def _harvest_done(ctx: dict) -> tuple[bool, str]:

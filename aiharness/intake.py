@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import html
+import http.client
 import json
 import os
 import re
@@ -16,7 +17,7 @@ import urllib.request
 from pathlib import Path
 
 from . import config, events, feature
-from .util import now_iso, sha256_file, sha256_text
+from .util import credential_host_ok, http_open, now_iso, sha256_file, sha256_text
 
 INTAKE_STAGES = ("biz-spec", "epic", "story")
 
@@ -48,8 +49,15 @@ def html_to_text(markup: str) -> str:
     return re.sub(r"[ \t]+", " ", re.sub(r"\n\s*\n+", "\n\n", text)).strip()
 
 
-def _auth_header(cfg: dict, user_key: str, token_key: str) -> dict:
+BASE_ENV = {"jira_user_env": "jira_url_env", "user_env": "base_url_env"}
+
+
+def _auth_header(cfg: dict, user_key: str, token_key: str, url: str) -> dict:
+    """Credentials only for the host named in the user's base-URL env var, over https."""
     icfg = cfg.get("intake", {}) | cfg.get("knowledge", {}).get("publish", {})
+    base = os.environ.get(icfg.get(BASE_ENV[user_key], ""), "")
+    if not credential_host_ok(url, base):
+        return {}
     user = os.environ.get(icfg.get(user_key, ""), "")
     token = os.environ.get(icfg.get(token_key, ""), "")
     if user and token:
@@ -61,8 +69,7 @@ def _auth_header(cfg: dict, user_key: str, token_key: str) -> dict:
 
 def _get(url: str, headers: dict) -> tuple[bytes, dict]:
     req = urllib.request.Request(url, headers={"Accept": "application/json", **headers})
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        return resp.read(), dict(resp.headers)
+    return http_open(req, timeout=30)
 
 
 def _base(url: str) -> str:
@@ -72,8 +79,8 @@ def _base(url: str) -> str:
 
 def _fetch_jira(url: str, cfg: dict) -> dict:
     key = urllib.parse.urlparse(url).path.split("/browse/")[1].split("/")[0]
-    raw, _ = _get(f"{_base(url)}/rest/api/2/issue/{key}?fields=summary,description,updated,issuetype",
-                  _auth_header(cfg, "jira_user_env", "jira_token_env"))
+    api = f"{_base(url)}/rest/api/2/issue/{urllib.parse.quote(key)}?fields=summary,description,updated,issuetype"
+    raw, _ = _get(api, _auth_header(cfg, "jira_user_env", "jira_token_env", api))
     data = json.loads(raw)
     fields = data["fields"]
     kind = (fields.get("issuetype") or {}).get("name", "").lower()
@@ -85,8 +92,8 @@ def _fetch_confluence(url: str, cfg: dict) -> dict:
     match = re.search(r"/pages/(\d+)", url) or re.search(r"pageId=(\d+)", url)
     if not match:
         raise IntakeError(f"cannot find a page id in {url}")
-    raw, _ = _get(f"{_base(url)}/wiki/rest/api/content/{match.group(1)}?expand=body.storage,version",
-                  _auth_header(cfg, "user_env", "token_env"))
+    api = f"{_base(url)}/wiki/rest/api/content/{match.group(1)}?expand=body.storage,version"
+    raw, _ = _get(api, _auth_header(cfg, "user_env", "token_env", api))
     data = json.loads(raw)
     return {"title": data.get("title", ""), "text": html_to_text(data["body"]["storage"]["value"]),
             "revision": str(data["version"]["number"]), "stage": "biz-spec"}
@@ -96,7 +103,8 @@ def _fetch_github(url: str, cfg: dict) -> dict:
     path = urllib.parse.urlparse(url).path.strip("/").split("/")
     owner, repo, number = path[0], path[1], path[3]
     token = os.environ.get(cfg.get("intake", {}).get("github_token_env", "GITHUB_TOKEN"), "")
-    raw, _ = _get(f"https://api.github.com/repos/{owner}/{repo}/issues/{number}",
+    raw, _ = _get(f"https://api.github.com/repos/{urllib.parse.quote(owner)}/{urllib.parse.quote(repo)}"
+                  f"/issues/{int(number)}",
                   {"Authorization": f"Bearer {token}"} if token else {})
     data = json.loads(raw)
     return {"title": data.get("title", ""), "text": data.get("body") or "",
@@ -108,12 +116,14 @@ def _fetch_url(url: str, cfg: dict) -> dict:
     text = raw.decode(errors="replace")
     if "html" in headers.get("Content-Type", "") or text.lstrip().startswith("<"):
         text = html_to_text(text)
-    revision = headers.get("ETag") or headers.get("Last-Modified") or sha256_text(text)[:12]
+    revision = sha256_text(text)[:12]  # content hash: weak or dynamic ETags would mark stages stale forever
     return {"title": url, "text": text, "revision": revision, "stage": "biz-spec"}
 
 
 def _fetch_file(source: str, repo: Path) -> dict:
-    path = (repo / source) if not Path(source).is_absolute() else Path(source)
+    path = (repo / source).resolve()
+    if not path.is_relative_to(repo.resolve()):
+        raise IntakeError(f"file sources must be inside the repository: {source}")
     if not path.is_file():
         raise IntakeError(f"file not found: {source}")
     name = path.name.lower()
@@ -128,7 +138,8 @@ def fetch(source: str, repo: Path, cfg: dict) -> dict:
     adapter = detect(source)
     try:
         data = _fetch_file(source, repo) if adapter == "file" else FETCHERS[adapter](source, cfg)
-    except (urllib.error.URLError, OSError, KeyError, ValueError, IndexError) as exc:
+    except (urllib.error.URLError, http.client.HTTPException, OSError, KeyError, ValueError,
+            IndexError, TypeError) as exc:
         raise IntakeError(f"could not fetch {source} via {adapter} ({exc}). "
                           "Check the token env vars, or use: harness intake <id> --paste <stage> < file") from exc
     return {"adapter": adapter, "url": source, **data}
@@ -137,7 +148,8 @@ def fetch(source: str, repo: Path, cfg: dict) -> dict:
 def _snapshot(repo: Path, fid: str, stage: str, n: int, data: dict) -> Path:
     path = feature.feature_dir(repo, fid) / "intake" / f"{stage}-{n}.md"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(f"<!-- source: {data['url']} | adapter: {data['adapter']} | revision: {data['revision']} -->\n"
+    meta = " | ".join(f"{k}: {str(data[k]).replace('--', '- -')}" for k in ("url", "adapter", "revision"))
+    path.write_text(f"<!-- {meta} -->\n"
                     f"# {data['title']}\n\n{data['text']}\n")
     return path
 
@@ -190,14 +202,23 @@ def refresh(repo: Path, fid: str) -> list[str]:
     """Re-fetch remote sources; rewrite changed snapshots; return stages that became stale."""
     cfg = config.load(repo)
     state = feature.load(repo, fid)
+    failed = []
     for entry in state["intake"]:
         if entry["adapter"] == "paste":
             continue
-        data = fetch(entry["url"], repo, cfg)
+        try:
+            data = fetch(entry["url"], repo, cfg)
+        except IntakeError as exc:
+            failed.append(str(exc))
+            continue
         if data["revision"] != entry["revision"]:
             n = int(Path(entry["snapshot"]).stem.rsplit("-", 1)[1])
             _snapshot(repo, fid, entry["stage"], n, data)
             entry.update(revision=data["revision"], fetched_at=now_iso())
             # keep entry["sha256"] at the recorded value so the pin mismatch marks the stage stale
     feature.save(repo, state)
-    return feature.refresh(repo, fid)
+    stale = feature.refresh(repo, fid)
+    if failed:
+        events.emit(repo, "intake_refresh_failed", feature=fid, count=len(failed))
+        raise IntakeError("some sources could not be refreshed (others were):\n  " + "\n  ".join(failed))
+    return stale

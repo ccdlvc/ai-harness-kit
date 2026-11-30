@@ -71,6 +71,10 @@ def _reply(rid, result=None, error=None) -> None:
 
 
 def serve() -> int:
+    try:
+        sys.stdin.reconfigure(errors="replace")
+    except AttributeError:
+        pass
     for line in sys.stdin:
         if not line.strip():
             continue
@@ -78,21 +82,35 @@ def serve() -> int:
             msg = json.loads(line)
         except json.JSONDecodeError:
             continue
-        rid, method = msg.get("id"), msg.get("method")
-        if method == "initialize":
-            _reply(rid, {"protocolVersion": "2024-11-05", "capabilities": {"tools": {}},
-                         "serverInfo": {"name": "ai-harness", "version": "0.1.0"}})
-        elif method == "tools/list":
-            _reply(rid, {"tools": [{"name": n, "description": d, "inputSchema": {
-                "type": "object", "properties": p, "required": r}} for n, (d, p, r) in TOOLS.items()]})
-        elif method == "tools/call":
-            params = msg.get("params", {})
-            try:
-                out = call(params.get("name"), params.get("arguments", {}))
-                text = out if isinstance(out, str) else json.dumps(out, ensure_ascii=False, default=str)
-                _reply(rid, {"content": [{"type": "text", "text": text}]})
-            except Exception as exc:  # noqa: BLE001 — report tool errors to the client, keep serving
-                _reply(rid, {"content": [{"type": "text", "text": f"error: {exc}"}], "isError": True})
-        elif rid is not None:
-            _reply(rid, error={"code": -32601, "message": f"method not found: {method}"})
+        if not isinstance(msg, dict):
+            continue
+        try:
+            _handle(msg)
+        except Exception as exc:  # noqa: BLE001 — never let one message stop the server
+            if msg.get("id") is not None:
+                _reply(msg["id"], error={"code": -32603, "message": str(exc)})
     return 0
+
+
+def _handle(msg: dict) -> None:
+    rid, method = msg.get("id"), msg.get("method")
+    if rid is None:
+        return  # notifications (e.g. notifications/initialized) get no reply
+    if method == "ping":
+        _reply(rid, {})
+    elif method == "initialize":
+        _reply(rid, {"protocolVersion": "2024-11-05", "capabilities": {"tools": {}},
+                     "serverInfo": {"name": "ai-harness", "version": "0.1.0"}})
+    elif method == "tools/list":
+        _reply(rid, {"tools": [{"name": n, "description": d, "inputSchema": {
+            "type": "object", "properties": p, "required": r}} for n, (d, p, r) in TOOLS.items()]})
+    elif method == "tools/call":
+        params = msg.get("params") or {}
+        try:
+            out = call(params.get("name"), params.get("arguments") or {})
+            text = out if isinstance(out, str) else json.dumps(out, ensure_ascii=False, default=str)
+            _reply(rid, {"content": [{"type": "text", "text": text}]})
+        except Exception as exc:  # noqa: BLE001 — report tool errors to the client, keep serving
+            _reply(rid, {"content": [{"type": "text", "text": f"error: {exc}"}], "isError": True})
+    else:
+        _reply(rid, error={"code": -32601, "message": f"method not found: {method}"})

@@ -3,19 +3,22 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 from . import (config, context, doctor, evals, experience, feature, feedback, hooks, init, install,
                intake, mcp_server, notify, verify)
 from . import judge as judge_mod
 from .knowledge import harvest, publish, scopes, search as ksearch
-from .util import harness_home, repo_root
+from .util import harness_home, repo_root, safe_id
 
 KNOWN_ERRORS = (feature.FeatureError, intake.IntakeError, config.ConfigError, experience.ExperienceError,
-                init.InitError, install.InstallError, publish.PublishError, KeyError, ValueError, FileNotFoundError)
+                init.InitError, install.InstallError, publish.PublishError, KeyError, ValueError, FileNotFoundError,
+                subprocess.CalledProcessError, tomllib.TOMLDecodeError)
 
 
 def _repo() -> Path:
@@ -184,18 +187,26 @@ def cmd_jev(a, repo):
 
 
 def cmd_org(a, repo):
+    name = safe_id(a.name, "org name")
     target = Path(a.source).expanduser()
     if not target.exists():
-        target = harness_home() / "orgs" / a.name
-        subprocess.run(["git", "clone", a.source, str(target)], check=True)
+        target = harness_home() / "orgs" / name
+        if not target.exists():
+            subprocess.run(["git", "clone", "--", a.source, str(target)], check=True)
     if not (target / "org.toml").is_file():
         raise config.ConfigError(f"{target} has no org.toml")
     cfg_path = config.user_config_path()
     cfg_path.parent.mkdir(parents=True, exist_ok=True)
     text = cfg_path.read_text() if cfg_path.is_file() else ""
-    if "[orgs]" not in text:
-        text += "\n[orgs]\n"
-    text = text.replace("[orgs]\n", f'[orgs]\n{a.name} = "{target}"\n', 1)
+    if name in tomllib.loads(text).get("orgs", {}):
+        print(f"org pack {name} already registered")
+        return 0
+    line = f"{name} = {json.dumps(str(target.resolve()))}\n"
+    if re.search(r"^\[orgs\]\s*$", text, re.M):
+        text = re.sub(r"^\[orgs\]\s*$\n?", lambda m: "[orgs]\n" + line, text, count=1, flags=re.M)
+    else:
+        text = text.rstrip() + "\n\n[orgs]\n" + line
+    tomllib.loads(text)  # never write an unreadable config
     cfg_path.write_text(text)
     print(f"registered org pack {a.name} → {target}")
     return 0

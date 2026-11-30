@@ -25,6 +25,7 @@ class LlmJudge:
         self.url = cfg.get("url", "https://api.anthropic.com/v1/messages")
         self.key = os.environ.get(cfg.get("api_key_env", "ANTHROPIC_API_KEY"), "")
         self.t = {"keep": 0.80, "review": 0.65, "auto": 0.92, **thresholds}
+        self.timeout = 60.0
 
     def _json(self, prompt: str) -> dict:
         if not self.key:
@@ -34,8 +35,8 @@ class LlmJudge:
         req = urllib.request.Request(self.url, data=body, headers={
             "content-type": "application/json", "x-api-key": self.key, "anthropic-version": "2023-06-01"})
         try:
-            raw = json.loads(urllib.request.urlopen(req, timeout=60).read())
-        except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
+            raw = json.loads(urllib.request.urlopen(req, timeout=self.timeout).read())
+        except (urllib.error.URLError, OSError, ValueError) as exc:
             raise JudgeUnavailable(f"llm judge: {exc}") from exc
         text = "".join(part.get("text", "") for part in raw.get("content", []))
         match = re.search(r"\{.*\}", text, re.S)

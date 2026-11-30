@@ -5,6 +5,7 @@ as drafts under .harness/proposals/ for the user to apply.
 """
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -39,7 +40,8 @@ def classify(text: str) -> str:
 
 
 def capture(repo: Path, kind: str, text: str, file: str | None = None, repo_name: str | None = None) -> dict:
-    event = {"at": now_iso(), "repo": repo_name or repo.name, "kind": kind, "text": text[:500],
+    from .knowledge.redact import redact
+    event = {"at": now_iso(), "repo": repo_name or repo.name, "kind": kind, "text": redact(text)[:500],
              "class": classify(text), "file": file}
     append_jsonl(_dir() / "events.jsonl", event)
     return event
@@ -135,13 +137,17 @@ def scan_rework(repo: Path) -> list[str]:
     for edit in edits:
         if edit.get("scanned"):
             continue
+        dirty = git(repo, "status", "--porcelain", "--", edit["file"])
         committed = git(repo, "show", f"HEAD:{edit['file']}")
-        if committed is None:
-            continue
+        if committed is None or dirty:
+            continue  # not committed yet, or still being edited: judge it later
         edit["scanned"] = True
-        if edit["snippet"] not in committed:
+        current = (repo / edit["file"]).read_text(errors="ignore") if (repo / edit["file"]).is_file() else ""
+        if edit["snippet"] not in committed and edit["snippet"] not in current:
             reworked.append(edit["file"])
             capture(repo, "rework", f"agent change rewritten by user in {edit['file']}: {edit['snippet']}",
                     file=edit["file"])
-    log_path.write_text("".join(__import__("json").dumps(e) + "\n" for e in edits))
+    tmp = log_path.with_suffix(".tmp")
+    tmp.write_text("".join(json.dumps(e) + "\n" for e in edits))
+    tmp.replace(log_path)
     return list(dict.fromkeys(reworked))

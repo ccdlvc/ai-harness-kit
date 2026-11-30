@@ -6,6 +6,7 @@ and updated in place on re-runs (page ids kept in harvest/pages.json). Content i
 from __future__ import annotations
 
 import html
+import http.client
 import json
 import re
 import urllib.error
@@ -15,7 +16,7 @@ from pathlib import Path
 
 from .. import config, events, feature
 from ..intake import _auth_header
-from ..util import read_json, write_json
+from ..util import http_open, read_json, sha256_text, write_json
 from .redact import redact, sensitive_fields
 
 
@@ -58,10 +59,9 @@ def _call(method: str, url: str, headers: dict, body: dict | list | None = None)
     req = urllib.request.Request(url, data=data, method=method,
                                  headers={"Content-Type": "application/json", "Accept": "application/json", **headers})
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            raw = resp.read()
-            return json.loads(raw) if raw else {}
-    except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
+        raw, _ = http_open(req, timeout=30)
+        return json.loads(raw) if raw else {}
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as exc:
         raise PublishError(f"{method} {url}: {exc}") from exc
 
 
@@ -81,13 +81,14 @@ def publish(repo: Path, fid: str, items: list[dict]) -> list[dict]:
     hdir = feature.feature_dir(repo, fid) / "harvest"
     pages = read_json(hdir / "pages.json", {})
     parent = _parent(cfg)
-    headers = _auth_header(cfg, "user_env", "token_env")
+    headers = _auth_header(cfg, "user_env", "token_env", f"{parent[0]}/wiki/rest/api/content") if parent else {}
     results = []
     for item in items:
         title = f"[harness] {fid} — {item['topic']}"
         body = redact(item["body"], fields)
         if not parent or not headers:
-            local = hdir / f"publish-{re.sub(r'[^a-z0-9]+', '-', item['topic'].lower()).strip('-')}.md"
+            slug = re.sub(r"[^a-z0-9]+", "-", item["topic"].lower()).strip("-")[:40]
+            local = hdir / f"publish-{slug or 'topic'}-{sha256_text(item['topic'])[:8]}.md"
             local.parent.mkdir(parents=True, exist_ok=True)
             local.write_text(f"# {title}\n\n{body}\n")
             results.append({"title": title, "action": "saved-locally", "path": str(local.relative_to(repo)),
@@ -102,14 +103,18 @@ def publish(repo: Path, fid: str, items: list[dict]) -> list[dict]:
             _call("PUT", f"{api}/{known['id']}", headers, {"type": "page", "title": title,
                   "version": {"number": version}, "body": storage})
             pages[title] = {"id": known["id"], "version": version}
+            write_json(hdir / "pages.json", pages)  # persist after every success
             results.append({"title": title, "action": "updated", "page_id": known["id"]})
             continue
         space = _call("GET", f"{api}/{parent_id}?expand=space", headers).get("space", {}).get("key")
         created = _call("POST", api, headers, {"type": "page", "title": title, "space": {"key": space},
                         "ancestors": [{"id": parent_id}], "body": storage})
+        if not created.get("id"):
+            raise PublishError(f"wiki did not return a page id for {title!r}")
+        pages[title] = {"id": created["id"], "version": created.get("version", {}).get("number", 1)}
+        write_json(hdir / "pages.json", pages)  # persist before labels so a later failure keeps the id
         _call("POST", f"{api}/{created['id']}/label", headers,
               [{"prefix": "global", "name": "harness-proposed"}, {"prefix": "global", "name": fid.lower()}])
-        pages[title] = {"id": created["id"], "version": created.get("version", {}).get("number", 1)}
         results.append({"title": title, "action": "created", "page_id": created["id"]})
         events.emit(repo, "proposal_ready", feature=fid, kind="wiki", page_id=created["id"])
     write_json(hdir / "pages.json", pages)

@@ -10,7 +10,8 @@ from pathlib import Path
 from . import config, experience, feature, graph
 from . import stages as stages_mod
 from .knowledge import search as ksearch
-from .util import append_jsonl, estimate_tokens, kit_root, load_toml, now_iso, read_json, read_jsonl, write_json
+from .knowledge.redact import redact
+from .util import append_jsonl, deep_merge, estimate_tokens, kit_root, load_toml, now_iso, read_json, read_jsonl, write_json
 
 POINTER_TOKENS = 60
 STACK = re.compile(r"Traceback \(most recent call last\)|^\s+at [\w.$]+\([\w.]*:\d+\)|Exception in thread|^panic:", re.M)
@@ -66,8 +67,9 @@ def _rules(repo: Path, cfg: dict) -> list[dict]:
     return items
 
 
-def _rag(repo: Path, cfg: dict, query: str, scopes: list[str], n: int) -> list[dict]:
-    hits = ksearch.verify(cfg, query, ksearch.search(repo, cfg, query, scopes, top=n))
+def _rag(repo: Path, cfg: dict, query: str, scopes: list[str], n: int, light: bool = False) -> list[dict]:
+    found = ksearch.search(repo, cfg, query, scopes, top=n, engine="builtin" if light else "auto")
+    hits = ksearch.verify(cfg, query, found, use_judge=not light)
     return [{"id": f"rag:{h['id']}", "source": "rag", "title": h.get("title", ""),
              "summary": " ".join(h["text"].split())[:160], "score": h.get("relevance") or h.get("score", 0),
              "full": h["text"], "ref": h["ref"], "note": "unverified" if h["verdict"] == "unverified" else ""}
@@ -95,11 +97,12 @@ def _experience(repo: Path, query: str, n: int) -> list[dict]:
 
 
 def prepare(repo: Path, query: str, stage: str | None = None, task_type_: str | None = None,
-            feature_id: str | None = None, budget: int | None = None, **kw) -> dict:
+            feature_id: str | None = None, budget: int | None = None, light: bool = False, **kw) -> dict:
+    """light=True (hooks): built-in search only, no subprocesses, separate pack file."""
     cfg = config.load(repo)
     ttype = task_type(cfg, explicit=task_type_ or kw.get("task_type"), stage=stage, prompt=query)
     recipe = load_toml(kit_root() / "core" / "context.toml")["recipes"][ttype]
-    recipe = {**recipe, **cfg.get("context", {}).get("recipes", {}).get(ttype, {})}
+    recipe = deep_merge(recipe, cfg.get("context", {}).get("recipes", {}).get(ttype, {}))
     budget = budget or cfg.get("context", {}).get("budget_tokens", 8000)
     top = cfg.get("context", {}).get("top_per_source", 5)
     cap = {k: max(1, min(top, int(budget * v / 100) // POINTER_TOKENS)) for k, v in recipe["shares"].items()}
@@ -107,8 +110,8 @@ def prepare(repo: Path, query: str, stage: str | None = None, task_type_: str | 
     if stage:
         scopes = stages_mod.get(stages_mod.load(cfg), stage).get("retrieval", {}).get("scopes", scopes)
     fid = feature_id or kw.get("feature") or feature.active(repo)
-    rag_items = _rag(repo, cfg, query, scopes, cap["rag"]) if recipe["shares"]["rag"] else []
-    items = (_rules(repo, cfg)[: cap["rules"]] + rag_items + _code(repo, query, cap["code"])
+    rag_items = _rag(repo, cfg, query, scopes, cap["rag"], light) if recipe["shares"]["rag"] else []
+    items = (_rules(repo, cfg)[: cap["rules"]] + rag_items + ([] if light else _code(repo, query, cap["code"]))
              + (_experience(repo, query, cap["experience"]) if recipe["shares"]["experience"] else []))
     lines, used, kept = [f"Context ({ttype}) — expand with: harness context expand <id>"], 0, []
     used = estimate_tokens(lines[0])
@@ -120,17 +123,17 @@ def prepare(repo: Path, query: str, stage: str | None = None, task_type_: str | 
         lines.append(line)
         used += estimate_tokens(line)
         kept.append(item)
-    write_json(_store(repo) / "pack.json", {i["id"]: {"source": i["source"], "full": i["full"],
-                                                      "ref": i.get("ref")} for i in kept})
-    _log(repo, kind="pack", feature=fid, stage=stage, task_type=ttype, query=query[:200],
+    store = _store(repo) / ("pack-signal.json" if light else "pack.json")
+    write_json(store, {i["id"]: {"source": i["source"], "full": i["full"], "ref": i.get("ref")} for i in kept})
+    _log(repo, kind="pack", feature=fid, stage=stage, task_type=ttype, query=redact(query)[:200],
          injected=[i["id"] for i in kept], tokens=used)
     if recipe["shares"]["rag"] and not rag_items and ttype in ("discovery", "docs"):
-        _log(repo, kind="gap", feature=fid, stage=stage, query=query[:200], scopes=scopes)
+        _log(repo, kind="gap", feature=fid, stage=stage, query=redact(query)[:200], scopes=scopes)
     return {"task_type": ttype, "items": kept, "tokens": used, "text": "\n".join(lines)}
 
 
 def expand(repo: Path, item_id: str) -> str:
-    pack = read_json(_store(repo) / "pack.json", {})
+    pack = {**read_json(_store(repo) / "pack-signal.json", {}), **read_json(_store(repo) / "pack.json", {})}
     if item_id not in pack:
         raise KeyError(f"{item_id} is not in the last context pack; run: harness context prepare")
     _log(repo, kind="expand", id=item_id)
@@ -143,7 +146,7 @@ def signal_pointers(repo: Path, text: str) -> str:
         return ""
     cfg = config.load(repo)
     limit = cfg.get("context", {}).get("signal_max_tokens", 300)
-    pack = prepare(repo, text[:400], budget=limit)
+    pack = prepare(repo, text[:400], budget=limit, light=True)
     return pack["text"][: limit * 4] if len(pack["items"]) else ""
 
 
@@ -160,7 +163,7 @@ def l0(repo: Path) -> str:
             state = feature.load(repo, fid)
             parts.append(f"Active feature {fid} — {state['title']} (stage: {state['stage']})")
             parts.append("Next: " + feature.next_action(repo, fid))
-        except feature.FeatureError:
+        except (feature.FeatureError, ValueError, KeyError):
             pass
     parts.append("Tools: harness context prepare|expand · harness status · graphify query")
     return "\n".join(parts)[:limit]

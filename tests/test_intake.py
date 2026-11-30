@@ -42,8 +42,8 @@ class IntakeFlowTest(TempRepoCase):
                          "body": {"storage": {"value": f"<p>Rule v{page['version']}</p>"}}}
 
         with FakeServer({"/rest/api/2/issue/": jira, "/wiki/rest/api/content/": conf}) as srv:
-            os.environ.update(HARNESS_TRACKER_USER="u", HARNESS_TRACKER_TOKEN="t",
-                              HARNESS_WIKI_USER="u", HARNESS_WIKI_TOKEN="t")
+            os.environ.update(HARNESS_TRACKER_USER="u", HARNESS_TRACKER_TOKEN="t", HARNESS_TRACKER_URL=srv.url,
+                              HARNESS_WIKI_USER="u", HARNESS_WIKI_TOKEN="t", HARNESS_WIKI_URL=srv.url)
             feature.init_feature(self.repo, "PROJ-1")
             entries = intake.add_sources(self.repo, "PROJ-1", [
                 f"{srv.url}/wiki/spaces/ENG/pages/1001/Rules", f"{srv.url}/browse/PROJ-1"])
@@ -58,6 +58,22 @@ class IntakeFlowTest(TempRepoCase):
             changed = intake.refresh(self.repo, "PROJ-1")
             self.assertEqual(changed, ["biz-spec"])
             self.assertEqual(feature.load(self.repo, "PROJ-1")["stages"]["biz-spec"]["status"], "stale")
+
+    def test_credentials_never_sent_to_other_hosts(self):
+        def jira(method, body):
+            return 200, {"fields": {"summary": "x", "updated": "1"}}
+        with FakeServer({"/rest/api/2/issue/": jira}) as srv:
+            os.environ.update(HARNESS_TRACKER_USER="u", HARNESS_TRACKER_TOKEN="secret",
+                              HARNESS_TRACKER_URL="https://tracker.example.com")
+            feature.init_feature(self.repo, "PROJ-1")
+            intake.add_sources(self.repo, "PROJ-1", [f"{srv.url}/browse/PROJ-1"])
+            self.assertNotIn("Authorization", srv.requests[0]["headers"])
+
+    def test_file_source_must_stay_inside_repo(self):
+        (self.tmp / "outside.md").write_text("secret")
+        feature.init_feature(self.repo, "PROJ-1")
+        with self.assertRaises(intake.IntakeError):
+            intake.add_sources(self.repo, "PROJ-1", ["../outside.md"])
 
     def test_paste(self):
         feature.init_feature(self.repo, "PROJ-1")

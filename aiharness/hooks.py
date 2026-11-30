@@ -15,10 +15,13 @@ from pathlib import Path
 from . import config, context, events, feature, feedback, graph, notify
 from . import judge as judge_mod
 from .judge import ledger
-from .judge.kev import JudgeUnavailable
+from .judge.kev import JudgeUnavailable  # noqa: F401
+from .knowledge.redact import redact, sensitive_fields
 from .util import glob_match, now_iso, repo_root
 
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
+HOOK_JUDGE_TIMEOUT = 20.0
+LOG_MAX_BYTES = 512 * 1024
 FAILING = re.compile(r"\bFAIL(ED)?\b|AssertionError|Tests? failed|BUILD FAILED|\d+ failing")
 
 
@@ -46,12 +49,21 @@ def _gate(repo: Path, cfg: dict, command: str, intent: str) -> dict | None:
     if not hit:
         return None
     judge = judge_mod.get(cfg)
+    if hasattr(judge, "timeout"):
+        judge.timeout = HOOK_JUDGE_TIMEOUT  # stay well inside the hook's own timeout
     try:
         result = judge.gate(command, intent or "no intent given")
-    except JudgeUnavailable:
+        if result.get("decision") not in ("allow", "ask_user", "block"):
+            raise ValueError("malformed judge reply")
+    except Exception:  # noqa: BLE001 — any judge failure fails closed: ask the human
         result = judge_mod.none.NoneJudge().gate(command, intent)
-    ledger.record(repo, feature=feature.active(repo), stage=None, kind="gate", task=intent or command,
-                  candidates=[command], result=result, profile=cfg.get("profile"))
+    fields = sensitive_fields(cfg)
+    try:
+        ledger.record(repo, feature=feature.active(repo), stage=None, kind="gate",
+                      task=redact(intent or command, fields), candidates=[redact(command, fields)],
+                      result={k: v for k, v in result.items() if k != "action"}, profile=cfg.get("profile"))
+    except OSError:
+        pass
     decision = result["decision"]
     if decision == "allow":
         return None  # normal permission flow still applies
@@ -94,7 +106,7 @@ def _reminder(repo: Path, rel: str) -> str:
         return ""
     try:
         problems = feature.check_before(repo, fid, "implementation")
-    except (feature.FeatureError, KeyError):
+    except (feature.FeatureError, KeyError, ValueError):
         return ""
     if not problems:
         return ""
@@ -158,18 +170,24 @@ def handle(event: str, payload: dict) -> dict | None:
         return HANDLERS[event](repo, config.load(repo), payload)
     except Exception:  # noqa: BLE001 — a hook must never break the session
         if repo is not None:
-            log = repo / ".harness" / "hooks.log"
-            log.parent.mkdir(parents=True, exist_ok=True)
-            with log.open("a") as handle_:
-                handle_.write(f"{now_iso()} {event}\n{traceback.format_exc()}\n")
+            try:
+                log = repo / ".harness" / "hooks.log"
+                if log.is_file() and log.stat().st_size > LOG_MAX_BYTES:
+                    log.replace(log.with_suffix(".log.1"))
+                with log.open("a") as handle_:
+                    handle_.write(f"{now_iso()} {event}\n{traceback.format_exc()}\n")
+            except OSError:
+                pass
         return None
 
 
 def main(event: str) -> int:
-    raw = sys.stdin.read()
     try:
+        raw = sys.stdin.buffer.read().decode("utf-8", errors="replace")
         payload = json.loads(raw) if raw.strip() else {}
-    except json.JSONDecodeError:
+    except (OSError, ValueError):
+        return 0
+    if not isinstance(payload, dict):
         return 0
     out = handle(event, payload)
     if out:

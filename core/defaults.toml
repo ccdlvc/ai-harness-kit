@@ -30,7 +30,7 @@ size = "standard"
 [verify]
 suites = ["unit"]
 coverage_min = 0.8
-blocked_exit_codes = [2, 126, 127]
+blocked_exit_codes = [126, 127]   # not found / not executable
 blocked_patterns = ["Cannot connect to the Docker daemon", "command not found", "401 Unauthorized"]
 [verify.commands]
 unit = "true"

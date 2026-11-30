@@ -34,14 +34,15 @@ class KevJudge:
         self.url = cfg.get("url", "http://127.0.0.1:8009").rstrip("/")
         self.model = cfg.get("model", "kev-latest")
         self.t = {"keep": 0.75, "review": 0.60, "auto": 0.85, **thresholds}
+        self.timeout = 60.0
 
     def _ask(self, state: dict, questions: dict, endpoint: str = "systemone") -> dict:
         body = json.dumps({"model": self.model, "state": state, "questions": questions}).encode()
         req = urllib.request.Request(f"{self.url}/v1/{endpoint}", data=body,
                                      headers={"Content-Type": "application/json"})
         try:
-            return json.loads(urllib.request.urlopen(req, timeout=60).read())
-        except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
+            return json.loads(urllib.request.urlopen(req, timeout=self.timeout).read())
+        except (urllib.error.URLError, OSError, ValueError) as exc:
             raise JudgeUnavailable(f"kev at {self.url}: {exc}") from exc
 
     def rank(self, task: str, candidates: list[str]) -> dict:
