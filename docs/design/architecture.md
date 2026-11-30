@@ -191,6 +191,50 @@ Storage: candidate and verified records live in the user's directory
 successfully at least twice) are proposed into `<repo>/docs/experience/` through
 a PR, so the team shares only mature experience.
 
+### 4.3 Feedback and promotion
+
+The harness improves from daily work without hand-editing prompts.
+
+**L0 — detecting corrections:**
+
+| Signal | Detection | Confidence |
+|---|---|---|
+| user rewrites lines the agent wrote, before commit | diff between agent edit and commit on the same file (human rework) | high |
+| corrective prompt ("don't use X", "use Y instead") | prompt-submit hook + judge classification | medium |
+| review finding, by category | review output | high |
+| user overrides a judge decision | ledger | high |
+| agent commit reverted | git log | high |
+
+**Classification** (`Judge.rank`): convention / preference → rule candidate;
+process → skill candidate; domain fact → knowledge write-back (§5.1); one-off →
+dropped. Events of the same class and similar content are clustered and counted.
+
+**Promotion ladder:**
+
+| Step | Condition | Output | Approved by |
+|---|---|---|---|
+| L0 → L1 memory | evidence + judge (§4.2 pipeline) | experience record | batch approval |
+| L1 → L2 skill | same procedure succeeds in ≥ 3 tasks | draft skill | user |
+| L1 → L3 rule | same correction ≥ 3 times, or in ≥ 2 projects | diff to project invariants / stack conventions / org pack | user, via PR |
+| L3 → L4 guardrail | the rule is machine-checkable | ast-grep / Semgrep / ArchUnit rule with passing and failing fixtures, run in verify | user, via PR |
+
+Example: three corrections from field injection to constructor injection →
+L3 rule in the `spring-gradle` conventions → L4 architecture test that fails on
+field injection, with fixtures. Enforcement no longer depends on the model
+remembering.
+
+**Safety:**
+
+- Protected paths (security policies, mandatory rules, gate list, thresholds): a hook denies agent edits; agents may only file proposals.
+- Never weaken automatically: removing a rule, lowering a threshold or disabling a guardrail is always an explicit user action.
+- Evaluate before adopting: every rule or skill change runs against the task regression set; a metric regression rejects it.
+- Self-cleaning: rules that never fire, or guardrails with repeated false positives, are proposed for removal.
+
+**Review cadence:** project-scope proposals are reviewed in the release-stage
+harvest of the feature; stack- and org-scope proposals are collected into a
+weekly digest (`harness feedback review`), which gives time to observe repeats
+across projects without slowing features down.
+
 ## 5. Knowledge
 
 | Tool | Answers | Stages |
