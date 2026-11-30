@@ -122,6 +122,26 @@ def jaccard(a: str, b: str) -> float:
     return len(wa & wb) / len(wa | wb)
 
 
+def glob_match(rel: str, pattern: str) -> bool:
+    """Glob where '*' may cross '/', and a leading '**/' also matches at the root."""
+    import fnmatch
+    return fnmatch.fnmatch(rel, pattern) or (pattern.startswith("**/") and fnmatch.fnmatch(rel, pattern[3:]))
+
+
+def repo_files(repo: Path, limit: int = 20000) -> list[str]:
+    """Tracked + untracked (not ignored) files, falling back to a filesystem walk outside git."""
+    out = git(repo, "ls-files", "--cached", "--others", "--exclude-standard")
+    if out is not None:
+        return out.splitlines()[:limit]
+    files = []
+    for path in repo.rglob("*"):
+        if path.is_file() and ".git" not in path.parts:
+            files.append(str(path.relative_to(repo)))
+            if len(files) >= limit:
+                break
+    return files
+
+
 def safe_id(value: str, what: str = "id") -> str:
     if not SAFE_ID.match(value or ""):
         raise ValueError(f"invalid {what}: {value!r} (letters, digits, . _ - only)")

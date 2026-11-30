@@ -1,0 +1,10 @@
+# Pinned versions of optional components. Bump deliberately, after running the eval set.
+[rag]
+version = "0.23.3"           # npm: mcp-local-rag
+
+[kev]
+tag = "kev-1.0"              # github.com/jaredpalmer/kev release tag
+weights_tag = "v1.0"         # Hugging Face revision tag of the weights
+
+[graph]
+version = "0.9.112"          # PyPI: graphifyy

@@ -1,0 +1,302 @@
+"""`harness` command line. Every command works without an LLM; agents call the same commands."""
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+from . import (config, context, doctor, evals, experience, feature, feedback, hooks, init, install,
+               intake, mcp_server, notify, verify)
+from . import judge as judge_mod
+from .knowledge import harvest, publish, scopes, search as ksearch
+from .util import harness_home, repo_root
+
+KNOWN_ERRORS = (feature.FeatureError, intake.IntakeError, config.ConfigError, experience.ExperienceError,
+                init.InitError, install.InstallError, publish.PublishError, KeyError, ValueError, FileNotFoundError)
+
+
+def _repo() -> Path:
+    return repo_root(Path.cwd())
+
+
+def _fid(repo: Path, given: str | None) -> str:
+    fid = given or feature.active(repo)
+    if not fid:
+        raise feature.FeatureError("no feature given and none active; run: harness feature-init <id>")
+    return fid
+
+
+def _print(obj) -> None:
+    print(obj if isinstance(obj, str) else json.dumps(obj, indent=2, ensure_ascii=False, default=str))
+
+
+def cmd_init(a, repo):
+    if a.accept:
+        _print([str(p) for p in init.accept(repo, force=a.force)])
+    elif not (repo / ".harness" / "harness.toml").exists():
+        paths = init.propose(repo, a.profile)
+        print("Proposal written:\n  " + "\n  ".join(str(p.relative_to(repo)) for p in paths))
+        if not a.yes:
+            print("Review it (or let an agent refine it with the harness-init skill), then: harness init --accept")
+            return 0
+        init.accept(repo)
+    for path, action in init.render(repo, dry_run=a.dry_run):
+        print(f"{action:<9} {path.relative_to(repo)}")
+    if shutil.which("graphify") and not (repo / "graphify-out").exists():
+        print("Tip: build the code graph once with the /graphify skill (graphify is installed).")
+    print(doctor.format_report(doctor.run(repo)))
+    return 0
+
+
+def cmd_render(a, repo):
+    for path, action in init.render(repo, dry_run=a.dry_run):
+        print(f"{action:<9} {path.relative_to(repo)}")
+    return 0
+
+
+def cmd_feature_init(a, repo):
+    state = feature.init_feature(repo, a.id, title=a.title, size=a.size)
+    if a.sources:
+        intake.add_sources(repo, a.id, a.sources)
+    print(f"feature {state['id']} created ({state['size']}) at {feature.feature_dir(repo, a.id).relative_to(repo)}")
+    print("Next: " + feature.next_action(repo, a.id))
+    return 0
+
+
+def cmd_intake(a, repo):
+    fid = _fid(repo, a.id)
+    if a.refresh:
+        print("stale: " + (", ".join(intake.refresh(repo, fid)) or "none"))
+    if a.paste:
+        _print(intake.add_paste(repo, fid, a.paste, sys.stdin.read()))
+    if a.sources:
+        _print(intake.add_sources(repo, fid, a.sources))
+    return 0
+
+
+def cmd_record(a, repo):
+    fid = _fid(repo, a.id)
+    try:
+        feature.record(repo, fid, a.stage, artifacts=a.artifact, pins=a.pin, confirm=a.confirm)
+    except feature.NeedsConfirmation as exc:
+        print(str(exc))
+        return 3
+    print(f"recorded {a.stage}. Next: {feature.next_action(repo, fid)}")
+    return 0
+
+
+def cmd_check(a, repo):
+    problems = feature.check_before(repo, _fid(repo, a.id), a.before)
+    print("clean" if not problems else "\n".join(f"✖ {p}" for p in problems))
+    return 0 if not problems else 1
+
+
+def cmd_question(a, repo):
+    fid = _fid(repo, a.id)
+    if a.action == "add":
+        print(feature.add_question(repo, fid, a.text, owner=a.owner, affects=[s for s in a.affects.split(",") if s]))
+    elif a.action == "resolve":
+        feature.resolve(repo, fid, a.qid, a.text)
+    elif a.action == "assume":
+        feature.assume(repo, fid, a.qid, a.text)
+    return 0
+
+
+def cmd_context(a, repo):
+    if a.action == "prepare":
+        print(context.prepare(repo, a.text, stage=a.stage, task_type_=a.task_type, budget=a.budget)["text"])
+    elif a.action == "expand":
+        print(context.expand(repo, a.text))
+    elif a.action == "l0":
+        print(context.l0(repo))
+    return 0
+
+
+def cmd_knowledge(a, repo):
+    cfg = config.load(repo)
+    if a.action == "search":
+        hits = ksearch.verify(cfg, a.arg, ksearch.search(repo, cfg, a.arg, a.scope or list(scopes.SCOPES[:4])))
+        for h in hits:
+            flags = " ".join(f for f, on in (("unverified", h["verdict"] == "unverified"),
+                                             ("stale-source", h["stale_source"]), ("proposed", h["unverified_source"])) if on)
+            print(f"- {h['id']} [{h['scope']}] {h['ref']} {flags}\n  {' '.join(h['text'].split())[:240]}")
+    elif a.action == "link":
+        _print([str(p) for p in scopes.link_project(repo, cfg)])
+    elif a.action == "harvest":
+        print(harvest.harvest(repo, _fid(repo, a.arg)).read_text())
+    elif a.action == "publish":
+        _print(publish.publish_from_dir(repo, _fid(repo, a.arg)))
+    return 0
+
+
+def cmd_memory(a, repo):
+    if a.action == "capture":
+        rec = {"type": a.type, "trigger": a.trigger, "root_cause": a.root_cause, "resolution": a.resolution,
+               "evidence": a.evidence or [], "symbols": a.symbol or [], "reuse_scope": a.scope}
+        print(experience.capture(repo, _fid(repo, a.id), rec))
+    elif a.action == "promote":
+        print(experience.promote(repo, _fid(repo, a.id), a.name, approve=a.approve))
+    elif a.action == "recall":
+        for h in experience.recall(repo, a.query):
+            print(f"- {h['id']} ({h['meta'].get('confidence')}, score {h['score']}): {h['summary']}")
+    elif a.action == "mark":
+        _print(experience.mark(a.name, a.outcome))
+    elif a.action == "decay":
+        _print(experience.decay(repo))
+    elif a.action == "propose":
+        _print([str(p) for p in experience.propose_proven(repo)])
+    return 0
+
+
+def cmd_feedback(a, repo):
+    if a.action == "review":
+        feedback.build_proposals(config.load(repo))
+        print(feedback.digest(scope=a.scope))
+    elif a.action == "decide":
+        out = feedback.decide(repo, a.pid, a.decision)
+        print(f"{a.decision}ed" + (f"; draft: {out}" if out else ""))
+    elif a.action == "scan-rework":
+        _print(feedback.scan_rework(repo))
+    return 0
+
+
+def cmd_verify(a, repo):
+    fid = a.id or feature.active(repo)
+    res = verify.run(repo, fid, only=a.suite)
+    for s in res["suites"]:
+        print(f"{s['outcome']:<8} {s['name']:<24} {s['seconds']}s  {res['dir']}/{s['log']}")
+    print(f"outcome: {res['outcome']}")
+    return {"pass": 0, "fail": 1, "blocked": 2}[res["outcome"]]
+
+
+def cmd_install(a, repo):
+    steps = install.install(a.component, dry_run=a.dry_run)
+    print(("would run:\n  " if a.dry_run else "ran:\n  ") + "\n  ".join(steps))
+    return 0
+
+
+def cmd_jev(a, repo):
+    print({"up": lambda: install.jev_up(a.size), "down": install.jev_down, "status": install.jev_status}[a.action]())
+    return 0
+
+
+def cmd_org(a, repo):
+    target = Path(a.source).expanduser()
+    if not target.exists():
+        target = harness_home() / "orgs" / a.name
+        subprocess.run(["git", "clone", a.source, str(target)], check=True)
+    if not (target / "org.toml").is_file():
+        raise config.ConfigError(f"{target} has no org.toml")
+    cfg_path = config.user_config_path()
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    text = cfg_path.read_text() if cfg_path.is_file() else ""
+    if "[orgs]" not in text:
+        text += "\n[orgs]\n"
+    text = text.replace("[orgs]\n", f'[orgs]\n{a.name} = "{target}"\n', 1)
+    cfg_path.write_text(text)
+    print(f"registered org pack {a.name} → {target}")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="harness", description="Spec-driven, test-driven AI harness for any repo.")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("init"); s.add_argument("--profile"); s.add_argument("--yes", action="store_true")
+    s.add_argument("--accept", action="store_true"); s.add_argument("--force", action="store_true")
+    s.add_argument("--dry-run", action="store_true")
+    s = sub.add_parser("render"); s.add_argument("--dry-run", action="store_true")
+    sub.add_parser("doctor")
+    s = sub.add_parser("feature-init"); s.add_argument("id"); s.add_argument("--title")
+    s.add_argument("--size", choices=["small", "standard"]); s.add_argument("--from", dest="sources", action="append")
+    s = sub.add_parser("use"); s.add_argument("id")
+    for name in ("status", "resume"):
+        s = sub.add_parser(name); s.add_argument("id", nargs="?")
+    s = sub.add_parser("artifact"); s.add_argument("id"); s.add_argument("stage")
+    s = sub.add_parser("intake"); s.add_argument("id", nargs="?"); s.add_argument("--from", dest="sources", action="append")
+    s.add_argument("--paste", metavar="STAGE"); s.add_argument("--refresh", action="store_true")
+    s = sub.add_parser("record"); s.add_argument("id", nargs="?"); s.add_argument("--stage", required=True)
+    s.add_argument("--artifact", action="append"); s.add_argument("--pin", action="append", default=[])
+    s.add_argument("--confirm", action="store_true")
+    s = sub.add_parser("check"); s.add_argument("id", nargs="?"); s.add_argument("--before", required=True)
+    s = sub.add_parser("question"); s.add_argument("action", choices=["add", "resolve", "assume"])
+    s.add_argument("id", nargs="?"); s.add_argument("--qid"); s.add_argument("--text", required=True)
+    s.add_argument("--owner", default="product"); s.add_argument("--affects", default="")
+    s = sub.add_parser("context"); s.add_argument("action", choices=["prepare", "expand", "l0"])
+    s.add_argument("text", nargs="?", default=""); s.add_argument("--stage"); s.add_argument("--task-type")
+    s.add_argument("--budget", type=int)
+    s = sub.add_parser("knowledge"); s.add_argument("action", choices=["search", "link", "harvest", "publish"])
+    s.add_argument("arg", nargs="?"); s.add_argument("--scope", action="append")
+    s = sub.add_parser("memory"); s.add_argument("action", choices=["capture", "promote", "recall", "mark", "decay", "propose"])
+    s.add_argument("--id"); s.add_argument("--name"); s.add_argument("--query", default="")
+    s.add_argument("--outcome", choices=["used_ok", "wrong"]); s.add_argument("--approve", action="store_true")
+    s.add_argument("--type", default="episodic", choices=["episodic", "failure"]); s.add_argument("--trigger", default="")
+    s.add_argument("--root-cause", default=""); s.add_argument("--resolution", default="")
+    s.add_argument("--evidence", action="append"); s.add_argument("--symbol", action="append")
+    s.add_argument("--scope", default="project", choices=["feature", "project", "stack", "org"])
+    s = sub.add_parser("feedback"); s.add_argument("action", choices=["review", "decide", "scan-rework"])
+    s.add_argument("pid", nargs="?"); s.add_argument("decision", nargs="?", choices=["accept", "reject"])
+    s.add_argument("--scope", choices=["project", "stack", "org"])
+    s = sub.add_parser("verify"); s.add_argument("id", nargs="?"); s.add_argument("--suite", action="append")
+    s = sub.add_parser("install"); s.add_argument("component", choices=["rag", "kev", "graph"])
+    s.add_argument("--dry-run", action="store_true")
+    s = sub.add_parser("jev"); s.add_argument("action", choices=["up", "down", "status"]); s.add_argument("--size")
+    s = sub.add_parser("org"); s.add_argument("action", choices=["add"]); s.add_argument("source"); s.add_argument("--name", required=True)
+    s = sub.add_parser("notify"); s.add_argument("action", choices=["flush", "test"])
+    s = sub.add_parser("eval"); s.add_argument("action", choices=["report", "run", "baseline"])
+    s = sub.add_parser("judge"); s.add_argument("action", choices=["gate", "rank"]); s.add_argument("args", nargs="+")
+    s = sub.add_parser("hook"); s.add_argument("event", choices=list(hooks.HANDLERS))
+    sub.add_parser("mcp")
+    return p
+
+
+def dispatch(a, repo) -> int:
+    simple = {"init": cmd_init, "render": cmd_render, "feature-init": cmd_feature_init, "intake": cmd_intake,
+              "record": cmd_record, "check": cmd_check, "question": cmd_question, "context": cmd_context,
+              "knowledge": cmd_knowledge, "memory": cmd_memory, "feedback": cmd_feedback, "verify": cmd_verify,
+              "install": cmd_install, "jev": cmd_jev, "org": cmd_org}
+    if a.cmd in simple:
+        return simple[a.cmd](a, repo)
+    if a.cmd == "doctor":
+        print(doctor.format_report(doctor.run(repo)))
+    elif a.cmd == "use":
+        feature.load(repo, a.id)
+        feature.set_active(repo, a.id)
+    elif a.cmd in ("status", "resume"):
+        print(feature.status_text(repo, _fid(repo, a.id)))
+    elif a.cmd == "artifact":
+        print(feature.write_template(repo, a.id, a.stage))
+    elif a.cmd == "notify":
+        print(f"sent {notify.flush(repo)}" if a.action == "flush" else
+              ("sent" if notify.send(config.load(repo), f"[harness] {repo.name} · test") else "not sent: check [notify] config"))
+    elif a.cmd == "eval":
+        if a.action == "report":
+            _print(evals.metrics(repo))
+        else:
+            res = evals.run(repo)
+            if a.action == "baseline":
+                evals.save_baseline(repo, res)
+            _print(res)
+            return 1 if res["regressions"] else 0
+    elif a.cmd == "judge":
+        j = judge_mod.get(config.load(repo))
+        _print(j.gate(a.args[0], " ".join(a.args[1:])) if a.action == "gate" else j.rank(a.args[0], a.args[1:]))
+    elif a.cmd == "hook":
+        return hooks.main(a.event)
+    elif a.cmd == "mcp":
+        return mcp_server.serve()
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    a = build_parser().parse_args(argv)
+    if a.cmd == "memory" and a.action in ("promote", "mark") and not a.name:
+        print("error: --name is required")
+        return 1
+    try:
+        return dispatch(a, _repo())
+    except KNOWN_ERRORS as exc:
+        print(f"error: {exc}")
+        return 1

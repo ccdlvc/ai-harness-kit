@@ -1,0 +1,181 @@
+import io
+import json
+import os
+import subprocess
+import sys
+import unittest
+from contextlib import redirect_stdout
+
+from fakeserver import FakeServer
+from helpers import KIT, TempRepoCase
+from aiharness import cli, config, doctor, evals, events, feature, hooks, init, install, notify, verify
+
+
+class VerifyTest(TempRepoCase):
+    def _cfg(self, commands, suites):
+        body = "[verify]\nsuites = [" + ", ".join(f'"{s}"' for s in suites) + "]\n[verify.commands]\n"
+        body += "".join(f'{k} = "{v}"\n' for k, v in commands.items())
+        body += '[matrix]\ntenant = ["a", "b"]\n'
+        self.write(".harness/harness.toml", body)
+
+    def test_pass_fail_blocked_and_matrix(self):
+        feature.init_feature(self.repo, "PROJ-1")
+        self._cfg({"unit": "true", "component": "test $HARNESS_MATRIX_TENANT = a"}, ["unit", "component:${matrix.tenant}"])
+        res = verify.run(self.repo, "PROJ-1")
+        self.assertEqual([s["name"] for s in res["suites"]], ["unit", "component:a", "component:b"])
+        self.assertEqual(res["outcome"], "fail")
+        self._cfg({"unit": "echo 'Cannot connect to the Docker daemon'; exit 1"}, ["unit"])
+        self.assertEqual(verify.run(self.repo, "PROJ-1")["outcome"], "blocked")
+        self._cfg({"unit": "true"}, ["unit"])
+        res = verify.run(self.repo, "PROJ-1")
+        self.assertEqual(res["outcome"], "pass")
+        # fail → pass transition leaves an experience candidate with both results as evidence
+        cands = list((feature.feature_dir(self.repo, "PROJ-1") / "experience").glob("*.md"))
+        self.assertTrue(cands)
+
+
+class InitRenderTest(TempRepoCase):
+    def test_detect_propose_accept_render_idempotent(self):
+        self.write("build.gradle", "plugins {}\n")
+        self.write("src/main/java/x/controller/A.java", "class A {}\n")
+        self.write("src/main/java/x/service/B.java", "class B {}\n")
+        self.assertEqual(init.detect_profile(self.repo), "spring-gradle")
+        paths = init.propose(self.repo)
+        proposal = (self.repo / ".harness/_proposal/harness.toml").read_text()
+        self.assertIn('profile = "spring-gradle"', proposal)
+        self.assertIn("api", proposal)
+        self.assertNotIn("[layers.test]", proposal)  # no matching files → layer left out
+        init.accept(self.repo)
+        first = init.render(self.repo)
+        self.assertTrue((self.repo / ".claude/agents/api-engineer.md").exists())
+        agents_md = (self.repo / "AGENTS.md").read_text()
+        self.assertIn("harness:begin", agents_md)
+        mcp = json.loads((self.repo / ".mcp.json").read_text())
+        self.assertIn("harness", mcp["mcpServers"])
+        self.assertIn(".harness/features/", (self.repo / ".gitignore").read_text())
+        second = init.render(self.repo)
+        self.assertTrue(all(action == "unchanged" for _, action in second))
+        self.assertTrue(any(action != "unchanged" for _, action in first))
+
+    def test_render_keeps_user_content_outside_markers_and_other_mcp_servers(self):
+        self.write("AGENTS.md", "# My notes\nkeep me\n")
+        self.write(".mcp.json", json.dumps({"mcpServers": {"other": {"command": "x"}}}))
+        self.write(".harness/harness.toml", 'profile = "generic"\n')
+        init.render(self.repo)
+        self.assertIn("keep me", (self.repo / "AGENTS.md").read_text())
+        self.assertIn("other", json.loads((self.repo / ".mcp.json").read_text())["mcpServers"])
+
+
+class DoctorInstallTest(TempRepoCase):
+    def test_doctor_reports_tier(self):
+        report = doctor.run(self.repo)
+        self.assertIn("tier", report)
+        self.assertTrue(any(c["name"] == "git" and c["ok"] for c in report["checks"]))
+
+    def test_install_dry_run_lists_steps(self):
+        for comp in ("rag", "kev", "graph"):
+            steps = install.install(comp, dry_run=True)
+            self.assertTrue(steps)
+        self.assertIn("kev-0.8b", " ".join(install.kev_serve_cmd(16)))
+        self.assertIn("kev-4b", " ".join(install.kev_serve_cmd(32)))
+
+
+class NotifyTest(TempRepoCase):
+    def test_metadata_only_and_flush(self):
+        got = []
+
+        def hook(method, body):
+            got.append(body)
+            return 200, {}
+
+        with FakeServer({"/hook": hook}) as srv:
+            os.environ["HARNESS_SLACK_WEBHOOK"] = f"{srv.url}/hook"
+            self.write(".harness/harness.toml", '[notify]\ntype = "slack"\n')
+            events.emit(self.repo, "verify_failed", feature="PROJ-1", detail="customer email a@b.com in log")
+            events.emit(self.repo, "stage_recorded", feature="PROJ-1", stage="story")
+            sent = notify.flush(self.repo)
+            self.assertEqual(sent, 1)
+            self.assertNotIn("a@b.com", json.dumps(got))
+            self.assertEqual(notify.flush(self.repo), 0)  # offset remembered
+            os.environ.pop("HARNESS_SLACK_WEBHOOK")
+
+
+class EvalTest(TempRepoCase):
+    def test_metrics_and_regression_run(self):
+        events.emit(self.repo, "verify_pass", feature="PROJ-1")
+        m = evals.metrics(self.repo)
+        self.assertIn("first_pass_verify_rate", m)
+        self.write(".harness/evals/tasks.toml", '[[tasks]]\nid = "ok"\ncommand = "true"\n[[tasks]]\nid = "bad"\ncommand = "false"\n')
+        result = evals.run(self.repo)
+        self.assertEqual({t["id"]: t["passed"] for t in result["tasks"]}, {"ok": True, "bad": False})
+        evals.save_baseline(self.repo, result)
+        self.write(".harness/evals/tasks.toml", '[[tasks]]\nid = "ok"\ncommand = "false"\n')
+        self.assertEqual(evals.run(self.repo)["regressions"], ["ok"])
+
+
+class HooksTest(TempRepoCase):
+    def setUp(self):
+        super().setUp()
+        self.write(".harness/harness.toml", 'profile = "spring-gradle"\n')
+
+    def _call(self, event, payload):
+        return hooks.handle(event, {"cwd": str(self.repo), **payload})
+
+    def test_gate_asks_without_judge(self):
+        out = self._call("pre-tool", {"tool_name": "Bash", "tool_input": {"command": "git push origin main"}})
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "ask")
+        self.assertIsNone(self._call("pre-tool", {"tool_name": "Bash", "tool_input": {"command": "ls"}}))
+
+    def test_protected_path_and_layer_scope(self):
+        out = self._call("pre-tool", {"tool_name": "Edit", "tool_input": {"file_path": str(self.repo / ".harness/invariants.md")}})
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+        out = self._call("pre-tool", {"tool_name": "Write", "agent_type": "api-engineer",
+                                      "tool_input": {"file_path": str(self.repo / "src/main/java/x/service/S.java")}})
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertIn("domain-engineer", out["hookSpecificOutput"]["permissionDecisionReason"])
+
+    def test_session_start_and_prompt_signal(self):
+        feature.init_feature(self.repo, "PROJ-1")
+        out = self._call("session-start", {})
+        self.assertIn("PROJ-1", out["hookSpecificOutput"]["additionalContext"])
+        self.assertIsNone(self._call("prompt-submit", {"prompt": "thanks"}))
+
+    def test_uninitialized_repo_is_noop_and_errors_never_raise(self):
+        os.remove(self.repo / ".harness/harness.toml")
+        self.assertIsNone(self._call("session-start", {}))
+        self.assertIsNone(hooks.handle("pre-tool", {"cwd": "/nonexistent"}))
+
+
+class McpAndCliTest(TempRepoCase):
+    def test_mcp_handshake_and_tool_call(self):
+        self.write(".harness/harness.toml", 'profile = "generic"\n')
+        msgs = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+                {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                 "params": {"name": "judge_gate", "arguments": {"action": "rm -rf build", "intent": "clean"}}}]
+        env = {**os.environ, "PYTHONPATH": str(KIT), "CLAUDE_PROJECT_DIR": str(self.repo)}
+        out = subprocess.run([sys.executable, "-m", "aiharness", "mcp"], input="\n".join(json.dumps(m) for m in msgs) + "\n",
+                             capture_output=True, text=True, env=env, timeout=30, cwd=self.repo).stdout.splitlines()
+        replies = [json.loads(l) for l in out]
+        self.assertEqual(replies[0]["result"]["serverInfo"]["name"], "ai-harness")
+        names = {t["name"] for t in replies[1]["result"]["tools"]}
+        self.assertTrue({"context_prepare", "knowledge_search", "memory_recall", "judge_gate"} <= names)
+        self.assertIn("ask_user", replies[2]["result"]["content"][0]["text"])
+
+    def test_cli_feature_flow(self):
+        old_cwd = os.getcwd()
+        os.chdir(self.repo)
+        buf = io.StringIO()
+        try:
+            with redirect_stdout(buf):
+                self.assertEqual(cli.main(["init", "--profile", "generic", "--yes"]), 0)
+                self.assertEqual(cli.main(["feature-init", "PROJ-1", "--title", "Receipts", "--size", "small"]), 0)
+                self.assertEqual(cli.main(["status"]), 0)
+                self.assertEqual(cli.main(["record", "PROJ-1", "--stage", "biz-spec"]), 1)  # empty section
+        finally:
+            os.chdir(old_cwd)
+        self.assertIn("PROJ-1", buf.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()
