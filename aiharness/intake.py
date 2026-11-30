@@ -1,0 +1,203 @@
+"""Intake: import biz-spec / epic / story from tracker and wiki links instead of authoring them.
+
+Sources are fetched, snapshotted with their revision, and pinned to the stage they feed.
+`refresh` re-fetches; a changed revision rewrites the snapshot, which makes the stage stale.
+"""
+from __future__ import annotations
+
+import base64
+import html
+import json
+import os
+import re
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+from . import config, events, feature
+from .util import now_iso, sha256_file, sha256_text
+
+INTAKE_STAGES = ("biz-spec", "epic", "story")
+
+
+class IntakeError(Exception):
+    pass
+
+
+def detect(source: str) -> str:
+    if not re.match(r"^https?://", source):
+        return "file"
+    parsed = urllib.parse.urlparse(source)
+    if parsed.netloc.endswith("github.com") and "/issues/" in parsed.path:
+        return "github"
+    if "/browse/" in parsed.path:
+        return "jira"
+    if "/wiki/" in parsed.path or "/pages/" in parsed.path:
+        return "confluence"
+    return "url"
+
+
+def html_to_text(markup: str) -> str:
+    text = re.sub(r"(?is)<(script|style).*?</\1>", "", markup)
+    text = re.sub(r"(?i)<h[1-6][^>]*>", "\n# ", text)
+    text = re.sub(r"(?i)<li[^>]*>", "\n- ", text)
+    text = re.sub(r"(?i)<(br|/p|/div|/h[1-6]|/tr)[^>]*>", "\n", text)
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = html.unescape(text)
+    return re.sub(r"[ \t]+", " ", re.sub(r"\n\s*\n+", "\n\n", text)).strip()
+
+
+def _auth_header(cfg: dict, user_key: str, token_key: str) -> dict:
+    icfg = cfg.get("intake", {}) | cfg.get("knowledge", {}).get("publish", {})
+    user = os.environ.get(icfg.get(user_key, ""), "")
+    token = os.environ.get(icfg.get(token_key, ""), "")
+    if user and token:
+        return {"Authorization": "Basic " + base64.b64encode(f"{user}:{token}".encode()).decode()}
+    if token:
+        return {"Authorization": f"Bearer {token}"}
+    return {}
+
+
+def _get(url: str, headers: dict) -> tuple[bytes, dict]:
+    req = urllib.request.Request(url, headers={"Accept": "application/json", **headers})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return resp.read(), dict(resp.headers)
+
+
+def _base(url: str) -> str:
+    parsed = urllib.parse.urlparse(url)
+    return f"{parsed.scheme}://{parsed.netloc}"
+
+
+def _fetch_jira(url: str, cfg: dict) -> dict:
+    key = urllib.parse.urlparse(url).path.split("/browse/")[1].split("/")[0]
+    raw, _ = _get(f"{_base(url)}/rest/api/2/issue/{key}?fields=summary,description,updated,issuetype",
+                  _auth_header(cfg, "jira_user_env", "jira_token_env"))
+    data = json.loads(raw)
+    fields = data["fields"]
+    kind = (fields.get("issuetype") or {}).get("name", "").lower()
+    return {"title": f"{key} {fields.get('summary', '')}", "text": fields.get("description") or "",
+            "revision": fields.get("updated", ""), "stage": "epic" if kind == "epic" else "story"}
+
+
+def _fetch_confluence(url: str, cfg: dict) -> dict:
+    match = re.search(r"/pages/(\d+)", url) or re.search(r"pageId=(\d+)", url)
+    if not match:
+        raise IntakeError(f"cannot find a page id in {url}")
+    raw, _ = _get(f"{_base(url)}/wiki/rest/api/content/{match.group(1)}?expand=body.storage,version",
+                  _auth_header(cfg, "user_env", "token_env"))
+    data = json.loads(raw)
+    return {"title": data.get("title", ""), "text": html_to_text(data["body"]["storage"]["value"]),
+            "revision": str(data["version"]["number"]), "stage": "biz-spec"}
+
+
+def _fetch_github(url: str, cfg: dict) -> dict:
+    path = urllib.parse.urlparse(url).path.strip("/").split("/")
+    owner, repo, number = path[0], path[1], path[3]
+    token = os.environ.get(cfg.get("intake", {}).get("github_token_env", "GITHUB_TOKEN"), "")
+    raw, _ = _get(f"https://api.github.com/repos/{owner}/{repo}/issues/{number}",
+                  {"Authorization": f"Bearer {token}"} if token else {})
+    data = json.loads(raw)
+    return {"title": data.get("title", ""), "text": data.get("body") or "",
+            "revision": data.get("updated_at", ""), "stage": "story"}
+
+
+def _fetch_url(url: str, cfg: dict) -> dict:
+    raw, headers = _get(url, {})
+    text = raw.decode(errors="replace")
+    if "html" in headers.get("Content-Type", "") or text.lstrip().startswith("<"):
+        text = html_to_text(text)
+    revision = headers.get("ETag") or headers.get("Last-Modified") or sha256_text(text)[:12]
+    return {"title": url, "text": text, "revision": revision, "stage": "biz-spec"}
+
+
+def _fetch_file(source: str, repo: Path) -> dict:
+    path = (repo / source) if not Path(source).is_absolute() else Path(source)
+    if not path.is_file():
+        raise IntakeError(f"file not found: {source}")
+    name = path.name.lower()
+    stage = "epic" if "epic" in name else ("story" if "story" in name else "biz-spec")
+    return {"title": path.name, "text": path.read_text(), "revision": sha256_file(path)[:12], "stage": stage}
+
+
+FETCHERS = {"jira": _fetch_jira, "confluence": _fetch_confluence, "github": _fetch_github, "url": _fetch_url}
+
+
+def fetch(source: str, repo: Path, cfg: dict) -> dict:
+    adapter = detect(source)
+    try:
+        data = _fetch_file(source, repo) if adapter == "file" else FETCHERS[adapter](source, cfg)
+    except (urllib.error.URLError, OSError, KeyError, ValueError, IndexError) as exc:
+        raise IntakeError(f"could not fetch {source} via {adapter} ({exc}). "
+                          "Check the token env vars, or use: harness intake <id> --paste <stage> < file") from exc
+    return {"adapter": adapter, "url": source, **data}
+
+
+def _snapshot(repo: Path, fid: str, stage: str, n: int, data: dict) -> Path:
+    path = feature.feature_dir(repo, fid) / "intake" / f"{stage}-{n}.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"<!-- source: {data['url']} | adapter: {data['adapter']} | revision: {data['revision']} -->\n"
+                    f"# {data['title']}\n\n{data['text']}\n")
+    return path
+
+
+def _skeleton(repo: Path, fid: str, stage: str, snapshot: Path) -> None:
+    path = feature.write_template(repo, fid, stage)
+    text = path.read_text()
+    marker = f"<!-- normalize from: {snapshot.relative_to(feature.feature_dir(repo, fid))} -->"
+    if marker not in text:
+        path.write_text(text.rstrip() + f"\n\n{marker}\n")
+
+
+def _store(repo: Path, fid: str, stage: str, data: dict) -> dict:
+    state = feature.load(repo, fid)
+    n = 1 + sum(1 for e in state["intake"] if e.get("stage") == stage)
+    snap = _snapshot(repo, fid, stage, n, data)
+    entry = {"url": data["url"], "adapter": data["adapter"], "stage": stage, "revision": data["revision"],
+             "title": data["title"], "snapshot": str(snap.relative_to(repo)), "sha256": sha256_file(snap),
+             "fetched_at": now_iso()}
+    state["intake"].append(entry)
+    feature.save(repo, state)
+    if feature.load(repo, fid)["size"] == "standard":
+        _skeleton(repo, fid, stage, snap)
+    events.emit(repo, "intake_added", feature=fid, stage=stage, adapter=data["adapter"])
+    return entry
+
+
+def add_sources(repo: Path, fid: str, sources: list[str]) -> list[dict]:
+    """Each source is 'url' or 'stage=url'; the stage is inferred when omitted."""
+    cfg = config.load(repo)
+    out = []
+    for raw in sources:
+        stage, sep, src = raw.partition("=")
+        if not sep or stage not in INTAKE_STAGES:
+            stage, src = "", raw
+        data = fetch(src, repo, cfg)
+        out.append(_store(repo, fid, stage or data["stage"], data))
+    return out
+
+
+def add_paste(repo: Path, fid: str, stage: str, text: str) -> dict:
+    if stage not in INTAKE_STAGES:
+        raise IntakeError(f"paste stage must be one of {', '.join(INTAKE_STAGES)}")
+    data = {"adapter": "paste", "url": "paste", "title": f"{stage} (pasted)", "text": text,
+            "revision": sha256_text(text)[:12]}
+    return _store(repo, fid, stage, data)
+
+
+def refresh(repo: Path, fid: str) -> list[str]:
+    """Re-fetch remote sources; rewrite changed snapshots; return stages that became stale."""
+    cfg = config.load(repo)
+    state = feature.load(repo, fid)
+    for entry in state["intake"]:
+        if entry["adapter"] == "paste":
+            continue
+        data = fetch(entry["url"], repo, cfg)
+        if data["revision"] != entry["revision"]:
+            n = int(Path(entry["snapshot"]).stem.rsplit("-", 1)[1])
+            _snapshot(repo, fid, entry["stage"], n, data)
+            entry.update(revision=data["revision"], fetched_at=now_iso())
+            # keep entry["sha256"] at the recorded value so the pin mismatch marks the stage stale
+    feature.save(repo, state)
+    return feature.refresh(repo, fid)

@@ -1,0 +1,127 @@
+"""Publish company-scope proposals as child pages of the user's own wiki page (no team noise).
+
+Pages are titled "[harness] <feature> — <topic>", labelled harness-proposed + feature key,
+and updated in place on re-runs (page ids kept in harvest/pages.json). Content is redacted first.
+"""
+from __future__ import annotations
+
+import html
+import json
+import re
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+from .. import config, events, feature
+from ..intake import _auth_header
+from ..util import read_json, write_json
+from .redact import redact, sensitive_fields
+
+
+class PublishError(Exception):
+    pass
+
+
+def md_to_storage(md: str) -> str:
+    out, in_list, in_code = [], False, False
+    for line in md.splitlines():
+        if line.startswith("```"):
+            out.append("</code></pre>" if in_code else "<pre><code>")
+            in_code = not in_code
+            continue
+        if in_code:
+            out.append(html.escape(line))
+            continue
+        bullet = re.match(r"^\s*[-*] (.*)", line)
+        if bullet and not in_list:
+            out.append("<ul>")
+            in_list = True
+        if not bullet and in_list:
+            out.append("</ul>")
+            in_list = False
+        heading = re.match(r"^(#{1,6}) (.*)", line)
+        if heading:
+            n = len(heading.group(1))
+            out.append(f"<h{n}>{html.escape(heading.group(2))}</h{n}>")
+        elif bullet:
+            out.append(f"<li>{html.escape(bullet.group(1))}</li>")
+        elif line.strip():
+            out.append(f"<p>{html.escape(line)}</p>")
+    if in_list:
+        out.append("</ul>")
+    return "\n".join(out)
+
+
+def _call(method: str, url: str, headers: dict, body: dict | list | None = None) -> dict:
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(url, data=data, method=method,
+                                 headers={"Content-Type": "application/json", "Accept": "application/json", **headers})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            raw = resp.read()
+            return json.loads(raw) if raw else {}
+    except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
+        raise PublishError(f"{method} {url}: {exc}") from exc
+
+
+def _parent(cfg: dict) -> tuple[str, str] | None:
+    url = cfg.get("knowledge", {}).get("publish", {}).get("parent_page", "")
+    match = re.search(r"/pages/(\d+)", url)
+    if not match:
+        return None
+    parsed = urllib.parse.urlparse(url)
+    return f"{parsed.scheme}://{parsed.netloc}", match.group(1)
+
+
+def publish(repo: Path, fid: str, items: list[dict]) -> list[dict]:
+    """items: [{"topic": str, "body": markdown}] → [{"title", "action", "page_id"|"path"}]."""
+    cfg = config.load(repo)
+    fields = sensitive_fields(cfg)
+    hdir = feature.feature_dir(repo, fid) / "harvest"
+    pages = read_json(hdir / "pages.json", {})
+    parent = _parent(cfg)
+    headers = _auth_header(cfg, "user_env", "token_env")
+    results = []
+    for item in items:
+        title = f"[harness] {fid} — {item['topic']}"
+        body = redact(item["body"], fields)
+        if not parent or not headers:
+            local = hdir / f"publish-{re.sub(r'[^a-z0-9]+', '-', item['topic'].lower()).strip('-')}.md"
+            local.parent.mkdir(parents=True, exist_ok=True)
+            local.write_text(f"# {title}\n\n{body}\n")
+            results.append({"title": title, "action": "saved-locally", "path": str(local.relative_to(repo)),
+                            "reason": "set knowledge.publish.parent_page and wiki token env vars to publish"})
+            continue
+        base, parent_id = parent
+        api = f"{base}/wiki/rest/api/content"
+        storage = {"storage": {"value": md_to_storage(body), "representation": "storage"}}
+        known = pages.get(title)
+        if known:
+            version = known["version"] + 1
+            _call("PUT", f"{api}/{known['id']}", headers, {"type": "page", "title": title,
+                  "version": {"number": version}, "body": storage})
+            pages[title] = {"id": known["id"], "version": version}
+            results.append({"title": title, "action": "updated", "page_id": known["id"]})
+            continue
+        space = _call("GET", f"{api}/{parent_id}?expand=space", headers).get("space", {}).get("key")
+        created = _call("POST", api, headers, {"type": "page", "title": title, "space": {"key": space},
+                        "ancestors": [{"id": parent_id}], "body": storage})
+        _call("POST", f"{api}/{created['id']}/label", headers,
+              [{"prefix": "global", "name": "harness-proposed"}, {"prefix": "global", "name": fid.lower()}])
+        pages[title] = {"id": created["id"], "version": created.get("version", {}).get("number", 1)}
+        results.append({"title": title, "action": "created", "page_id": created["id"]})
+        events.emit(repo, "proposal_ready", feature=fid, kind="wiki", page_id=created["id"])
+    write_json(hdir / "pages.json", pages)
+    return results
+
+
+def publish_from_dir(repo: Path, fid: str) -> list[dict]:
+    """Publish every harvest/company-*.md draft; the first heading is the topic."""
+    hdir = feature.feature_dir(repo, fid) / "harvest"
+    items = []
+    for path in sorted(hdir.glob("company-*.md")) if hdir.is_dir() else []:
+        text = path.read_text()
+        heading = re.search(r"^#\s+(.*)$", text, re.M)
+        items.append({"topic": heading.group(1) if heading else path.stem, "body": text})
+    return publish(repo, fid, items)

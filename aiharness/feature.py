@@ -240,8 +240,8 @@ def record(repo: Path, fid: str, sid: str, artifacts: list[str] | None = None,
         ledger.record(repo, feature=fid, stage=sid, kind="evaluate", task=f"user confirmation for {sid}",
                       human={"choice": "approve", "override": backend != "none", "reason": "confirmed by user"})
     pin_entries = [{"path": _rel(repo, Path(p)), "sha256": sha256_file(repo / _rel(repo, Path(p)))} for p in pins]
-    pin_entries += [{"path": s["snapshot"], "sha256": s["sha256"]} for s in state.get("intake", [])
-                    if s.get("stage") == sid and s.get("snapshot")]
+    pin_entries += [{"path": s["snapshot"], "sha256": sha256_file(repo / s["snapshot"])}
+                    for s in state.get("intake", []) if s.get("stage") == sid and s.get("snapshot")]
     state["stages"][sid] = {"status": "recorded", "recorded_at": now_iso(), "artifacts": art_entries,
                             "pins": pin_entries, "judge": backend, "user_confirmed": bool(failing)}
     nxt = next((s["id"] for s in stage_list if state["stages"][s["id"]]["status"] != "recorded"), None)
