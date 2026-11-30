@@ -108,6 +108,42 @@ training-ready from day one:
 - Phase 1: the ledger is indexed as the `experience` RAG collection; the judge reads precedents as context.
 - Phase 2: `kev`-backend records plus human overrides become fine-tuning data.
 
+### 4.2 Knowledge vs experience
+
+|  | Local RAG — knowledge | Local JEV — experience |
+|---|---|---|
+| Answers | How does the system work? | How did we handle this before? |
+| Sources | docs, wiki, specs | sessions, decisions, review findings, failures |
+| Written by | sync, ingestion | capture, consolidation |
+| Trust | source and version | evidence and confidence |
+| Lifetime | follows the source document | follows usefulness |
+
+`local-jev` is two parts: an **experience store** (records) and the **judge**
+(§4), which scores nothing it stores but guards what gets stored. The judge's
+main job here is preventing memory pollution.
+
+Memory types and where they live:
+
+| Type | Lives in | New storage? |
+|---|---|---|
+| Working (task state, pending items, hypotheses) | feature checkpoint | no |
+| Decision | decision ledger | no |
+| Procedural | skills, after promotion | no |
+| Preference | rules / agent instructions, after promotion | no |
+| Episodic | experience record | yes |
+| Failure | experience record, `type = "failure"` | yes |
+
+Lifecycle — nothing becomes long-term memory automatically:
+
+```
+capture   hooks: session stop, review finding, verify failure, user correction
+  → candidate   kept in the feature directory, not indexed
+  → judge       evidence present? reusable? duplicate? contradicts an official source?
+  → verified    evidence attached (passing test, commit, incident link) + user approval
+  → indexed     `experience` collection, with confidence and reuse_scope
+  → decay       unused for N months, or referenced symbols removed (code graph) → archived
+```
+
 ## 5. Knowledge
 
 | Tool | Answers | Stages |
@@ -118,7 +154,39 @@ training-ready from day one:
 
 Pipeline: RAG recalls broadly → judge filters precisely → code graph grounds in real code.
 
-RAG collections: `company` (from the org pack), `project:<name>`, `experience` (ledger).
+Knowledge scopes. The RAG engine filters by path prefix, so each scope is a
+directory; metadata lives in each file's frontmatter and is filtered by the
+retrieval wrapper.
+
+| Scope | Source of truth | Index directory |
+|---|---|---|
+| company | wiki, via the org pack | `rag/company/<org>/` |
+| project | `<repo>/docs/` | `rag/project/<repo>/` |
+| cross-project | contracts in owning repos' `docs/contracts/` + merged code graph | `rag/cross/<org>/` |
+| engineering | conventions from the kit (generic) and the org pack | `rag/engineering/` |
+| experience | experience store + decision ledger (§4.2) | `rag/experience/` |
+
+```toml
+# frontmatter of an indexed document (TOML front matter, +++ delimited)
+id = "order-payment-flow"
+scope = "company"
+domain = "payment"
+services = ["order-service", "payment-service"]
+source = "confluence"
+source_version = 12
+last_synced_at = 2026-11-30
+status = "active"            # active | deprecated | archived
+authority = "official"       # official | proposed
+classification = "internal"  # see §11 egress policy
+```
+
+The wrapper drops `deprecated`/`archived`, labels `proposed` as unverified, and
+flags documents whose `last_synced_at` is older than the scope's freshness limit.
+
+Code intelligence and cross-project relationships come from graphify: the code
+AST graph, Markdown sections, and `merge-graphs` across repos; `git log`
+co-change adds "files that usually change together". Other code-graph tools are
+evaluated only when graphify lacks a specific capability.
 
 ### 5.1 Knowledge write-back
 
@@ -223,27 +291,29 @@ stages and every downstream stage `stale`.
 ```
 harness init [--profile auto] [--dry-run]
  1. detect    build files → profile; no match → ask
- 2. scaffold  profile skeleton: project.toml with TODOs, agent templates
+ 2. scaffold  profile skeleton: harness.toml with TODOs, agent templates
  3. propose   Claude scans the repo (code graph if present) and drafts layers,
               suites, invariants, matrix → .harness/_proposal/ (not applied)
  4. review    diff proposal vs current; accept / edit / drop per item
- 5. render    project.toml + invariants.md → agents, AGENTS.md block
+ 5. render    harness.toml + invariants.md → agents, AGENTS.md block
               (markers harness:begin/end), .mcp.json from user config
  6. doctor    report tier
 ```
 
 Step 3 is generative; step 5 is deterministic. Re-running `render` always yields
-the same files, so editing `project.toml` is the primary way to adjust.
+the same files, so editing `harness.toml` is the primary way to adjust.
 
 All config files are TOML so the CLI runs on the Python 3.11+ standard library
 (`tomllib`) with zero dependencies.
 
-### 7.1 `.harness/project.toml` boilerplate
+### 7.1 `.harness/harness.toml` boilerplate
 
 ```toml
 version = 1
 profile = "spring-gradle"
 org = "none"                       # or the name of a registered org pack
+extends = ["stack/spring-gradle"]  # + "org/example-org" when an org pack is used;
+                                   # later layers override earlier ones
 invariants_file = ".harness/invariants.md"
 
 [matrix]                           # generic variants: tenant / region / brand
@@ -307,7 +377,7 @@ reproducibility.
 
 ```bash
 git clone https://github.com/<owner>/ai-harness-kit ~/ai-harness-kit
-~/ai-harness-kit/install.sh                 # CLI + Claude Code plugin + user config + doctor
+~/ai-harness-kit/install.sh                 # CLI + Claude Code plugin + graphify + user config + doctor
 ~/ai-harness-kit/install.sh --with rag,kev  # same, plus optional components
 harness install rag | kev | graph           # add a component later
 harness doctor
@@ -317,7 +387,12 @@ harness doctor
 |---|---|---|---|
 | `rag` ([mcp-local-rag](https://www.npmjs.com/package/mcp-local-rag)) | Node ≥ 18 | install a pinned version, pre-fetch the embedding model to `~/.cache/ai-harness/models`, create `~/.local/share/ai-harness/rag/`, render `.mcp.json` entries | stdio MCP, started by the agent |
 | `kev` ([jaredpalmer/kev](https://github.com/jaredpalmer/kev), Apache-2.0) | uv, Python 3.12–3.13; Apple Silicon (MLX) or CUDA GPU | clone at a pinned tag into `~/.local/share/ai-harness/kev`, `uv sync --extra serve`, pick model size from RAM/GPU, verify weight checksums | `harness jev up\|down\|status` → HTTP `127.0.0.1:8009` |
-| `graph` (graphify) | Python | install a pinned version | CLI + post-edit hook |
+| `graph` ([graphify](https://github.com/Graphify-Labs/graphify), PyPI `graphifyy`) — **installed by default** | Python, uv | `uv tool install graphifyy==<pinned>`, `graphify install --platform claude` (or the user's agent), build the first index of the repo on `harness init` | CLI (`query`, `explain`, `path`, `section`, `merge-graphs`) + post-edit `graphify update .` hook |
+
+Graphify is the default index and search tool for code **and** documents: it
+builds an AST graph of the code, links Markdown sections, and `merge-graphs`
+joins several repos into one cross-repo graph. It is the engine behind code
+intelligence (§5) and the cross-project graph.
 
 Kev model choice (from the Kev model cards): `kev-0.8b` for any Apple Silicon or
 4 GB GPU, `kev-4b` for a 32 GB Mac or L40S/H100 (recommended default), larger sizes
@@ -368,7 +443,7 @@ contract → implementation → review → verification → release`.
 - **Checkpoint:** `record` stores checksums of the artifact and pinned sources (files, wiki revisions). A changed pin marks that stage and all later stages `stale`.
 - **Questions:** structured (`id, text, owner, affects, status`). An open question blocks `record` only for the stages it affects.
 - **Judge exit checks with backend `none`:** ask the user; never skip.
-- **Storage:** `<repo>/.harness/features/<id>/`, git-ignored by default; `[features] commit = true` in `project.toml` opts in.
+- **Storage:** `<repo>/.harness/features/<id>/`, git-ignored by default; `[features] commit = true` in `harness.toml` opts in.
 - **Events:** every record and transition appends to `events.jsonl` for notifiers.
 
 ```
@@ -445,3 +520,32 @@ ai-harness-kit/
 - Organization content lives in the org pack; personal content in user config; feature work in the project repo.
 - CI runs a secret and sensitive-data scan (e.g. gitleaks) on every push.
 - Vendored third-party skills keep their license and attribution.
+
+### 11.1 Data egress
+
+"Local RAG" does not mean data stays local: retrieved context goes into the
+model provider's request. The org pack declares a `classification` per scope and
+an allowlist of which classifications may be sent to which model provider. The
+context assembler drops (and logs) anything not allowed. Production tools are
+read-only by default; secrets are filtered before any context leaves the machine.
+
+## 12. Logical modules and runtime
+
+| Module | Role | Implemented by | Sub-project |
+|---|---|---|---|
+| local-harness | orchestrates everything | CLI + plugin + stage engine | 1 |
+| local-task | what the agent is doing | feature checkpoint | 1 |
+| local-skills | how to do the work | layered skills (kit → stack → org → project, later overrides earlier), rendered | 1 |
+| local-code / local-graph | code and relationships | graphify (+ merge-graphs, git co-change) | 1 install, 2 cross-repo |
+| local-rag | what the AI knows | mcp-local-rag + scope directories + frontmatter | 2 |
+| local-context | what the task needs now | context router: stage × task type, budget, progressive disclosure | 2 |
+| local-jev | what the AI has learned | experience store + judge | 3 |
+| local-runtime | how the system behaves | read-only adapters (APM, OTel, logs) | 4 |
+| local-feedback | what to improve | promotion L0 → L4 | 5 |
+| local-eval | is it actually better | telemetry + task regression set | 5 |
+
+These are logical modules, not processes or repos. **Runtime decision:** a
+stdlib Python CLI with no daemon. MCP servers run over stdio and are started by
+the agent; background work runs from hooks (`graphify update` after edits, sync
+on demand). A daemon is reconsidered only when measurements show a need for a
+file watcher or continuous multi-repo indexing.
