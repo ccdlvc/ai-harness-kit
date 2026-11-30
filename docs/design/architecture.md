@@ -287,6 +287,60 @@ pages are indexed with `status = "proposed"`: retrieval shows them as
 unverified, and they never count as a source for acceptance criteria. After
 promotion, the official page replaces them.
 
+### 5.2 Context router
+
+The router decides **which** sources to read and **when**, from three inputs:
+
+```
+stage (from the checkpoint) × task type × signals (prompt or tool output)
+```
+
+- Task type follows from the stage (impact → discovery, review → review). Outside a feature, the judge classifies the prompt (`rank` over implement / debug / discovery / refactor / review / docs); with backend `none` the user is asked once.
+- Signals: stack trace or failing test → debug sources; a symbol known to the code graph → graph lookup; a tracker or wiki link → intake; a diff → review.
+
+Recipes live in `context.toml` (profiles and org packs override). Starting
+budget shares, to be tuned by evaluation:
+
+| Task type | Preferred sources | Rules / RAG / code / experience / reserve (%) |
+|---|---|---|
+| implement | project docs, code graph, invariants, engineering | 20 / 15 / 40 / 5 / 20 |
+| debug | failure experience, code graph, runtime, git co-change | 15 / 5 / 30 / 30 / 20 |
+| discovery | company, cross-project, ADR, merged graph | 10 / 50 / 15 / 5 / 20 |
+| refactor | code graph (blast radius), invariants, tests | 20 / 5 / 50 / 5 / 20 |
+| review | diff, conventions, decision ledger, invariants | 20 / 10 / 40 / 10 / 20 |
+| docs | company, project docs, source code | 10 / 45 / 25 / 0 / 20 |
+
+Default assembled budget: 8k tokens, estimated as characters / 4 (no tokenizer
+dependency). This is the harness-assembled context, not the model's window.
+
+Progressive disclosure:
+
+| Tier | When | Content | Size |
+|---|---|---|---|
+| L0 | session start hook | rules digest, active feature, stage, next action | ≤ 1.5k |
+| L1 pointers | stage/task start, or a detected signal | top-N per source as id + one-line summary + score + provenance, no bodies | within budget |
+| L2 expand | agent pulls | `context expand <id>`: RAG chunk, graph section, full experience record | on demand |
+
+Per-prompt injection is **signal-driven only**: the prompt-submit and post-tool
+hooks add L1 pointers (≤ 300 tokens) when they see a stack trace, a failing
+test, a known symbol or a ticket link. No signal, no injection.
+
+Assembly pipeline:
+
+```
+route → retrieve in parallel (RAG scopes · code graph · experience · runtime)
+      → filter (status · egress classification · stale symbols)
+      → judge verify ≥ threshold → merge same-source items → rank → fit budget
+      → context pack with provenance + log of what was injected and what was expanded
+```
+
+The log feeds evaluation: retrieval precision ≈ items expanded or used / items
+injected. Sources that are injected but never used lose budget share.
+
+Exposed MCP tools are kept minimal: `context_prepare`, `context_expand`,
+`knowledge_search`, `memory_recall`. Code intelligence goes through the graphify
+CLI. Runtime and gate tools are enabled only for task types that need them.
+
 ## 6. Roles and layers
 
 **Layers** own code paths (who writes code). **Roles** own stages (who produces or
