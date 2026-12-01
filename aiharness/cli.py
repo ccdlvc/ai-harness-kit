@@ -416,6 +416,8 @@ def dispatch(a, repo) -> int:
                 print(f"{r['id']}: {r['runs']} runs, {r['fires']} fires, {r['suppressed']} suppressed {('— ' + r['flag']) if r['flag'] else ''}")
         else:
             results = guardrails.check(repo, a.id)
+            if not results and not guardrails.broken(repo):
+                print("no active guardrails (drafts wait in .harness/guardrails/_proposed/: ahk guardrail adopt <id>)")
             for bad in guardrails.broken(repo):
                 print(f"broken rule file: {bad}")
             for r in results:
