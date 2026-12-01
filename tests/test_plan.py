@@ -1,0 +1,137 @@
+import contextlib
+import datetime as dt
+import io
+import os
+import unittest
+
+from helpers import TempRepoCase
+from aiharness import cli, context, feature, init, plan
+
+IDEA = """# Idea
+## Problem
+Freelancers lose a day a month chasing invoices.
+## Target User
+Solo designers in their first year.
+## Alternatives
+Spreadsheets and email reminders.
+## Unique Value
+Invoice sent from a chat message in under two minutes.
+## MVP Scope
+- invoice-create
+- client-list
+- pdf-export
+## Non-goals
+Accounting, taxes.
+## Goal
+Fifty weekly active invoicers.
+## Riskiest Assumptions
+Designers will connect their bank.
+## Revenue
+none yet
+"""
+
+GOAL = """[goal]
+outcome = "Freelancers send an invoice in under two minutes"
+metric = "weekly active invoicers"
+target = 50
+deadline = 2027-02-28
+start = 2026-12-01
+
+[[milestones]]
+id = "M1"
+title = "MVP launch"
+due = 2027-01-10
+features = ["invoice-create", "client-list", "pdf-export"]
+
+[[milestones]]
+id = "M2"
+title = "Growth"
+due = 2027-02-20
+features = ["reminders"]
+"""
+
+
+class PlanCheckTest(TempRepoCase):
+    def setUp(self):
+        super().setUp()
+        init.greenfield(self.repo, "indie")
+
+    def _write(self, idea=IDEA, goal=GOAL):
+        (self.repo / ".harness/idea.md").write_text(idea)
+        (self.repo / ".harness/goal.toml").write_text(goal)
+
+    def test_fresh_templates_are_not_a_plan_yet(self):
+        errors, _ = plan.check(self.repo)
+        joined = "\n".join(errors)
+        for expected in ("Problem", "MVP Scope", "outcome", "metric", "target", "M1"):
+            self.assertIn(expected, joined)
+
+    def test_a_filled_plan_passes(self):
+        self._write()
+        self.assertEqual(plan.check(self.repo), ([], []))
+
+    def test_mvp_limited_to_five_features(self):
+        self._write(idea=IDEA.replace("- pdf-export\n", "- pdf-export\n- a\n- b\n- c\n"))
+        self.assertTrue(any("MVP Scope" in e for e in plan.check(self.repo)[0]))
+
+    def test_missing_section_metric_and_duplicate_milestone(self):
+        self._write(idea=IDEA.replace("## Non-goals\nAccounting, taxes.\n", ""),
+                    goal=GOAL.replace('metric = "weekly active invoicers"\n', "").replace('id = "M2"', 'id = "M1"'))
+        errors = "\n".join(plan.check(self.repo)[0])
+        self.assertIn("Non-goals", errors)
+        self.assertIn("metric", errors)
+        self.assertIn("duplicate milestone id M1", errors)
+
+    def test_milestone_after_the_deadline_is_a_warning(self):
+        self._write(goal=GOAL.replace("due = 2027-02-20", "due = 2027-03-20"))
+        errors, warnings = plan.check(self.repo)
+        self.assertEqual(errors, [])
+        self.assertTrue(any("M2" in w for w in warnings))
+
+
+class ProgressTest(TempRepoCase):
+    def setUp(self):
+        super().setUp()
+        init.greenfield(self.repo, "indie")
+        (self.repo / ".harness/idea.md").write_text(IDEA)
+        (self.repo / ".harness/goal.toml").write_text(GOAL)
+
+    def _ship(self, fid, on):
+        feature.init_feature(self.repo, fid)
+        state = feature.load(self.repo, fid)
+        state["stages"]["release"] = {"status": "recorded", "recorded_at": f"{on}T10:00:00Z"}
+        feature.save(self.repo, state)
+
+    def test_progress_velocity_and_scope_cut_when_late(self):
+        self._ship("invoice-create", "2026-12-21")  # one feature in 20 days
+        p = plan.progress(self.repo, today=dt.date(2026, 12, 21))
+        m1 = p["milestones"][0]
+        self.assertEqual((m1["done"], m1["remaining"]), (["invoice-create"], ["client-list", "pdf-export"]))
+        self.assertAlmostEqual(p["velocity"], 1 / 20)
+        # 20 days left at 0.05/day → one more feature fits; the last one moves to M2
+        self.assertEqual(p["advice"], {"milestone": "M1", "keep": ["client-list"], "move": ["pdf-export"], "to": "M2"})
+        text = plan.progress_text(p)
+        self.assertIn("1/3 shipped", text)
+        self.assertIn("move pdf-export to M2", text)
+
+    def test_on_track_has_no_advice_and_unknown_velocity_says_so(self):
+        p = plan.progress(self.repo, today=dt.date(2026, 12, 5))
+        self.assertIsNone(p["velocity"])
+        self.assertIsNone(p["advice"])
+        self.assertIn("no feature shipped yet", plan.progress_text(p))
+
+    def test_goal_is_pinned_in_the_session_digest(self):
+        self.assertIn("Goal: Freelancers send an invoice in under two minutes", context.l0(self.repo))
+
+    def test_status_without_an_active_feature_shows_the_goal(self):
+        cwd = os.getcwd()
+        os.chdir(self.repo)
+        self.addCleanup(os.chdir, cwd)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(cli.main(["status"]), 0)
+        self.assertIn("M1 MVP launch", out.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

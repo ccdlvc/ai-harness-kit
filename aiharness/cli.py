@@ -11,7 +11,7 @@ import tomllib
 from pathlib import Path
 
 from . import (config, context, doctor, egress, evals, experience, feature, feedback, hooks, init, install,
-               intake, mcp_server, notify, verify)
+               intake, mcp_server, notify, plan, verify)
 from . import judge as judge_mod
 from .knowledge import harvest, publish, scopes, search as ksearch
 from .util import harness_home, repo_root, safe_id
@@ -250,6 +250,7 @@ def build_parser() -> argparse.ArgumentParser:
     for name in ("status", "resume"):
         s = sub.add_parser(name); s.add_argument("id", nargs="?")
     s = sub.add_parser("artifact"); s.add_argument("id"); s.add_argument("stage")
+    s = sub.add_parser("plan"); s.add_argument("action", choices=["check", "status"])
     s = sub.add_parser("intake"); s.add_argument("id", nargs="?"); s.add_argument("--from", dest="sources", action="append")
     s.add_argument("--paste", metavar="STAGE"); s.add_argument("--source"); s.add_argument("--revision"); s.add_argument("--refresh", action="store_true")
     s = sub.add_parser("record"); s.add_argument("id", nargs="?"); s.add_argument("--stage", required=True)
@@ -300,7 +301,22 @@ def dispatch(a, repo) -> int:
         feature.load(repo, a.id)
         feature.set_active(repo, a.id)
     elif a.cmd in ("status", "resume"):
+        goal = plan.progress(repo)
+        if not (a.id or feature.active(repo)) and goal:
+            print(plan.progress_text(goal))
+            return 0
         print(feature.status_text(repo, _fid(repo, a.id)))
+        if goal:
+            print(plan.goal_line(goal))
+    elif a.cmd == "plan":
+        if a.action == "status":
+            goal = plan.progress(repo)
+            print(plan.progress_text(goal) if goal else "No goal yet (.harness/goal.toml); start with: ahk init --mode indie")
+            return 0
+        errors, warnings = plan.check(repo)
+        for line in [*(f"error: {e}" for e in errors), *(f"warning: {w}" for w in warnings)] or ["plan ok"]:
+            print(line)
+        return 1 if errors else 0
     elif a.cmd == "artifact":
         print(feature.write_template(repo, a.id, a.stage))
     elif a.cmd == "notify":

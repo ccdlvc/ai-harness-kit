@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from . import config, egress, experience, feature, graph
+from . import config, egress, experience, feature, graph, plan
 from . import stages as stages_mod
 from .knowledge import search as ksearch
 from .knowledge.redact import redact
@@ -175,6 +175,9 @@ def l0(repo: Path) -> str:
         [rules] = egress.guard(repo, cfg, [{"id": "rules:invariants", "source": "rules",
                                             "full": "\n".join(inv.read_text().splitlines()[:12])}])
         parts.append("Invariants:\n" + (rules["title"] if rules.get("withheld") else rules["full"]))
+    goal = plan.progress(repo)
+    if goal:
+        parts.append(plan.goal_line(goal))
     fid = feature.active(repo)
     if fid:
         try:
