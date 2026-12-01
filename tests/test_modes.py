@@ -91,6 +91,18 @@ class GreenfieldIndieTest(TempRepoCase):
         with self.assertRaises(init.InitError):
             init.greenfield(self.repo, "company")
 
+    def test_company_greenfield_starts_from_the_business_spec(self):
+        self.write("spec.md", "# Card controls\nCustomers freeze a lost card from the app.\n")
+        code, out = self._cli("init", "--mode", "company", "--spec", "spec.md")
+        self.assertEqual(code, 0)
+        stored = (self.repo / ".harness/spec/biz-spec.md").read_text()
+        self.assertIn("adapter: file", stored)
+        self.assertIn("freeze a lost card", stored)
+        self.assertEqual(config.load(self.repo)["mode"], "company")
+        self.assertFalse((self.repo / ".harness/idea.md").exists())
+        self.assertIn("ahk init --accept-stack", out)
+        self.assertIn(".harness/spec/", init.GITIGNORE)
+
 
 if __name__ == "__main__":
     unittest.main()

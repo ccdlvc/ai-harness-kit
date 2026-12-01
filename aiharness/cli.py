@@ -56,10 +56,14 @@ def cmd_init(a, repo):
                 print("No stack detected. A new project? Start with: ahk init --mode indie   (idea → goal → stack)\n"
                       "  or: ahk init --mode company --spec <link|file>   (business spec → stack)")
             else:
-                for path in init.greenfield(repo, a.mode):
+                for path in init.greenfield(repo, a.mode, spec=a.spec):
                     print(f"created   {path.relative_to(repo)}")
-                print("Next: fill .harness/idea.md and .harness/goal.toml (the harness-init skill brainstorms them with you), "
-                      "then: ahk plan check")
+                if a.mode == "indie":
+                    print("Next: fill .harness/idea.md and .harness/goal.toml (the harness-init skill brainstorms them "
+                          "with you), then: ahk plan check")
+                else:
+                    print("Next: the harness-init skill reads .harness/spec/biz-spec.md, asks what it leaves open and "
+                          "writes .harness/stack.toml (ahk stack catalog, ahk stack check), then: ahk init --accept-stack")
                 return 0
         paths = init.propose(repo, a.profile, mode=a.mode)
         print("Proposal written:\n  " + "\n  ".join(str(p.relative_to(repo)) for p in paths))
