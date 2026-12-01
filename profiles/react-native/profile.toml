@@ -84,3 +84,9 @@ invariants = ["Never delete a test or update a snapshot to make the suite green.
 focus = ["JS thread blocking and heavy work in render", "List virtualization (FlatList keys, ScrollView + map)",
          "Effect cleanup and state updates after unmount", "Platform differences (iOS vs Android) not handled",
          "Native module errors and permission denial unhandled", "Secrets or tokens in the bundle or AsyncStorage"]
+
+[choose]                                      # when a new project should pick this stack (ahk stack catalog)
+platforms = ["mobile"]
+good_for = ["iOS and Android from one TypeScript codebase", "teams that already know React", "fast store releases with Expo"]
+avoid_when = ["graphics-heavy or deeply native apps"]
+bootstrap = "npx create-expo-app@latest app"

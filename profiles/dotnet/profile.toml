@@ -85,3 +85,9 @@ focus = ["Sync-over-async (.Result/.Wait), async void and missing CancellationTo
          "DI lifetime mismatches (scoped captured by singleton)", "Nullable warnings suppressed with `!`",
          "EF Core N+1, tracking on read paths and unbounded queries", "Exception handling and ProblemDetails mapping",
          "IDisposable / HttpClient misuse and missing timeouts", "Log templates leaking PII or using interpolation"]
+
+[choose]                                      # when a new project should pick this stack (ahk stack catalog)
+platforms = ["backend", "web", "desktop"]
+good_for = ["enterprise services on Azure or Windows estates", "C# teams", "high-throughput APIs (ASP.NET Core)"]
+avoid_when = ["a solo developer with no .NET experience who must ship fast"]
+bootstrap = "dotnet new webapi -o src/Api"

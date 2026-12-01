@@ -87,3 +87,9 @@ invariants = ["Never delete or skip a test to make the suite green; delete it on
 focus = ["Mass assignment and use of `$request->all()`", "Missing Form Request validation or policy authorization",
          "Eloquent N+1 and unbounded queries", "Raw SQL without bindings and unescaped Blade output",
          "env() outside config files", "Job idempotency and transaction / afterCommit boundaries"]
+
+[choose]                                      # when a new project should pick this stack (ahk stack catalog)
+platforms = ["backend", "web"]
+good_for = ["CRUD web apps and SaaS shipped quickly (auth, queues, billing built in)", "cheap hosting", "PHP teams"]
+avoid_when = ["realtime-heavy or CPU-heavy services", "a team without PHP experience"]
+bootstrap = "composer create-project laravel/laravel app"

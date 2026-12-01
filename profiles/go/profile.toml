@@ -81,3 +81,9 @@ invariants = ["Applied migrations are immutable; add a new versioned migration."
 focus = ["Unchecked or unwrapped errors", "Context propagation and cancellation",
          "Goroutine leaks and missing shutdown paths", "Data races and mutex misuse",
          "Resource leaks (bodies, rows, files) and missing timeouts", "Interface placement and package-level state"]
+
+[choose]                                      # when a new project should pick this stack (ahk stack catalog)
+platforms = ["backend", "cli"]
+good_for = ["small, fast services and CLIs", "high concurrency with low memory", "single static binary deploys"]
+avoid_when = ["UI-heavy products", "ORM-centric CRUD where a batteries-included framework saves time"]
+bootstrap = "go mod init example.com/app"

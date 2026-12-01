@@ -90,3 +90,9 @@ focus = ["Type safety: `any`, unsafe casts, untyped API responses", "Floating pr
 focus = ["Semantic elements and correct roles", "Accessible names for controls, images and icons",
          "Keyboard operability and visible focus", "Focus management on dialogs and navigation",
          "Form labels, error messages linked to fields", "Color contrast and no information by color alone"]
+
+[choose]                                      # when a new project should pick this stack (ahk stack catalog)
+platforms = ["web"]
+good_for = ["interactive web apps and SPAs", "SEO-friendly sites with server rendering (Next.js, Nuxt)", "the fastest path to a usable product in the browser"]
+avoid_when = ["offline-first apps that need native device features"]
+bootstrap = "npm create vite@latest app -- --template react-ts"

@@ -88,3 +88,9 @@ invariants = ["Never delete a test or regenerate goldens to make the suite green
 focus = ["Null-safety escapes (`!`, unchecked `late`)", "BuildContext used across async gaps",
          "Controllers, subscriptions and timers not disposed", "Rebuild cost: missing `const`, work inside `build`",
          "State management misuse (logic in widgets, setState after dispose)", "Unawaited futures and swallowed errors"]
+
+[choose]                                      # when a new project should pick this stack (ahk stack catalog)
+platforms = ["mobile", "web", "desktop"]
+good_for = ["one codebase for iOS and Android", "custom, brand-heavy UI", "solo or small teams shipping to both stores"]
+avoid_when = ["heavy use of platform-native SDKs", "SEO-critical web pages"]
+bootstrap = "flutter create app"

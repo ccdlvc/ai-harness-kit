@@ -84,3 +84,9 @@ invariants = ["Applied migrations are immutable; add a new versioned migration."
 focus = ["unwrap / expect / panic in library code", "Error type design and context",
          "Unnecessary clones and lifetimes", "Blocking calls or held locks across .await",
          "unsafe blocks without SAFETY justification", "Send/Sync and shared-state correctness"]
+
+[choose]                                      # when a new project should pick this stack (ahk stack catalog)
+platforms = ["backend", "cli", "library"]
+good_for = ["performance with memory safety", "CLIs and systems tools", "WebAssembly"]
+avoid_when = ["a prototype that must ship fast", "a team new to Rust"]
+bootstrap = "cargo init"

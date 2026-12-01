@@ -95,3 +95,9 @@ focus = ["Type safety: `any`, unsafe casts, non-null assertions", "Floating prom
          "Error handling and mapping to the error envelope", "Unvalidated input reaching services or queries",
          "Injection (SQL / NoSQL / command) and unsafe string building", "Resource cleanup: pools, streams, timers, listeners",
          "Event-loop blocking (sync I/O, heavy CPU) in request paths"]
+
+[choose]                                      # when a new project should pick this stack (ahk stack catalog)
+platforms = ["backend"]
+good_for = ["JSON APIs and backends-for-frontends", "full-stack TypeScript teams (types shared with the frontend)", "fast iteration with a large package ecosystem"]
+avoid_when = ["CPU-heavy computation", "long-lived systems that must keep dependencies minimal"]
+bootstrap = "npm init -y && npx -p typescript tsc --init"

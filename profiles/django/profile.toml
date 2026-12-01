@@ -88,3 +88,9 @@ focus = ["N+1 queries and missing select_related / prefetch_related", "Unpaginat
          "Edited applied migrations or model changes without migration", "Missing auth / permission classes and csrf_exempt",
          "Serializer validation and `fields = '__all__'`", "Transactions around multi-row writes",
          "Secrets or DEBUG in settings"]
+
+[choose]                                      # when a new project should pick this stack (ahk stack catalog)
+platforms = ["backend", "web"]
+good_for = ["data-heavy CRUD apps with an admin back office", "Python teams", "server-rendered sites and REST APIs (DRF)"]
+avoid_when = ["high-concurrency realtime workloads", "a JavaScript-only team"]
+bootstrap = "uvx --from django django-admin startproject config ."

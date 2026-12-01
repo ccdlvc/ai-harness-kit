@@ -90,3 +90,9 @@ focus = ["Null handling and Optional misuse", "Transaction boundaries and lazy-l
          "Thread safety of singleton beans", "Exception handling and error mapping",
          "N+1 queries and unbounded result sets", "Resource leaks (streams, clients) and missing timeouts",
          "Dependency scope and version drift outside the BOM"]
+
+[choose]                                      # when a new project should pick this stack (ahk stack catalog)
+platforms = ["backend"]
+good_for = ["transactional business services", "large teams and long-lived systems", "organisations standardised on Maven"]
+avoid_when = ["tiny serverless functions", "a solo developer optimising for time to first release"]
+bootstrap = "curl -fsSL https://start.spring.io/starter.tgz -d type=maven-project -d dependencies=web,actuator | tar -xzf -"

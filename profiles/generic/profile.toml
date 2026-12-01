@@ -17,3 +17,9 @@ description = "Application code"
 paths = ["tests/**", "test/**"]
 agent = "test-engineer"
 description = "Automated tests"
+
+[choose]                                      # when a new project should pick this stack (ahk stack catalog)
+platforms = ["backend", "web", "mobile", "desktop", "cli", "library", "data"]
+good_for = ["a stack without a kit profile yet (add one later)"]
+avoid_when = ["a kit profile fits: profiles bring verify suites, layers and stack reviewers"]
+bootstrap = ""

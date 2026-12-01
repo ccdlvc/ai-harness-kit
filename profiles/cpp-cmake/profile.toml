@@ -67,3 +67,9 @@ invariants = ["Never delete a test to make the suite green; delete it only with 
 focus = ["Ownership and raw new/delete", "Undefined behaviour (lifetimes, bounds, overflow, uninitialised reads)",
          "Rule of 0/5 and move semantics", "Const-correctness and exception safety",
          "Data races and lock discipline", "Header hygiene and CMake target scoping"]
+
+[choose]                                      # when a new project should pick this stack (ahk stack catalog)
+platforms = ["library", "cli", "desktop"]
+good_for = ["performance-critical engines and libraries", "embedded and systems code", "an existing C/C++ ecosystem"]
+avoid_when = ["a typical web or mobile product", "a small team that must ship fast (build tooling and memory safety cost time)"]
+bootstrap = ""

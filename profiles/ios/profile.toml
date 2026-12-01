@@ -99,3 +99,9 @@ focus = ["Force unwraps, `try!` and implicitly unwrapped optionals", "Retain cyc
 focus = ["Nullability annotations on public headers", "ARC bridging (`__bridge`, `CFBridgingRelease`) and MRC leftovers",
          "Nil messaging hiding failures (silent zero / nil returns)", "KVO observers removed and context checked",
          "Category method name collisions (prefix category methods)", "Blocks capturing `self` strongly"]
+
+[choose]                                      # when a new project should pick this stack (ahk stack catalog)
+platforms = ["mobile"]
+good_for = ["native iOS apps", "Apple platform features (widgets, HealthKit, watchOS)", "the best iOS performance and polish"]
+avoid_when = ["Android is also needed soon and the team is small"]
+bootstrap = ""   # no CLI generator: create the project in the IDE

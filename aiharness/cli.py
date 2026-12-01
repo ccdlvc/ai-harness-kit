@@ -11,7 +11,7 @@ import tomllib
 from pathlib import Path
 
 from . import (config, context, doctor, egress, evals, experience, feature, feedback, hooks, init, install,
-               intake, mcp_server, notify, plan, verify)
+               intake, mcp_server, notify, plan, stack, verify)
 from . import judge as judge_mod
 from .knowledge import harvest, publish, scopes, search as ksearch
 from .util import harness_home, repo_root, safe_id
@@ -251,6 +251,7 @@ def build_parser() -> argparse.ArgumentParser:
         s = sub.add_parser(name); s.add_argument("id", nargs="?")
     s = sub.add_parser("artifact"); s.add_argument("id"); s.add_argument("stage")
     s = sub.add_parser("plan"); s.add_argument("action", choices=["check", "status"])
+    s = sub.add_parser("stack"); s.add_argument("action", choices=["catalog", "check"]); s.add_argument("--json", action="store_true")
     s = sub.add_parser("intake"); s.add_argument("id", nargs="?"); s.add_argument("--from", dest="sources", action="append")
     s.add_argument("--paste", metavar="STAGE"); s.add_argument("--source"); s.add_argument("--revision"); s.add_argument("--refresh", action="store_true")
     s = sub.add_parser("record"); s.add_argument("id", nargs="?"); s.add_argument("--stage", required=True)
@@ -308,6 +309,9 @@ def dispatch(a, repo) -> int:
         print(feature.status_text(repo, _fid(repo, a.id)))
         if goal:
             print(plan.goal_line(goal))
+    elif a.cmd == "stack" and a.action == "catalog":
+        cat = stack.catalog(repo)
+        _print(cat) if a.json else print(stack.catalog_text(cat))
     elif a.cmd == "plan":
         if a.action == "status":
             goal = plan.progress(repo)

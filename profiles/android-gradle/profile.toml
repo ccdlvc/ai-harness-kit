@@ -87,3 +87,9 @@ focus = ["Coroutine scopes, cancellation and structured concurrency", "Lifecycle
          "Main-thread I/O and blocking calls", "Compose recomposition, stability and state hoisting",
          "Nullability and Java platform types", "R8/ProGuard keep rules for reflection and serialization",
          "Permissions, exported components and sensitive data in logs"]
+
+[choose]                                      # when a new project should pick this stack (ahk stack catalog)
+platforms = ["mobile"]
+good_for = ["native Android apps", "deep device integration (camera, sensors, background work)", "Kotlin-first teams"]
+avoid_when = ["iOS is also needed soon and the team is small (a cross-platform stack is cheaper)"]
+bootstrap = ""   # no CLI generator: create the project in the IDE

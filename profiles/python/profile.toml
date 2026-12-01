@@ -83,3 +83,9 @@ focus = ["Type hints and checker suppressions", "Mutable defaults and shared sta
          "Bare or swallowed exceptions", "Blocking calls inside async code",
          "Unclosed resources (files, sessions, clients) and missing timeouts",
          "Input validation at boundaries and secrets in logs"]
+
+[choose]                                      # when a new project should pick this stack (ahk stack catalog)
+platforms = ["backend", "cli", "library", "data"]
+good_for = ["APIs (FastAPI)", "data and machine-learning work", "scripts and automation"]
+avoid_when = ["mobile or rich frontend work", "latency-critical, high-throughput services"]
+bootstrap = "uv init"

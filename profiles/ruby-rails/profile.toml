@@ -86,3 +86,9 @@ invariants = ["Never delete or skip a test to make the suite green; delete it on
 focus = ["Strong params and mass assignment", "ActiveRecord N+1 and unbounded queries",
          "Migration reversibility and edits to deployed migrations", "Callbacks hiding side effects",
          "Job idempotency and enqueue-after-commit", "SQL interpolation and `html_safe` on user data"]
+
+[choose]                                      # when a new project should pick this stack (ahk stack catalog)
+platforms = ["backend", "web"]
+good_for = ["a solo or small team shipping a full web product fast (convention over configuration)", "CRUD SaaS with server-rendered UI (Hotwire)"]
+avoid_when = ["CPU-heavy services", "a team without Ruby experience"]
+bootstrap = "rails new app"
