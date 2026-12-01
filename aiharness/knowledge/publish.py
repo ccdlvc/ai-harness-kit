@@ -16,7 +16,7 @@ from pathlib import Path
 
 from .. import config, events, feature
 from ..intake import _auth_header
-from ..util import http_open, read_json, sha256_text, write_json
+from ..util import http_open, read_json, sha256_text, slugify, write_json
 from .redact import redact, sensitive_fields
 
 
@@ -87,7 +87,7 @@ def publish(repo: Path, fid: str, items: list[dict]) -> list[dict]:
         title = f"[harness] {fid} — {item['topic']}"
         body = redact(item["body"], fields)
         if not parent or not headers:
-            slug = re.sub(r"[^a-z0-9]+", "-", item["topic"].lower()).strip("-")[:40]
+            slug = slugify(item["topic"], 40)
             local = hdir / f"publish-{slug or 'topic'}-{sha256_text(item['topic'])[:8]}.md"
             local.parent.mkdir(parents=True, exist_ok=True)
             local.write_text(f"# {title}\n\n{body}\n")

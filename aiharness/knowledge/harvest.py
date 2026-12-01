@@ -9,11 +9,11 @@ import re
 from pathlib import Path
 
 from .. import checks, feature
-from ..util import harness_home, read_json, read_jsonl
+from ..util import harness_home, slugify, read_json, read_jsonl
 
 
 def _slug(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:50] or "item"
+    return slugify(text, 50, "item")
 
 
 def _adr_path(repo: Path, fid: str, title: str) -> Path:

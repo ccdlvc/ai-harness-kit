@@ -9,12 +9,20 @@ import re
 import subprocess
 import tempfile
 import tomllib
+import unicodedata
 import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, Iterable
 
 SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$")
+
+
+def slugify(text: str, limit: int = 50, fallback: str = "") -> str:
+    """ASCII file-name slug; accents are stripped (cùng → cung), not dropped with the letter."""
+    ascii_text = unicodedata.normalize("NFKD", text.replace("đ", "d").replace("Đ", "D"))
+    ascii_text = ascii_text.encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]+", "-", ascii_text.lower()).strip("-")[:limit].strip("-") or fallback
 
 
 def kit_root() -> Path:

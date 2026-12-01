@@ -22,6 +22,19 @@ A guarantee holds the room until 18:00.
 """
 
 
+class SlugifyTest(unittest.TestCase):
+    def test_strips_accents_instead_of_dropping_letters(self):
+        from aiharness.util import slugify
+        self.assertEqual(slugify("R1/R2 cùng một deploy (Q8)"), "r1-r2-cung-mot-deploy-q8")
+        self.assertEqual(slugify("Đường đi"), "duong-di")
+        self.assertEqual(slugify("Ça déjà"), "ca-deja")
+
+    def test_limit_and_fallback(self):
+        from aiharness.util import slugify
+        self.assertEqual(slugify("a" * 60, 40), "a" * 40)
+        self.assertEqual(slugify("日本語", fallback="item"), "item")
+
+
 class FrontmatterEscapeTest(unittest.TestCase):
     def test_multiline_and_control_chars_roundtrip(self):
         meta = {"id": "x", "root_cause": 'line one\nline "two"\t\x01 done'}

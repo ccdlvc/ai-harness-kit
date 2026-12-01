@@ -13,7 +13,7 @@ from . import config, events, feature, graph
 from . import judge as judge_mod
 from .judge.kev import JudgeUnavailable
 from .knowledge import frontmatter
-from .util import git, harness_home, jaccard, kit_root, load_toml, now_iso, safe_id, today
+from .util import git, harness_home, jaccard, kit_root, load_toml, now_iso, safe_id, slugify, today
 
 PROMOTE_CHECKS = ["Is this lesson reusable beyond the task where it was learned?",
                   "Is it specific and actionable?",
@@ -55,7 +55,7 @@ def _key(meta: dict) -> str:
 
 
 def capture(repo: Path, fid: str, rec: dict, notes: str = "") -> Path:
-    slug = re.sub(r"[^a-z0-9]+", "-", rec.get("trigger", "lesson").lower()).strip("-")[:40]
+    slug = slugify(rec.get("trigger", "lesson"), 40)
     if rec.get("reuse_scope", "project") not in SCOPES:
         raise ExperienceError(f"reuse_scope must be one of {', '.join(SCOPES)}")
     base = f"exp-{now_iso()[:19].replace('-', '').replace(':', '').replace('T', '-')}-{slug or 'lesson'}"
