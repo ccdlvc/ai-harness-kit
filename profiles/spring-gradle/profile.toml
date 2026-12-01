@@ -25,7 +25,8 @@ skills = ["springboot-patterns", "springboot-tdd", "java-coding-standards", "jpa
 [verify]
 suites = ["build", "check", "component"]
 coverage_min = 0.6
-blocked_patterns = ["Cannot connect to the Docker daemon", "Could not find a valid Docker environment",
+blocked_patterns = ["ContainerFetchException", "Can't get Docker image",
+                    "Unable to load credentials from any of the providers", "Cannot connect to the Docker daemon", "Could not find a valid Docker environment",
                     "401 Unauthorized", "Could not resolve all files", "command not found"]
 [verify.commands]
 build = "./gradlew compileJava compileTestJava"
