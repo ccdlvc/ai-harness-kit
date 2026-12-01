@@ -1,0 +1,13 @@
+# Proposed by `ahk init` — review, edit, then: ahk init --accept
+version = 1
+profile = "generic"
+org = "none"
+
+[matrix]
+# tenant = ["tenant-a", "tenant-b"]
+
+[layers.test]
+paths = ["tests/**"]
+agent = "test-engineer"
+description = "Automated tests"
+

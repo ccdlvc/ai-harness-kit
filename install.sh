@@ -6,8 +6,8 @@
 #   ./install.sh --dry-run           print what would happen
 set -e
 KIT="$(cd "$(dirname "$0")" && pwd)"
-HOME_DIR="${AI_HARNESS_HOME:-$HOME/.ai-harness}"
-BIN_DIR="${AI_HARNESS_BIN:-$HOME/.local/bin}"
+HOME_DIR="${AHK_HOME:-$HOME/.ai-harness}"
+BIN_DIR="${AHK_BIN:-$HOME/.local/bin}"
 WITH=""; GRAPH=1; DRY=0
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -27,7 +27,7 @@ need git
 
 run mkdir -p "$BIN_DIR" "$HOME_DIR"
 if [ -e "$BIN_DIR/ahk" ] && [ "$(readlink "$BIN_DIR/ahk")" != "$KIT/bin/ahk" ]; then
-  echo "refusing to replace existing $BIN_DIR/ahk (not ours); set AI_HARNESS_BIN to another directory" >&2; exit 1
+  echo "refusing to replace existing $BIN_DIR/ahk (not ours); set AHK_BIN to another directory" >&2; exit 1
 fi
 run ln -sf "$KIT/bin/ahk" "$BIN_DIR/ahk"
 case ":$PATH:" in *":$BIN_DIR:"*) ;; *) echo "note: add $BIN_DIR to PATH" ;; esac

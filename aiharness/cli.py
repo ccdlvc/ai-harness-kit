@@ -73,8 +73,10 @@ def cmd_intake(a, repo):
     fid = _fid(repo, a.id)
     if a.refresh:
         print("stale: " + (", ".join(intake.refresh(repo, fid)) or "none"))
+        for url in intake.mcp_sources(repo, fid):
+            print(f"re-fetch via MCP, then: ahk intake {fid} --paste <stage> --source {url} --revision <rev>")
     if a.paste:
-        _print(intake.add_paste(repo, fid, a.paste, sys.stdin.read()))
+        _print(intake.add_paste(repo, fid, a.paste, sys.stdin.read(), source=a.source, revision=a.revision))
     if a.sources:
         _print(intake.add_sources(repo, fid, a.sources))
     return 0
@@ -227,7 +229,7 @@ def build_parser() -> argparse.ArgumentParser:
         s = sub.add_parser(name); s.add_argument("id", nargs="?")
     s = sub.add_parser("artifact"); s.add_argument("id"); s.add_argument("stage")
     s = sub.add_parser("intake"); s.add_argument("id", nargs="?"); s.add_argument("--from", dest="sources", action="append")
-    s.add_argument("--paste", metavar="STAGE"); s.add_argument("--refresh", action="store_true")
+    s.add_argument("--paste", metavar="STAGE"); s.add_argument("--source"); s.add_argument("--revision"); s.add_argument("--refresh", action="store_true")
     s = sub.add_parser("record"); s.add_argument("id", nargs="?"); s.add_argument("--stage", required=True)
     s.add_argument("--artifact", action="append"); s.add_argument("--pin", action="append", default=[])
     s.add_argument("--confirm", action="store_true")

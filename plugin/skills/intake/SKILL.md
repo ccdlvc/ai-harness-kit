@@ -7,10 +7,13 @@ description: "Imports business spec, epic and story for a feature from tracker/w
 
 Business spec, epic and story are owned by product. The developer imports them.
 
-1. Fetch and snapshot:
+1. Fetch and snapshot. Prefer an MCP server already connected to this session (Atlassian, GitHub, …):
+   fetch the page or issue with it, then hand the text over with its URL and revision
+   (Confluence version number, Jira `updated` timestamp, …):
    ```bash
-   ahk intake <ID> --from <link> [--from story=<link>]   # adapters: jira, confluence, github, url, file
-   ahk intake <ID> --paste story < story.txt            # when no token/adapter is available
+   ahk intake <ID> --paste biz-spec --source <link> --revision <rev> < page.md   # fetched via MCP
+   ahk intake <ID> --from <link> [--from story=<link>]   # no MCP: CLI adapters, need AHK_TRACKER_* / AHK_WIKI_* env
+   ahk intake <ID> --paste story < story.txt            # plain paste, no source
    ```
    Snapshots with their revision land in `<feature>/intake/`; the stage artifact gets a skeleton
    with a `normalize from:` marker.
@@ -22,5 +25,6 @@ Business spec, epic and story are owned by product. The developer imports them.
      `ahk question add <ID> --text "..." --owner product --affects <stage>`.
      The developer may continue with an explicit assumption: `ahk question assume <ID> --qid Q1 --text "..."`.
 3. `ahk record <ID> --stage biz-spec|epic|story`. The checks require unique AC ids and an example per AC.
-4. When the source changes later: `ahk intake <ID> --refresh` re-fetches; changed revisions make the
-   stage and everything after it stale.
+4. When the source changes later: `ahk intake <ID> --refresh` re-fetches CLI sources and lists the
+   MCP sources; re-fetch those through MCP and paste again with the same `--source`. A new revision
+   updates the snapshot and makes the stage and everything after it stale.

@@ -20,7 +20,7 @@ class VerifyTest(TempRepoCase):
 
     def test_pass_fail_blocked_and_matrix(self):
         feature.init_feature(self.repo, "PROJ-1")
-        self._cfg({"unit": "true", "component": "test $HARNESS_MATRIX_TENANT = a"}, ["unit", "component:${matrix.tenant}"])
+        self._cfg({"unit": "true", "component": "test $AHK_MATRIX_TENANT = a"}, ["unit", "component:${matrix.tenant}"])
         res = verify.run(self.repo, "PROJ-1")
         self.assertEqual([s["name"] for s in res["suites"]], ["unit", "component:a", "component:b"])
         self.assertEqual(res["outcome"], "fail")
@@ -109,7 +109,7 @@ class NotifyTest(TempRepoCase):
             return 200, {}
 
         with FakeServer({"/hook": hook}) as srv:
-            os.environ["HARNESS_SLACK_WEBHOOK"] = f"{srv.url}/hook"
+            os.environ["AHK_SLACK_WEBHOOK"] = f"{srv.url}/hook"
             (self.home / "config.toml").write_text('[override.notify]\ntype = "slack"\n')
             events.emit(self.repo, "verify_failed", feature="PROJ-1", detail="customer email a@b.com in log")
             events.emit(self.repo, "stage_recorded", feature="PROJ-1", stage="story")
@@ -117,7 +117,7 @@ class NotifyTest(TempRepoCase):
             self.assertEqual(sent, 1)
             self.assertNotIn("a@b.com", json.dumps(got))
             self.assertEqual(notify.flush(self.repo), 0)  # offset remembered
-            os.environ.pop("HARNESS_SLACK_WEBHOOK")
+            os.environ.pop("AHK_SLACK_WEBHOOK")
 
 
 class EvalTest(TempRepoCase):

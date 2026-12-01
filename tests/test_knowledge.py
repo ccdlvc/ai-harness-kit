@@ -124,7 +124,7 @@ class PublishTest(TempRepoCase):
             return 200, {}
 
         with FakeServer({"/wiki/rest/api/content/900/label": labels, "/wiki/rest/api/content": content}) as srv:
-            os.environ.update(HARNESS_WIKI_USER="u", HARNESS_WIKI_TOKEN="t", HARNESS_WIKI_URL=srv.url)
+            os.environ.update(AHK_WIKI_USER="u", AHK_WIKI_TOKEN="t", AHK_WIKI_URL=srv.url)
             (self.home / "config.toml").write_text(
                 f'[override.knowledge.publish]\nparent_page = "{srv.url}/wiki/spaces/~me/pages/500/Proposals"\n')
             feature.init_feature(self.repo, "PROJ-1")

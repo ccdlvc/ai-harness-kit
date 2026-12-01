@@ -34,7 +34,7 @@ def _kev_alive(url: str) -> bool:
 
 def get(cfg: dict) -> Judge:
     jcfg = cfg.get("judge", {})
-    backend = os.environ.get("AI_HARNESS_JUDGE") or jcfg.get("backend", "auto")
+    backend = os.environ.get("AHK_JUDGE") or jcfg.get("backend", "auto")
     thresholds = jcfg.get("thresholds", {})
     if backend in ("kev", "auto"):
         kcfg = jcfg.get("kev", {})

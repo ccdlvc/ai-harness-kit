@@ -42,8 +42,8 @@ class IntakeFlowTest(TempRepoCase):
                          "body": {"storage": {"value": f"<p>Rule v{page['version']}</p>"}}}
 
         with FakeServer({"/rest/api/2/issue/": jira, "/wiki/rest/api/content/": conf}) as srv:
-            os.environ.update(HARNESS_TRACKER_USER="u", HARNESS_TRACKER_TOKEN="t", HARNESS_TRACKER_URL=srv.url,
-                              HARNESS_WIKI_USER="u", HARNESS_WIKI_TOKEN="t", HARNESS_WIKI_URL=srv.url)
+            os.environ.update(AHK_TRACKER_USER="u", AHK_TRACKER_TOKEN="t", AHK_TRACKER_URL=srv.url,
+                              AHK_WIKI_USER="u", AHK_WIKI_TOKEN="t", AHK_WIKI_URL=srv.url)
             feature.init_feature(self.repo, "PROJ-1")
             entries = intake.add_sources(self.repo, "PROJ-1", [
                 f"{srv.url}/wiki/spaces/ENG/pages/1001/Rules", f"{srv.url}/browse/PROJ-1"])
@@ -63,8 +63,8 @@ class IntakeFlowTest(TempRepoCase):
         def jira(method, body):
             return 200, {"fields": {"summary": "x", "updated": "1"}}
         with FakeServer({"/rest/api/2/issue/": jira}) as srv:
-            os.environ.update(HARNESS_TRACKER_USER="u", HARNESS_TRACKER_TOKEN="secret",
-                              HARNESS_TRACKER_URL="https://tracker.example.com")
+            os.environ.update(AHK_TRACKER_USER="u", AHK_TRACKER_TOKEN="secret",
+                              AHK_TRACKER_URL="https://tracker.example.com")
             feature.init_feature(self.repo, "PROJ-1")
             intake.add_sources(self.repo, "PROJ-1", [f"{srv.url}/browse/PROJ-1"])
             self.assertNotIn("Authorization", srv.requests[0]["headers"])
@@ -79,6 +79,21 @@ class IntakeFlowTest(TempRepoCase):
         feature.init_feature(self.repo, "PROJ-1")
         entry = intake.add_paste(self.repo, "PROJ-1", "story", "- AC-1: pasted")
         self.assertEqual(entry["adapter"], "paste")
+
+    def test_mcp_fetched_source_keeps_provenance_and_marks_stale_on_new_revision(self):
+        feature.init_feature(self.repo, "PROJ-1")
+        url = "https://x.atlassian.net/wiki/spaces/ENG/pages/1001/Rules"
+        entry = intake.add_paste(self.repo, "PROJ-1", "biz-spec", "Rule v3", source=url, revision="3")
+        self.assertEqual((entry["adapter"], entry["url"], entry["revision"]), ("mcp", url, "3"))
+        fdir = feature.feature_dir(self.repo, "PROJ-1")
+        (fdir / "biz-spec.md").write_text("# B\n## Goal\ng\n## Rules\nr\n## Scope\ns\n")
+        feature.record(self.repo, "PROJ-1", "biz-spec", confirm=True)
+        self.assertEqual(intake.mcp_sources(self.repo, "PROJ-1"), [url])
+        self.assertEqual(intake.refresh(self.repo, "PROJ-1"), [])  # nothing fetchable without MCP
+        intake.add_paste(self.repo, "PROJ-1", "biz-spec", "Rule v4", source=url, revision="4")
+        state = feature.load(self.repo, "PROJ-1")
+        self.assertEqual(len(state["intake"]), 1)  # same source updated in place
+        self.assertEqual(state["stages"]["biz-spec"]["status"], "stale")
 
     def test_fetch_error_suggests_paste(self):
         feature.init_feature(self.repo, "PROJ-1")

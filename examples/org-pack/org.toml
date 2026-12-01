@@ -9,7 +9,7 @@ system = "jira"
 pattern = 'PROJ-\d+'
 
 [intake]
-jira_url_env = "HARNESS_TRACKER_URL"
+jira_url_env = "AHK_TRACKER_URL"
 
 [knowledge.wiki]
 type = "confluence"
@@ -37,4 +37,4 @@ site = "datadoghq.com"
 
 [notify]
 type = "slack"
-webhook_env = "HARNESS_SLACK_WEBHOOK"
+webhook_env = "AHK_SLACK_WEBHOOK"

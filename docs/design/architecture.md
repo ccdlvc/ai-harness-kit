@@ -512,7 +512,7 @@ site = "datadoghq.com"
 
 [notify]
 type = "slack"
-webhook_env = "HARNESS_SLACK_WEBHOOK"
+webhook_env = "AHK_SLACK_WEBHOOK"
 ```
 
 ### 7.3 Installation and optional components

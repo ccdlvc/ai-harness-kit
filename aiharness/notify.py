@@ -30,7 +30,7 @@ def send(cfg: dict, text: str) -> bool:
     kind = ncfg.get("type", "none")
     try:
         if kind == "slack":
-            url = os.environ.get(ncfg.get("webhook_env", "HARNESS_SLACK_WEBHOOK"), "")
+            url = os.environ.get(ncfg.get("webhook_env", "AHK_SLACK_WEBHOOK"), "")
             if not url:
                 return False
             _post(url, {"text": text})

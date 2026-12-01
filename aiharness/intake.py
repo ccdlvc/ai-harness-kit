@@ -190,12 +190,39 @@ def add_sources(repo: Path, fid: str, sources: list[str]) -> list[dict]:
     return out
 
 
-def add_paste(repo: Path, fid: str, stage: str, text: str) -> dict:
+def add_paste(repo: Path, fid: str, stage: str, text: str, source: str | None = None,
+              revision: str | None = None) -> dict:
+    """Pasted text, or text an agent fetched through an MCP server (`source` = its URL).
+
+    Re-pasting the same source with a new revision updates that entry in place and marks the stage stale.
+    """
     if stage not in INTAKE_STAGES:
         raise IntakeError(f"paste stage must be one of {', '.join(INTAKE_STAGES)}")
-    data = {"adapter": "paste", "url": "paste", "title": f"{stage} (pasted)", "text": text,
-            "revision": sha256_text(text)[:12]}
+    data = {"adapter": "mcp" if source else "paste", "url": source or "paste",
+            "title": f"{stage} ({'via MCP' if source else 'pasted'})", "text": text,
+            "revision": revision or sha256_text(text)[:12]}
+    if source:
+        state = feature.load(repo, fid)
+        for entry in state["intake"]:
+            if entry["url"] == source and entry["stage"] == stage:
+                if entry["revision"] != data["revision"]:
+                    _update(repo, fid, entry, data)
+                    feature.save(repo, state)
+                    feature.refresh(repo, fid)
+                return entry
     return _store(repo, fid, stage, data)
+
+
+def mcp_sources(repo: Path, fid: str) -> list[str]:
+    """Sources the CLI cannot re-fetch itself; an agent re-fetches them through MCP and re-pastes."""
+    return [e["url"] for e in feature.load(repo, fid)["intake"] if e["adapter"] == "mcp"]
+
+
+def _update(repo: Path, fid: str, entry: dict, data: dict) -> None:
+    n = int(Path(entry["snapshot"]).stem.rsplit("-", 1)[1])
+    _snapshot(repo, fid, entry["stage"], n, data)
+    entry.update(revision=data["revision"], fetched_at=now_iso())
+    # keep entry["sha256"] at the recorded value so the pin mismatch marks the stage stale
 
 
 def refresh(repo: Path, fid: str) -> list[str]:
@@ -204,7 +231,7 @@ def refresh(repo: Path, fid: str) -> list[str]:
     state = feature.load(repo, fid)
     failed = []
     for entry in state["intake"]:
-        if entry["adapter"] == "paste":
+        if entry["adapter"] in ("paste", "mcp"):
             continue
         try:
             data = fetch(entry["url"], repo, cfg)
@@ -212,10 +239,7 @@ def refresh(repo: Path, fid: str) -> list[str]:
             failed.append(str(exc))
             continue
         if data["revision"] != entry["revision"]:
-            n = int(Path(entry["snapshot"]).stem.rsplit("-", 1)[1])
-            _snapshot(repo, fid, entry["stage"], n, data)
-            entry.update(revision=data["revision"], fetched_at=now_iso())
-            # keep entry["sha256"] at the recorded value so the pin mismatch marks the stage stale
+            _update(repo, fid, entry, data)
     feature.save(repo, state)
     stale = feature.refresh(repo, fid)
     if failed:

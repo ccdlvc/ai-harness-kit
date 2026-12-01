@@ -7,7 +7,7 @@ the design's recommended options.
 
 - Python ≥ 3.11 standard library only (`tomllib`); no runtime dependencies.
 - Package `aiharness/` (not `harness/`, to avoid clashing with old prototypes).
-- User home: `~/.ai-harness/` (override with `AI_HARNESS_HOME`) — config, rag scopes, experience, ledger cache, kev checkout.
+- User home: `~/.ai-harness/` (override with `AHK_HOME`) — config, rag scopes, experience, ledger cache, kev checkout.
 - Organization-neutral: placeholders only; nothing from any real company.
 - Tests: `python3 -m unittest discover -s tests`; every module has tests; golden replay over `examples/sample-service`.
 

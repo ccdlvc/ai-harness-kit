@@ -38,7 +38,7 @@ In Claude Code: `/feature PROJ-123 <links>` runs the whole flow with the `sdd-ha
 | Concept | What it is |
 |---|---|
 | **Stages** | The workflow as data (`core/stages.toml`): artifact, required sections, exit checks, judge checks, retrieval scopes. Override per project with `[[stage_overrides]]`. |
-| **Intake** | Business spec, epic and story are *imported* from tracker/wiki links (Jira, Confluence, GitHub, URL, file, paste), snapshotted with their revision. A changed revision makes the stage and everything after it stale. |
+| **Intake** | Business spec, epic and story are *imported* from tracker/wiki links (Jira, Confluence, GitHub, URL, file, paste), snapshotted with their revision. Inside Claude Code the agent fetches through an MCP server already connected (Atlassian, GitHub) and hands the text over with `--paste STAGE --source URL --revision R`; the CLI adapters and their `AHK_TRACKER_*` / `AHK_WIKI_*` tokens are only needed outside Claude or for unattended `--refresh`. A changed revision makes the stage and everything after it stale. |
 | **Checkpoint** | `ahk record` stores checksums of artifacts and pinned sources; changed pins mark the stage and its downstream stages stale. Open questions block only the stages they affect. |
 | **Roles** | analyst (author mode only), architect, layer engineers (rendered per repo), code-, architecture-, security-reviewer, qa-verifier. |
 | **Judge** | One interface (`rank`, `verify`, `evaluate`, `gate`) with backends `kev` (local calibrated model), `llm` (small model as judge) and `none` (the user decides). Every call goes to a training-ready decision ledger. |
@@ -87,7 +87,7 @@ entries then go to `.git/info/exclude` instead of `.gitignore`.
 ```
 ahk init [--profile P] [--yes] | --accept     ahk render [--dry-run]     ahk doctor
 ahk feature-init <ID> [--size small] [--from URL]…    ahk status|resume [ID]    ahk use <ID>
-ahk intake [ID] --from URL | --paste STAGE | --refresh
+ahk intake [ID] --from URL | --paste STAGE [--source URL --revision R] | --refresh
 ahk artifact <ID> <stage>    ahk record [ID] --stage S [--confirm]    ahk check [ID] --before S
 ahk question add|resolve|assume [ID] --text … [--owner …] [--affects a,b] [--qid Q1]
 ahk context prepare "<task>" [--stage S] [--task-type T] | expand <item> | l0

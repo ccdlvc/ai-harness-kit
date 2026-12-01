@@ -52,14 +52,14 @@ cross = 120
 engineering = 365
 [knowledge.publish]
 parent_page = ""                     # set in user config: the user's own proposal page
-base_url_env = "HARNESS_WIKI_URL"
-user_env = "HARNESS_WIKI_USER"
-token_env = "HARNESS_WIKI_TOKEN"
+base_url_env = "AHK_WIKI_URL"
+user_env = "AHK_WIKI_USER"
+token_env = "AHK_WIKI_TOKEN"
 
 [intake]
-jira_url_env = "HARNESS_TRACKER_URL"
-jira_user_env = "HARNESS_TRACKER_USER"
-jira_token_env = "HARNESS_TRACKER_TOKEN"
+jira_url_env = "AHK_TRACKER_URL"
+jira_user_env = "AHK_TRACKER_USER"
+jira_token_env = "AHK_TRACKER_TOKEN"
 github_token_env = "GITHUB_TOKEN"
 
 [experience]
@@ -75,9 +75,9 @@ skill_threshold = 3
 [notify]
 type = "none"                        # none | slack | telegram
 events = ["gate_ask", "verify_failed", "verify_blocked", "review_changes_requested", "feature_done", "proposal_ready"]
-webhook_env = "HARNESS_SLACK_WEBHOOK"
-telegram_token_env = "HARNESS_TELEGRAM_TOKEN"
-telegram_chat_env = "HARNESS_TELEGRAM_CHAT"
+webhook_env = "AHK_SLACK_WEBHOOK"
+telegram_token_env = "AHK_TELEGRAM_TOKEN"
+telegram_chat_env = "AHK_TELEGRAM_CHAT"
 
 [egress]
 # classification → providers allowed to receive it ("*" = any)

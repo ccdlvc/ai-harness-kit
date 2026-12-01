@@ -30,7 +30,7 @@ def expand(cfg: dict) -> list[dict]:
             for value in matrix.get(var, []):
                 cmd = commands.get(name)
                 out.append({"name": f"{name}:{value}", "command": cmd.replace("${" + var + "}", value) if cmd else None,
-                            "env": {f"HARNESS_MATRIX_{var.upper()}": value}})
+                            "env": {f"AHK_MATRIX_{var.upper()}": value}})
         else:
             out.append({"name": suite, "command": commands.get(suite), "env": {}})
     return out

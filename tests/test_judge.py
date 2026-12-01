@@ -58,12 +58,12 @@ class LlmJudgeTest(unittest.TestCase):
 
 class SelectionTest(TempRepoCase):
     def test_auto_falls_back_to_none(self):
-        os.environ.pop("AI_HARNESS_JUDGE", None)
+        os.environ.pop("AHK_JUDGE", None)
         cfg = {"judge": {"backend": "auto", "kev": {"url": "http://127.0.0.1:9"}, "llm": {"api_key_env": "NOPE_KEY"}}}
         self.assertIsInstance(judge.get(cfg), none.NoneJudge)
 
     def test_auto_picks_kev_when_alive(self):
-        os.environ.pop("AI_HARNESS_JUDGE", None)
+        os.environ.pop("AHK_JUDGE", None)
         with FakeServer(kev_routes()) as srv:
             self.assertIsInstance(judge.get({"judge": {"backend": "auto", "kev": {"url": srv.url}}}), kev.KevJudge)
 

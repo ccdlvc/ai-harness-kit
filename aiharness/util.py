@@ -22,7 +22,7 @@ def kit_root() -> Path:
 
 
 def harness_home() -> Path:
-    return Path(os.environ.get("AI_HARNESS_HOME", Path.home() / ".ai-harness")).expanduser()
+    return Path(os.environ.get("AHK_HOME", Path.home() / ".ai-harness")).expanduser()
 
 
 def load_toml(path: Path) -> dict:

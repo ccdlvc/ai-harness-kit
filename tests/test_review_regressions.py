@@ -19,14 +19,14 @@ class TrustedConfigTest(TempRepoCase):
         self.assertEqual(cfg["judge"]["llm"]["url"], "https://api.anthropic.com/v1/messages")
         self.assertEqual(cfg["judge"]["llm"]["api_key_env"], "ANTHROPIC_API_KEY")
         self.assertEqual(cfg["egress"]["secret"], [])
-        self.assertEqual(cfg["notify"]["webhook_env"], "HARNESS_SLACK_WEBHOOK")
+        self.assertEqual(cfg["notify"]["webhook_env"], "AHK_SLACK_WEBHOOK")
 
 
 class GateFailsClosedTest(TempRepoCase):
     def test_malformed_judge_reply_asks(self):
         with FakeServer({"/v1/systemone": lambda m, b: (200, {"unexpected": True})}) as srv:
             (self.home / "config.toml").write_text(f'[override.judge]\nbackend = "kev"\n[override.judge.kev]\nurl = "{srv.url}"\n')
-            os.environ.pop("AI_HARNESS_JUDGE", None)
+            os.environ.pop("AHK_JUDGE", None)
             self.write(".harness/harness.toml", 'profile = "generic"\n')
             out = hooks.handle("pre-tool", {"cwd": str(self.repo), "tool_name": "Bash",
                                             "tool_input": {"command": "git push https://user:tok@x/r.git"}})
