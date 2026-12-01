@@ -114,5 +114,8 @@ pattern = 'git\s+(reset\s+--hard|clean\s+-\w*f|push|checkout\s+--\s|restore\s+--
 name = "file-destructive"
 pattern = 'rm\s+-\w*r\w*f|rm\s+-\w*f\w*r|find\s.*-delete'
 [[gate_actions]]
+name = "bootstrap"                  # project generators: they write many files and fetch dependencies
+pattern = '\b(npm|pnpm|yarn|bun)\s+(create|init)\b|\bnpx\s+(-y\s+)?(create-[\w.-]+|@react-native-community/cli\S*\s+init)\b|\bgradle\s+init\b|\bspring\s+init\b|start\.spring\.io|\bcomposer\s+create-project\b|\brails\s+new\b|django-admin\s+startproject|\bflutter\s+create\b|\bcargo\s+(new|init)\b|\bdotnet\s+new\b|\buv\s+init\b|\bgo\s+mod\s+init\b'
+[[gate_actions]]
 name = "delete-test"
 pattern = '(rm|git\s+rm)\s+.*(test|spec|\.feature)'

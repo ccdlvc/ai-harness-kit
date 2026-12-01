@@ -111,5 +111,25 @@ class DecisionTest(TempRepoCase):
         self.assertEqual(self._cli("stack", "check")[0], 0)
 
 
+class BootstrapGateTest(TempRepoCase):
+    GENERATORS = ["npm create vite@latest app -- --template react-ts", "npx create-expo-app@latest app",
+                  "npx create-next-app@latest web", "pnpm create astro", "npm init -y && npx -p typescript tsc --init",
+                  "gradle init --type java-application", "curl -fsSL https://start.spring.io/starter.tgz | tar -xzf -",
+                  "composer create-project laravel/laravel app", "rails new app",
+                  "uvx --from django django-admin startproject config .", "flutter create app", "cargo init",
+                  "cargo new cli", "dotnet new webapi -o src/Api", "uv init", "go mod init example.com/app",
+                  "npx @react-native-community/cli init App"]
+    ORDINARY = ["npm test", "npm run build", "cargo build", "go test ./...", "uv run pytest", "dotnet build",
+                "flutter test", "rails server", "gradle build", "git status", "npx vitest run"]
+
+    def test_project_generators_are_gated_and_ordinary_commands_are_not(self):
+        import re
+        [pattern] = [g["pattern"] for g in config.load(self.repo)["gate_actions"] if g["name"] == "bootstrap"]
+        for cmd in self.GENERATORS:
+            self.assertRegex(cmd, pattern)
+        for cmd in self.ORDINARY:
+            self.assertIsNone(re.search(pattern, cmd), cmd)
+
+
 if __name__ == "__main__":
     unittest.main()
