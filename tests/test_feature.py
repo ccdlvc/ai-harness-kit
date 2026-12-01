@@ -147,6 +147,40 @@ class FeatureLifecycleTest(TempRepoCase):
         self.assertNotIn("xxxx", by_q["Compat?"])
         self.assertTrue(by_q["Whole?"].startswith("# C"))
 
+    def _review_judge(self):
+        from aiharness import judge as judge_mod
+
+        class Review:
+            name = "spy"
+
+            def evaluate(self, text, questions):
+                return {"backend": "spy", "checks": [{"check": q, "verdict": "review"} for q in questions]}
+
+        original = judge_mod.get
+        judge_mod.get = lambda cfg: Review()
+        self.addCleanup(setattr, judge_mod, "get", original)
+
+    def test_confirmation_carries_over_a_near_identical_edit_only(self):
+        self._review_judge()
+        feature.init_feature(self.repo, "PROJ-1")
+        self._record_intake()
+        fdir = feature.feature_dir(self.repo, "PROJ-1")
+        body = ("# Impact\n## Affected Components\n" + "".join(f"- C{i}: OrderService uses CODE_A for rule {i}\n" for i in range(30))
+                + "## Consumers\nweb\n## Tests\n- AC-1 → OrderTest\n- AC-2 → TotalTest\n## Risks\nnone\n")
+        (fdir / "impact.md").write_text(body)
+        with self.assertRaises(feature.NeedsConfirmation):
+            feature.record(self.repo, "PROJ-1", "impact")
+        feature.record(self.repo, "PROJ-1", "impact", confirm=True)
+        # a rename inside the judged sections: the earlier approval still holds
+        (fdir / "impact.md").write_text(body.replace("CODE_A for rule 3", "CODE_B for rule 3"))
+        state = feature.record(self.repo, "PROJ-1", "impact")
+        self.assertEqual(state["stages"]["impact"]["user_confirmed"], "carried")
+        # a substantive rewrite of the judged sections needs a new confirmation
+        (fdir / "impact.md").write_text(body.replace("## Tests\n- AC-1 → OrderTest\n- AC-2 → TotalTest\n",
+                                                     "## Tests\nTo be decided after the spike; no test mapped yet for any criterion.\n"))
+        with self.assertRaises(feature.NeedsConfirmation):
+            feature.record(self.repo, "PROJ-1", "impact")
+
     def test_stage_disabled_after_init_is_hidden(self):
         feature.init_feature(self.repo, "PROJ-1")
         self.write(".harness/harness.toml", '[[stage_overrides]]\nid = "epic"\nenabled = false\n')

@@ -222,8 +222,37 @@ def _judge_checks(repo: Path, cfg: dict, fid: str, sid: str, text: str, items: l
         ledger.record(repo, feature=fid, stage=sid, kind="evaluate", task=f"exit checks for {sid}",
                       candidates=questions, result=result, profile=cfg.get("profile"))
         backend = result["backend"]
-        failing += [c for c in result["checks"] if c["verdict"] not in OK_VERDICTS]
+        failing += [{**c, "judged": part} for c in result["checks"] if c["verdict"] not in OK_VERDICTS]
     return backend, failing
+
+
+VERDICT_RANK = {"reject": 0, "review": 1}
+
+
+def _confirmed_path(fdir: Path, sid: str) -> Path:
+    return fdir / "confirmed" / f"{sid}.json"
+
+
+def _save_confirmation(fdir: Path, sid: str, failing: list[dict]) -> None:
+    write_json(_confirmed_path(fdir, sid), {c["check"]: {"verdict": c["verdict"], "judged": c.get("judged", ""),
+                                                         "at": now_iso()} for c in failing})
+
+
+def _carry_confirmation(cfg: dict, fdir: Path, sid: str, failing: list[dict]) -> float | None:
+    """Reuse an earlier human approval when every failing check was approved before, its verdict is
+    no worse, and the text the judge read is nearly unchanged (a rename, a typo). Returns the lowest similarity."""
+    from difflib import SequenceMatcher
+    minimum = float(cfg.get("judge", {}).get("carry_min_similarity", 0.98))
+    previous = read_json(_confirmed_path(fdir, sid)) or {}
+    if minimum <= 0 or not previous:
+        return None
+    ratios = []
+    for check in failing:
+        prev = previous.get(check["check"])
+        if not prev or VERDICT_RANK.get(check["verdict"], 0) < VERDICT_RANK.get(prev["verdict"], 0):
+            return None
+        ratios.append(SequenceMatcher(None, prev.get("judged", ""), check.get("judged", "")).ratio())
+    return min(ratios) if ratios and min(ratios) >= minimum else None
 
 
 def record(repo: Path, fid: str, sid: str, artifacts: list[str] | None = None,
@@ -261,16 +290,23 @@ def record(repo: Path, fid: str, sid: str, artifacts: list[str] | None = None,
     if failed:
         raise FeatureError(f"exit checks failed for {sid}:\n  " + "\n  ".join(failed))
     backend, failing = _judge_checks(repo, cfg, fid, sid, text, stage.get("exit", {}).get("judge", []))
+    carried = None
     if failing and not confirm:
-        raise NeedsConfirmation(sid, failing)
+        carried = _carry_confirmation(cfg, fdir, sid, failing)
+        if carried is None:
+            raise NeedsConfirmation(sid, failing)
     if failing:
+        reason = f"earlier confirmation carried (similarity {carried:.3f})" if carried is not None else "confirmed by user"
         ledger.record(repo, feature=fid, stage=sid, kind="evaluate", task=f"user confirmation for {sid}",
-                      human={"choice": "approve", "override": backend != "none", "reason": "confirmed by user"})
+                      human={"choice": "approve", "override": backend != "none", "reason": reason})
+        if carried is None:
+            _save_confirmation(fdir, sid, failing)
     pin_entries = [{"path": _rel(repo, Path(p)), "sha256": sha256_file(repo / _rel(repo, Path(p)))} for p in pins]
     pin_entries += [{"path": s["snapshot"], "sha256": sha256_file(repo / s["snapshot"])}
                     for s in state.get("intake", []) if s.get("stage") == sid and s.get("snapshot")]
     state["stages"][sid] = {"status": "recorded", "recorded_at": now_iso(), "artifacts": art_entries,
-                            "pins": pin_entries, "judge": backend, "user_confirmed": bool(failing)}
+                            "pins": pin_entries, "judge": backend,
+                            "user_confirmed": "carried" if carried is not None else bool(failing)}
     nxt = next((s["id"] for s in stage_list if state["stages"][s["id"]]["status"] != "recorded"), None)
     state["stage"] = nxt or "done"
     save(repo, state)

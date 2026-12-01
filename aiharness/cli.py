@@ -85,10 +85,13 @@ def cmd_intake(a, repo):
 def cmd_record(a, repo):
     fid = _fid(repo, a.id)
     try:
-        feature.record(repo, fid, a.stage, artifacts=a.artifact, pins=a.pin, confirm=a.confirm)
+        state = feature.record(repo, fid, a.stage, artifacts=a.artifact, pins=a.pin, confirm=a.confirm)
     except feature.NeedsConfirmation as exc:
         print(str(exc))
         return 3
+    if state["stages"][a.stage].get("user_confirmed") == "carried":
+        print(f"note: the judge did not approve {a.stage}; your earlier confirmation was reused because the judged "
+              "text is nearly unchanged (judge.carry_min_similarity). Re-check with --confirm if that is wrong.")
     print(f"recorded {a.stage}. Next: {feature.next_action(repo, fid)}")
     return 0
 

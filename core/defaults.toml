@@ -6,6 +6,7 @@ invariants_file = ".harness/invariants.md"
 
 [judge]
 backend = "auto"                     # auto | kev | llm | none
+carry_min_similarity = 0.98          # reuse an earlier --confirm when the judged text is this similar; 0 = never
 [judge.kev]
 url = "http://127.0.0.1:8009"
 model = "kev-latest"
