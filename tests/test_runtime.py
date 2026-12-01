@@ -54,6 +54,14 @@ class VerifyProgressTest(TempRepoCase):
         self.assertIn("second", body())
         self.assertEqual(started[0]["name"], "slow")
 
+    def test_per_suite_timeout_from_config(self):
+        feature.init_feature(self.repo, "PROJ-1")
+        self.write(".harness/harness.toml", '[verify]\nsuites = ["slow"]\ntimeouts = { slow = 1 }\n'
+                   '[verify.commands]\nslow = "sleep 5"\n')
+        res = verify.run(self.repo, "PROJ-1")
+        self.assertEqual(res["suites"][0]["rc"], 124)
+        self.assertLess(res["suites"][0]["seconds"], 4)
+
     def test_interrupt_kills_the_suite_and_records_a_blocked_run(self):
         import signal
         import time

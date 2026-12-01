@@ -137,7 +137,8 @@ def run(repo: Path, fid: str | None = None, only: list[str] | None = None, timeo
                 on_start({"name": suite["name"], "command": suite["command"], "log": str(log)})
             t0 = time.time()
             try:
-                output, rc = _execute(suite["command"], repo, {**os.environ, **suite["env"]}, timeout, log)
+                limit = int(vcfg.get("timeouts", {}).get(suite["name"].split(":")[0], vcfg.get("timeout_seconds", timeout)))
+                output, rc = _execute(suite["command"], repo, {**os.environ, **suite["env"]}, limit, log)
             except (Interrupted, KeyboardInterrupt):
                 interrupted = True
                 results.append({"name": suite["name"], "outcome": "blocked", "rc": None, "log": log.name,
