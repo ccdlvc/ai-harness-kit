@@ -1,7 +1,10 @@
+import contextlib
+import io
+import os
 import unittest
 
 from helpers import TempRepoCase
-from aiharness import config, init
+from aiharness import cli, config, init
 from aiharness import stages as stages_mod
 
 BASE = ["biz-spec", "epic", "story", "impact", "hld", "technical-solution", "contract",
@@ -54,6 +57,37 @@ class LeanReviewTest(TempRepoCase):
         self.write(".harness/harness.toml", 'version = 1\nprofile = "spring-gradle"\n')
         init.render(self.repo)
         self.assertTrue((self.repo / ".claude/agents/java-reviewer.md").exists())
+
+
+class GreenfieldIndieTest(TempRepoCase):
+    def _cli(self, *args):
+        cwd = os.getcwd()
+        os.chdir(self.repo)
+        self.addCleanup(os.chdir, cwd)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = cli.main(list(args))
+        return code, out.getvalue()
+
+    def test_init_indie_on_an_empty_repo_starts_with_the_idea(self):
+        code, out = self._cli("init", "--mode", "indie")
+        self.assertEqual(code, 0)
+        harness = self.repo / ".harness"
+        for name in ("harness.toml", "idea.md", "goal.toml"):
+            self.assertTrue((harness / name).is_file(), name)
+        self.assertEqual(config.load(self.repo)["mode"], "indie")
+        self.assertIn("## MVP Scope", (harness / "idea.md").read_text())
+        self.assertIn("ahk plan check", out)
+
+    def test_greenfield_never_overwrites_planning_files(self):
+        init.greenfield(self.repo, "indie")
+        (self.repo / ".harness/idea.md").write_text("# my idea\n")
+        init.greenfield(self.repo, "indie")
+        self.assertEqual((self.repo / ".harness/idea.md").read_text(), "# my idea\n")
+
+    def test_company_greenfield_needs_a_spec(self):
+        with self.assertRaises(init.InitError):
+            init.greenfield(self.repo, "company")
 
 
 if __name__ == "__main__":

@@ -40,6 +40,16 @@ def cmd_init(a, repo):
     if a.accept:
         _print([str(p) for p in init.accept(repo, force=a.force)])
     elif not (repo / ".harness" / "harness.toml").exists():
+        if not a.profile and init.detect_profiles(repo) == ["generic"]:
+            if not a.mode:
+                print("No stack detected. A new project? Start with: ahk init --mode indie   (idea → goal → stack)\n"
+                      "  or: ahk init --mode company --spec <link|file>   (business spec → stack)")
+            else:
+                for path in init.greenfield(repo, a.mode):
+                    print(f"created   {path.relative_to(repo)}")
+                print("Next: fill .harness/idea.md and .harness/goal.toml (the harness-init skill brainstorms them with you), "
+                      "then: ahk plan check")
+                return 0
         paths = init.propose(repo, a.profile)
         print("Proposal written:\n  " + "\n  ".join(str(p.relative_to(repo)) for p in paths))
         if not a.yes:
@@ -229,6 +239,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="ahk", description="Spec-driven, test-driven AI harness for any repo.")
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("init"); s.add_argument("--profile"); s.add_argument("--yes", action="store_true")
+    s.add_argument("--mode", choices=list(config.MODES)); s.add_argument("--spec")
     s.add_argument("--accept", action="store_true"); s.add_argument("--force", action="store_true")
     s.add_argument("--dry-run", action="store_true")
     s = sub.add_parser("render"); s.add_argument("--dry-run", action="store_true")

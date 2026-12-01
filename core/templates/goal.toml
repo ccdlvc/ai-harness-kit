@@ -1,0 +1,13 @@
+# The goal this project ships toward. `ahk plan check` validates it; `ahk plan status` tracks progress.
+[goal]
+outcome = ""                 # what changes for the user when this works
+metric = ""                  # how you will measure it
+target = 0                   # the number that means "goal reached"
+deadline = {deadline}        # TOML date; change it
+start = {start}              # when the plan started (velocity is measured from here)
+
+[[milestones]]
+id = "M1"
+title = "MVP launch"
+due = {deadline}
+features = []                # feature ids in priority order, from the MVP Scope in idea.md
