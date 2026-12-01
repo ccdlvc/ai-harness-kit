@@ -122,6 +122,31 @@ class FeatureLifecycleTest(TempRepoCase):
         self._record_intake()
         self.assertIn("impact", feature.next_action(self.repo, "PROJ-1"))
 
+    def test_judge_check_reads_only_its_sections(self):
+        from aiharness import judge as judge_mod
+        seen = []
+
+        class Spy:
+            name = "spy"
+
+            def evaluate(self, text, questions):
+                seen.append((text, list(questions)))
+                return {"backend": "spy", "checks": [{"check": q, "verdict": "approve"} for q in questions]}
+
+        original = judge_mod.get
+        judge_mod.get = lambda cfg: Spy()
+        try:
+            ctx = {"exit": {"judge": [{"q": "Compat?", "sections": ["Compatibility"]}, "Whole?"]}}
+            text = "# C\n## Interfaces\n" + "x" * 7000 + "\n## Compatibility\nold clients ok\n"
+            backend, failing = feature._judge_checks(self.repo, {}, "PROJ-1", "contract", text, ctx["exit"]["judge"])
+        finally:
+            judge_mod.get = original
+        self.assertEqual((backend, failing), ("spy", []))
+        by_q = {qs[0]: t for t, qs in seen}
+        self.assertIn("old clients ok", by_q["Compat?"])
+        self.assertNotIn("xxxx", by_q["Compat?"])
+        self.assertTrue(by_q["Whole?"].startswith("# C"))
+
     def test_stage_disabled_after_init_is_hidden(self):
         feature.init_feature(self.repo, "PROJ-1")
         self.write(".harness/harness.toml", '[[stage_overrides]]\nid = "epic"\nenabled = false\n')

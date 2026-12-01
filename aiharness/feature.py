@@ -193,18 +193,37 @@ def check_before(repo: Path, fid: str, target: str) -> list[str]:
     return problems
 
 
-def _judge_checks(repo: Path, cfg: dict, fid: str, sid: str, text: str, questions: list[str]) -> tuple[str, list[dict]]:
-    if not questions:
+JUDGE_CHARS = 6000
+
+
+def _judge_text(text: str, wanted: list[str]) -> str:
+    """The sections a check names (falls back to the whole artifact), capped for the judge."""
+    secs = checks.sections(text)
+    picked = [f"## {name}\n{secs[name.lower()]}" for name in wanted if name.lower() in secs]
+    return ("\n".join(picked) if picked else text)[:JUDGE_CHARS]
+
+
+def _judge_checks(repo: Path, cfg: dict, fid: str, sid: str, text: str, items: list) -> tuple[str, list[dict]]:
+    """Each item is a question, or {q, sections} so a check reads only the sections it is about."""
+    if not items:
         return "none", []
+    groups: dict[tuple, list[str]] = {}
+    for item in items:
+        q, wanted = (item, ()) if isinstance(item, str) else (item["q"], tuple(item.get("sections", ())))
+        groups.setdefault(wanted, []).append(q)
     judge = judge_mod.get(cfg)
-    try:
-        result = judge.evaluate(text[:6000], questions)
-    except JudgeUnavailable:
-        result = judge_mod.none.NoneJudge().evaluate(text, questions)
-    ledger.record(repo, feature=fid, stage=sid, kind="evaluate", task=f"exit checks for {sid}",
-                  candidates=questions, result=result, profile=cfg.get("profile"))
-    failing = [c for c in result["checks"] if c["verdict"] not in OK_VERDICTS]
-    return result["backend"], failing
+    backend, failing = "none", []
+    for wanted, questions in groups.items():
+        part = _judge_text(text, list(wanted))
+        try:
+            result = judge.evaluate(part, questions)
+        except JudgeUnavailable:
+            result = judge_mod.none.NoneJudge().evaluate(part, questions)
+        ledger.record(repo, feature=fid, stage=sid, kind="evaluate", task=f"exit checks for {sid}",
+                      candidates=questions, result=result, profile=cfg.get("profile"))
+        backend = result["backend"]
+        failing += [c for c in result["checks"] if c["verdict"] not in OK_VERDICTS]
+    return backend, failing
 
 
 def record(repo: Path, fid: str, sid: str, artifacts: list[str] | None = None,

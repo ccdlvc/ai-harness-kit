@@ -1,4 +1,5 @@
 # The default SDD → TDD workflow. Override per project with [[stage_overrides]] (same id).
+# exit.judge items: a question string (judge reads the artifact), or { q, sections } (judge reads only those sections).
 
 [[stages]]
 id = "biz-spec"
@@ -9,7 +10,7 @@ task_type = "discovery"
 after = []
 artifact = "biz-spec.md"
 required_sections = ["Goal", "Rules", "Scope"]
-exit.judge = ["Is the business goal stated clearly?"]
+exit.judge = [{ q = "Is the business goal stated clearly?", sections = ["Goal"] }]
 retrieval.scopes = ["company"]
 
 [[stages]]
@@ -34,7 +35,7 @@ artifact = "story.md"
 required_sections = ["Stories", "Acceptance Criteria", "Examples", "Open Questions"]
 blocking_questions = true
 exit.checks = ["ac_ids_unique", "every_ac_has_example"]
-exit.judge = ["Is every acceptance criterion testable?"]
+exit.judge = [{ q = "Is every acceptance criterion testable?", sections = ["Acceptance Criteria", "Examples"] }]
 retrieval.scopes = ["company", "project"]
 
 [[stages]]
@@ -45,7 +46,7 @@ task_type = "discovery"
 after = ["story"]
 artifact = "impact.md"
 required_sections = ["Affected Components", "Consumers", "Tests", "Risks"]
-exit.judge = ["Does every acceptance criterion map to at least one component and one test?"]
+exit.judge = [{ q = "Does every acceptance criterion map to at least one component and one test?", sections = ["Affected Components", "Tests"] }]
 retrieval.scopes = ["company", "project", "cross", "experience"]
 retrieval.graph = true
 
@@ -68,7 +69,7 @@ task_type = "discovery"
 after = ["hld"]
 artifact = "technical-solution.md"
 required_sections = ["Options", "Decision", "Changes", "Test Matrix"]
-exit.judge = ["Is the chosen option justified against the alternatives?"]
+exit.judge = [{ q = "Is the chosen option justified against the alternatives?", sections = ["Options", "Decision"] }]
 retrieval.scopes = ["project", "engineering", "experience"]
 retrieval.graph = true
 
@@ -80,7 +81,7 @@ task_type = "discovery"
 after = ["technical-solution"]
 artifact = "contract.md"
 required_sections = ["Interfaces", "Compatibility", "Examples"]
-exit.judge = ["Is backward compatibility for existing consumers addressed?"]
+exit.judge = [{ q = "Is backward compatibility for existing consumers addressed?", sections = ["Compatibility"] }]
 retrieval.scopes = ["project", "cross"]
 
 [[stages]]
