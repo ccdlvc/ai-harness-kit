@@ -122,6 +122,13 @@ class FeatureLifecycleTest(TempRepoCase):
         self._record_intake()
         self.assertIn("impact", feature.next_action(self.repo, "PROJ-1"))
 
+    def test_stage_disabled_after_init_is_hidden(self):
+        feature.init_feature(self.repo, "PROJ-1")
+        self.write(".harness/harness.toml", '[[stage_overrides]]\nid = "epic"\nenabled = false\n')
+        text = feature.status_text(self.repo, "PROJ-1")
+        self.assertNotIn(" epic ", text)
+        self.assertIn(" story ", text)
+
 
 if __name__ == "__main__":
     unittest.main()

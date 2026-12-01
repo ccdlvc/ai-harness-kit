@@ -112,7 +112,10 @@ def _agent(cfg: dict, name: str, layer: dict) -> tuple[str, str]:
 
 
 def agents_block(cfg: dict) -> str:
-    stage_ids = " → ".join(s["id"] for s in stages_mod.load(cfg))
+    stage_list = stages_mod.load(cfg)
+    stage_ids = " → ".join(s["id"] for s in stage_list)
+    imported = ", ".join(s["id"] for s in stage_list if s.get("intake")) or "nothing"
+    first_dev = next((s["id"] for s in stage_list if not s.get("intake")), "impact")
     rows = "\n".join(f"| {n} | {l.get('agent', n + '-engineer')} | {', '.join(f'`{p}`' for p in l['paths'])} |"
                      for n, l in cfg.get("layers", {}).items())
     gates = ", ".join(g["name"] for g in cfg.get("gate_actions", []))
@@ -120,8 +123,8 @@ def agents_block(cfg: dict) -> str:
     return f"""{BEGIN}
 ## AI harness
 
-Workflow: {stage_ids}. Business spec, epic and story are **imported** (`ahk intake <id> --from <link>`);
-developer work starts at impact. Status and next step: `ahk status`.
+Workflow: {stage_ids}. Imported, not authored: {imported} (`ahk intake <id> --from <link>`, or fetch via MCP
+and `--paste <stage> --source <link> --revision <rev>`); developer work starts at {first_dev}. Status and next step: `ahk status`.
 
 - Before changing code: `ahk check <id> --before implementation` must be clean.
 - TDD: RED (save failing output to `evidence/red.log`) → GREEN (`evidence/green.log`) → refactor; remove superseded code and tests.

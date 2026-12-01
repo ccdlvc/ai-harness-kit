@@ -311,7 +311,8 @@ def status_text(repo: Path, fid: str) -> str:
     state = load(repo, fid)
     marks = {"recorded": "✔", "stale": "!", "pending": "·"}
     lines = [f"{state['id']} — {state['title']} (size: {state['size']})"]
-    for sid, rec in state["stages"].items():
+    for sid in (s["id"] for s in stages_mod.load(config.load(repo))):  # disabled stages are hidden
+        rec = state["stages"][sid]
         extra = f"  judge={rec.get('judge')}" if rec.get("judge") else ""
         lines.append(f"  {marks.get(rec['status'], '?')} {sid:<20} {rec['status']}{extra}")
     open_q = [q for q in state["questions"] if q["status"] == "open"]
