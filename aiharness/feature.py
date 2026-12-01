@@ -203,7 +203,17 @@ def _judge_text(text: str, wanted: list[str]) -> str:
     return ("\n".join(picked) if picked else text)[:JUDGE_CHARS]
 
 
-def _judge_checks(repo: Path, cfg: dict, fid: str, sid: str, text: str, items: list) -> tuple[str, list[dict]]:
+def current(repo: Path) -> tuple[str | None, str | None]:
+    """The active feature and its current stage, for ledger entries made outside a stage record."""
+    fid = active(repo)
+    try:
+        return fid, (load(repo, fid).get("stage") if fid else None)
+    except (FeatureError, ValueError):
+        return fid, None
+
+
+def _judge_checks(repo: Path, cfg: dict, fid: str, sid: str, text: str, items: list,
+                  refs: list[str] | None = None) -> tuple[str, list[dict]]:
     """Each item is a question, or {q, sections} so a check reads only the sections it is about."""
     if not items:
         return "none", []
@@ -220,7 +230,7 @@ def _judge_checks(repo: Path, cfg: dict, fid: str, sid: str, text: str, items: l
         except JudgeUnavailable:
             result = judge_mod.none.NoneJudge().evaluate(part, questions)
         ledger.record(repo, feature=fid, stage=sid, kind="evaluate", task=f"exit checks for {sid}",
-                      candidates=questions, result=result, profile=cfg.get("profile"))
+                      candidates=questions, result=result, context_refs=refs, profile=cfg.get("profile"))
         backend = result["backend"]
         failing += [{**c, "judged": part} for c in result["checks"] if c["verdict"] not in OK_VERDICTS]
     return backend, failing
@@ -289,7 +299,10 @@ def record(repo: Path, fid: str, sid: str, artifacts: list[str] | None = None,
     failed = [msg for name in stage.get("exit", {}).get("checks", []) for ok, msg in [checks.run(name, ctx)] if not ok]
     if failed:
         raise FeatureError(f"exit checks failed for {sid}:\n  " + "\n  ".join(failed))
-    backend, failing = _judge_checks(repo, cfg, fid, sid, text, stage.get("exit", {}).get("judge", []))
+    refs = [f"{a['path']}@{a['sha256'][:12]}" for a in art_entries]
+    refs += [f"{s['snapshot']}@{(sha256_file(repo / s['snapshot']) or '')[:12]}"
+             for s in state.get("intake", []) if s.get("stage") == sid and s.get("snapshot")]
+    backend, failing = _judge_checks(repo, cfg, fid, sid, text, stage.get("exit", {}).get("judge", []), refs)
     carried = None
     if failing and not confirm:
         carried = _carry_confirmation(cfg, fdir, sid, failing)
@@ -313,7 +326,18 @@ def record(repo: Path, fid: str, sid: str, artifacts: list[str] | None = None,
     events.emit(repo, "stage_recorded", feature=fid, stage=sid, judge=backend)
     if nxt is None:
         events.emit(repo, "feature_done", feature=fid)
+        _close(repo, fid, fdir)
     return state
+
+
+def _close(repo: Path, fid: str, fdir: Path) -> None:
+    """Shipped: its decisions get outcome labels, its unproven experience candidates expire."""
+    from . import experience  # experience imports this module
+    passed = sorted(p for p in (fdir / "verify").glob("*/result.json")
+                    if (read_json(p) or {}).get("outcome") == "pass") if (fdir / "verify").is_dir() else []
+    evidence = f"shipped:{fid}@{now_iso()[:10]}" + (f" {passed[-1].relative_to(fdir)}" if passed else "")
+    ledger.close_feature(repo, fid, evidence)
+    experience.expire_candidates(repo, fid)
 
 
 def add_question(repo: Path, fid: str, text: str, owner: str = "product", affects: list[str] | None = None) -> str:

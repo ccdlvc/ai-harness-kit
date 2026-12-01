@@ -6,11 +6,12 @@ import os
 import sys
 from pathlib import Path
 
-from . import config, context, egress, experience
+from . import config, context, egress, experience, feature
 from . import judge as judge_mod
+from .judge import ledger
 from .judge.kev import JudgeUnavailable
 from .knowledge import search as ksearch
-from .util import repo_root
+from .util import repo_root, sha256_text
 
 S = {"type": "string"}
 ARR = {"type": "array", "items": {"type": "string"}}
@@ -22,11 +23,14 @@ TOOLS = {
                          {"query": S, "scopes": ARR}, ["query"]),
     "memory_recall": ("Recall verified experience (past failures, fixes, decisions) relevant to a problem.",
                       {"query": S}, ["query"]),
-    "judge_rank": ("Rank candidate approaches for a task.", {"task": S, "candidates": ARR}, ["task", "candidates"]),
-    "judge_verify": ("Score whether text chunks help with a task.", {"task": S, "chunks": ARR}, ["task", "chunks"]),
-    "judge_evaluate": ("Answer yes/no checks about material.", {"task": S, "checks": ARR}, ["task", "checks"]),
+    "judge_rank": ("Rank candidate approaches for a task; similar past decisions come back as precedents.",
+                   {"task": S, "candidates": ARR, "refs": ARR}, ["task", "candidates"]),
+    "judge_verify": ("Score whether text chunks help with a task.", {"task": S, "chunks": ARR, "refs": ARR},
+                     ["task", "chunks"]),
+    "judge_evaluate": ("Answer yes/no checks about material.", {"task": S, "checks": ARR, "refs": ARR},
+                       ["task", "checks"]),
     "judge_gate": ("Decide whether a risky action is safe: allow, ask_user or block.",
-                   {"action": S, "intent": S}, ["action", "intent"]),
+                   {"action": S, "intent": S, "refs": ARR}, ["action", "intent"]),
 }
 
 
@@ -34,8 +38,8 @@ def _repo() -> Path:
     return repo_root(Path(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()))
 
 
-def call(name: str, args: dict) -> object:
-    repo = _repo()
+def call(name: str, args: dict, repo: Path | None = None) -> object:
+    repo = repo or _repo()
     cfg = config.load(repo)
     if name == "context_prepare":
         pack = context.prepare(repo, args["query"], stage=args.get("stage"), task_type_=args.get("task_type"))
@@ -51,19 +55,29 @@ def call(name: str, args: dict) -> object:
     if name == "memory_recall":
         hits = egress.guard(repo, cfg, [{**h, "source": "experience"} for h in experience.recall(repo, args["query"])])
         return [{k: h.get(k) for k in ("id", "score", "summary", "full", "withheld")} for h in hits]
+    if name not in ("judge_rank", "judge_verify", "judge_evaluate", "judge_gate"):
+        raise KeyError(f"unknown tool {name}")
+    return _judge(repo, cfg, name.removeprefix("judge_"), args)
+
+
+def _judge(repo: Path, cfg: dict, kind: str, args: dict) -> dict:
+    """Every judge call the agent makes is a ledger entry (design §4.1); rank also reads precedents."""
     judge = judge_mod.get(cfg)
+    found = ledger.precedents(repo, args["task"], cfg) if kind == "rank" else []
     try:
-        if name == "judge_rank":
-            return judge.rank(args["task"], args["candidates"])
-        if name == "judge_verify":
-            return judge.verify(args["task"], args["chunks"])
-        if name == "judge_evaluate":
-            return judge.evaluate(args["task"], args["checks"])
-        if name == "judge_gate":
-            return judge.gate(args["action"], args["intent"])
+        result = {"rank": lambda: judge.rank(args["task"] + ledger.precedent_text(found), args["candidates"]),
+                  "verify": lambda: judge.verify(args["task"], args["chunks"]),
+                  "evaluate": lambda: judge.evaluate(args["task"], args["checks"]),
+                  "gate": lambda: judge.gate(args["action"], args["intent"])}[kind]()
     except JudgeUnavailable as exc:
-        return {"backend": "none", "decision": "ask_user", "error": str(exc)}
-    raise KeyError(f"unknown tool {name}")
+        result = {"backend": "none", "decision": "ask_user", "error": str(exc)}
+    fid, stage = feature.current(repo)
+    candidates = {"rank": args.get("candidates", []), "evaluate": args.get("checks", []),
+                  "verify": [sha256_text(c)[:12] for c in args.get("chunks", [])],  # chunks are content: digests only
+                  "gate": [args.get("action", "")]}[kind]
+    ledger.record_call(repo, cfg, kind=kind, task=args.get("task") or args.get("intent", ""), candidates=candidates,
+                       result=result, refs=args.get("refs") or [], feature=fid, stage=stage)
+    return {**result, "precedents": found} if found else result
 
 
 def _reply(rid, result=None, error=None) -> None:

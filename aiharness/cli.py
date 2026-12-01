@@ -13,6 +13,7 @@ from pathlib import Path
 from . import (config, context, doctor, egress, evals, experience, feature, feedback, hooks, init, install,
                intake, mcp_server, notify, plan, stack, verify)
 from . import judge as judge_mod
+from .judge import ledger
 from .knowledge import harvest, publish, scopes, search as ksearch
 from .util import harness_home, load_toml, repo_root, safe_id
 
@@ -182,8 +183,9 @@ def cmd_memory(a, repo):
         rec = {"type": a.type, "trigger": a.trigger, "root_cause": a.root_cause, "resolution": a.resolution,
                "evidence": a.evidence or [], "symbols": a.symbol or [], "reuse_scope": a.scope}
         print(experience.capture(repo, _fid(repo, a.id), rec))
-    elif a.action == "promote":
-        print(experience.promote(repo, _fid(repo, a.id), a.name, approve=a.approve))
+    elif a.action == "promote":  # several --name at once: the batch approval at harvest
+        for name in a.name:
+            print(experience.promote(repo, _fid(repo, a.id), name, approve=a.approve))
     elif a.action == "recall":
         hits = experience.recall(repo, a.query)
         for h in egress.guard(repo, config.load(repo), [{**h, "source": "experience"} for h in hits]):
@@ -192,7 +194,7 @@ def cmd_memory(a, repo):
             else:
                 print(f"- {h['id']} ({h['meta'].get('confidence')}, score {h['score']}): {h['summary']}")
     elif a.action == "mark":
-        _print(experience.mark(a.name, a.outcome))
+        _print(experience.mark(a.name[-1], a.outcome))
     elif a.action == "decay":
         _print(experience.decay(repo))
     elif a.action == "propose":
@@ -293,7 +295,7 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("knowledge"); s.add_argument("action", choices=["search", "link", "harvest", "publish"])
     s.add_argument("arg", nargs="?"); s.add_argument("--scope", action="append")
     s = sub.add_parser("memory"); s.add_argument("action", choices=["capture", "promote", "recall", "mark", "decay", "propose"])
-    s.add_argument("--id"); s.add_argument("--name"); s.add_argument("--query", default="")
+    s.add_argument("--id"); s.add_argument("--name", action="append"); s.add_argument("--query", default="")
     s.add_argument("--outcome", choices=["used_ok", "wrong"]); s.add_argument("--approve", action="store_true")
     s.add_argument("--type", default="episodic", choices=["episodic", "failure"]); s.add_argument("--trigger", default="")
     s.add_argument("--root-cause", default=""); s.add_argument("--resolution", default="")
@@ -310,6 +312,9 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("notify"); s.add_argument("action", choices=["flush", "test"])
     s = sub.add_parser("eval"); s.add_argument("action", choices=["report", "run", "baseline"])
     s = sub.add_parser("judge"); s.add_argument("action", choices=["gate", "rank"]); s.add_argument("args", nargs="+")
+    s = sub.add_parser("ledger"); s.add_argument("action", choices=["label", "export", "index"])
+    s.add_argument("entry", nargs="?"); s.add_argument("label", nargs="?", choices=["good", "bad", "unknown"])
+    s.add_argument("--evidence", default=""); s.add_argument("--out")
     s = sub.add_parser("hook"); s.add_argument("event", choices=list(hooks.HANDLERS))
     sub.add_parser("mcp")
     return p
@@ -369,8 +374,20 @@ def dispatch(a, repo) -> int:
             _print(res)
             return 1 if res["regressions"] else 0
     elif a.cmd == "judge":
-        j = judge_mod.get(config.load(repo))
-        _print(j.gate(a.args[0], " ".join(a.args[1:])) if a.action == "gate" else j.rank(a.args[0], a.args[1:]))
+        _print(mcp_server.call(f"judge_{a.action}", {"action": a.args[0], "intent": " ".join(a.args[1:])}
+                               if a.action == "gate" else {"task": a.args[0], "candidates": a.args[1:]}, repo=repo))
+    elif a.cmd == "ledger":
+        if a.action == "label":
+            if not (a.entry and a.label):
+                raise ValueError("usage: ahk ledger label <entry-id> good|bad|unknown --evidence <text>")
+            if not ledger.label_outcome(repo, a.entry, a.label, a.evidence):
+                raise ValueError(f"no ledger entry {a.entry}")
+            print(f"labelled {a.entry} {a.label}")
+        elif a.action == "export":
+            rows = "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in ledger.export(repo))
+            Path(a.out).write_text(rows) if a.out else print(rows, end="")
+        else:
+            print(f"indexed {len(ledger.index(repo))} labelled decisions")
     elif a.cmd == "hook":
         return hooks.main(a.event)
     elif a.cmd == "mcp":

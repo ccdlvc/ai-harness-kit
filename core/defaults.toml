@@ -7,6 +7,8 @@ invariants_file = ".harness/invariants.md"
 [judge]
 backend = "auto"                     # auto | kev | llm | none
 carry_min_similarity = 0.98          # reuse an earlier --confirm when the judged text is this similar; 0 = never
+precedents = 3                       # labelled past decisions added to judge rank calls (0 = none)
+precedent_similarity = 0.2           # minimum word overlap for a past decision to count as a precedent
 [judge.kev]
 url = "http://127.0.0.1:8009"
 provider = "kev"                     # egress name when the URL is not loopback (see [egress])

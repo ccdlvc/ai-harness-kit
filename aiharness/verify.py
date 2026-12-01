@@ -46,6 +46,19 @@ def _classify(rc: int, output: str, vcfg: dict) -> str:
     return "fail"
 
 
+FIX_PATCH_MAX = 200_000  # characters kept from the fix diff
+
+
+def _fix_patch(repo: Path, head: str | None, rundir: Path) -> Path | None:
+    """What changed in tracked files between the failing run's commit and this passing run (design §4.2)."""
+    diff = git(repo, "diff", head) if head else None
+    if not diff:
+        return None
+    path = rundir / "fix.patch"
+    path.write_text(diff[:FIX_PATCH_MAX] + "\n")
+    return path
+
+
 def runs(base: Path) -> list[Path]:
     """result.json files ordered by run number (numeric, not lexical)."""
     found = [p for p in base.glob("*/result.json") if p.parent.name.isdigit()] if base.is_dir() else []
@@ -164,8 +177,10 @@ def run(repo: Path, fid: str | None = None, only: list[str] | None = None, timeo
     if fid and decisive and read_json(decisive[-1]).get("outcome") == "fail" and outcome == "pass":
         failed = [s["name"] for s in read_json(decisive[-1])["suites"] if s["outcome"] == "fail"]
         fdir = feature.feature_dir(repo, fid)
+        evidence = [str(decisive[-1].relative_to(fdir)), str((rundir / "result.json").relative_to(fdir))]
+        fix = _fix_patch(repo, read_json(decisive[-1]).get("head"), rundir)
         experience.capture(repo, fid, {
             "type": "failure", "trigger": f"{', '.join(failed)} failing during {fid}",
-            "root_cause": "fill in: why it failed", "resolution": "fill in: what fixed it (see diff between runs)",
-            "evidence": [str(decisive[-1].relative_to(fdir)), str((rundir / 'result.json').relative_to(fdir))]})
+            "root_cause": "fill in: why it failed", "resolution": "fill in: what fixed it (see fix.patch)",
+            "evidence": evidence + ([str(fix.relative_to(fdir))] if fix else [])})
     return {**result, "dir": str(rundir)}

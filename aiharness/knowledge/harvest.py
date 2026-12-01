@@ -9,6 +9,7 @@ import re
 from pathlib import Path
 
 from .. import checks, feature
+from . import frontmatter
 from ..util import harness_home, slugify, read_json, read_jsonl
 
 
@@ -66,7 +67,13 @@ def _items(repo: Path, fid: str) -> list[str]:
             items.append(f"[company] draft: knowledge gap — {entry.get('query')} "
                          f"(write harvest/company-{_slug(entry.get('query', ''))}.md, then: ahk knowledge publish {fid})")
     for cand in sorted((fdir / "experience").glob("*.md")) if (fdir / "experience").is_dir() else []:
-        items.append(f"[experience] review candidate {cand.name} (ahk memory promote {fid} {cand.stem})")
+        try:
+            status = frontmatter.parse(cand.read_text())[0].get("status", "active")
+        except ValueError:
+            status = "active"  # unreadable front matter: still show it, the promote step will say why
+        if status == "active":
+            items.append(f"[experience] review candidate {cand.name} "
+                         f"(ahk memory promote --id {fid} --name {cand.stem}; several --name at once)")
     proposals = read_json(harness_home() / "feedback" / "proposals.json", [])
     for p in proposals:
         if p.get("scope") == "project" and p.get("repo") == repo.name and p.get("status") == "open":

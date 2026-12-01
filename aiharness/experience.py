@@ -5,6 +5,7 @@ candidate (feature dir) → promote: evidence + judge + dedupe + least scope →
 """
 from __future__ import annotations
 
+import datetime as _dt
 import re
 import shutil
 from pathlib import Path
@@ -18,6 +19,8 @@ from .util import git, harness_home, jaccard, kit_root, load_toml, now_iso, safe
 PROMOTE_CHECKS = ["Is this lesson reusable beyond the task where it was learned?",
                   "Is it specific and actionable?",
                   "Is it free of contradictions with official documentation?"]
+CONTRADICTION = PROMOTE_CHECKS[2]
+CONTRADICTION_NOTE = "contradicts official knowledge"
 
 
 class ExperienceError(Exception):
@@ -112,6 +115,8 @@ def _judge_ok(repo: Path, meta: dict, notes: str) -> tuple[bool, str]:
     except JudgeUnavailable:
         return False, "judge unavailable"
     failing = [c["check"] for c in result["checks"] if c["verdict"] not in ("approve", "auto-approve")]
+    if CONTRADICTION in failing:
+        return False, CONTRADICTION_NOTE
     return not failing, "; ".join(failing) or result["backend"]
 
 
@@ -134,6 +139,9 @@ def promote(repo: Path, fid: str, name: str, approve: bool = False) -> Path:
                               + (f" (unverifiable: {', '.join(bad)})" if bad else ""))
     ok, why = _judge_ok(repo, meta, notes)
     if not ok and not approve:
+        if why == CONTRADICTION_NOTE:  # design §4.2: a contradiction becomes an owner question, not a memory
+            feature.add_question(repo, fid, f"Experience {name} contradicts official knowledge: which one is "
+                                            "right? Fix the documentation or drop the lesson.", owner="architect")
         raise ExperienceError(f"judge did not approve ({why}); review it and re-run with --approve")
     sim = _defaults().get("dedupe_similarity", 0.6)
     records = [r for r in _all_records() if r[1].get("status", "active") == "active"]
@@ -145,6 +153,7 @@ def promote(repo: Path, fid: str, name: str, approve: bool = False) -> Path:
     for path, other, body in records:
         if jaccard(_key(other), _key(meta)) >= sim and other.get("type") == meta.get("type"):
             other["evidence"] = list(dict.fromkeys(other.get("evidence", []) + evidence))
+            other.update(use_count=int(other.get("use_count", 0)) + 1, last_used=str(today()))  # same lesson again
             path.write_text(frontmatter.dump(other, body))
             cand.unlink()
             events.emit(repo, "experience_merged", feature=fid, id=other["id"])
@@ -208,12 +217,39 @@ def recall(repo: Path, query: str, top: int = 5) -> list[dict]:
         if not _visible(repo, meta):
             continue
         text = " ".join(str(meta.get(k, "")) for k in ("trigger", "root_cause", "resolution", "domain"))
-        score = jaccard(query, text)
-        if score > 0:
-            hits.append({"id": meta["id"], "path": str(path), "meta": meta, "score": round(score, 3),
-                         "summary": f"{meta.get('trigger')} → {meta.get('resolution')}",
+        similarity = jaccard(query, text)
+        if similarity > 0:
+            uses = int(meta.get("use_count", 0) or 0)
+            hits.append({"id": meta["id"], "path": str(path), "meta": meta,
+                         "score": round(similarity * (1 + 0.1 * min(uses, 10)), 3),  # reuse that worked ranks higher
+                         "summary": f"{meta.get('trigger')} → {meta.get('resolution')} ({_trust(meta, uses)})",
                          "full": frontmatter.dump(meta, body)})
     return sorted(hits, key=lambda h: -h["score"])[:top]
+
+
+def _trust(meta: dict, uses: int) -> str:
+    """How much to trust a lesson: confidence, evidence and how recently it helped (design §4.2 retrieval)."""
+    try:
+        age = f"{(today() - _dt.date.fromisoformat(str(meta.get('last_used'))[:10])).days} days ago"
+    except ValueError:
+        age = "never used"
+    return f"{meta.get('confidence', 'candidate')}, {len(meta.get('evidence', []))} evidence, used {uses}×, {age}"
+
+
+def expire_candidates(repo: Path, fid: str) -> list[str]:
+    """When the feature closes, candidates without machine-checkable evidence expire (pollution guard 1)."""
+    expired = []
+    for path in sorted((feature.feature_dir(repo, fid) / "experience").glob("*.md")):
+        try:
+            meta, notes = read_record(path)
+        except (ValueError, OSError):
+            continue
+        evidence = meta.get("evidence", [])
+        if meta.get("status", "active") == "active" and not (evidence and all(_evidence_ok(repo, fid, e) for e in evidence)):
+            meta["status"] = "expired"
+            path.write_text(frontmatter.dump(meta, notes))
+            expired.append(path.stem)
+    return expired
 
 
 def decay(repo: Path) -> list[str]:

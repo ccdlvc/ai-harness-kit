@@ -113,6 +113,13 @@ training-ready from day one:
 - Phase 1: the ledger is indexed as the `experience` RAG collection; the judge reads precedents as context.
 - Phase 2: `kev`-backend records plus human overrides become fine-tuning data.
 
+How outcomes arrive: every judge call the agent or the CLI makes is recorded (the MCP judge tools take
+optional `refs`; exit checks reference the artifact revisions they read). When a feature ships, its open
+decisions are labelled — a judge verdict a human overrode becomes `bad`, verdicts that held and human calls
+become `good`, gates stay `unknown` — and `ahk ledger label` labels by hand. Labelled entries are written
+as records under `rag/experience/decisions/<repo>/` and `judge_rank` adds similar labelled decisions to
+the task as precedents (`judge.precedents`). `ahk ledger export` emits the labelled entries for phase 2.
+
 ### 4.2 Knowledge vs experience
 
 |  | Local RAG — knowledge | Local JEV — experience |

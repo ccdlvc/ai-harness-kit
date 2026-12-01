@@ -15,7 +15,8 @@ RAG is an index; knowledge is written to its source, then re-indexed.
      with sources), then `ahk knowledge publish <ID>`: it is redacted and published under the
      user's own proposal page for the owner to promote. Never write into team spaces directly.
    - **[question]** — still open: leave it with its owner.
-   - **[experience]** — `ahk memory promote --id <ID> --name <candidate>`; evidence is mandatory
+   - **[experience]** — `ahk memory promote --id <ID> --name <a> --name <b>` (review them together, promote in
+     one call); evidence is mandatory
      (passing test result, commit, incident link). Without evidence it is dropped, by design.
    - **[feedback]** — `ahk feedback decide <pid> accept|reject`.
 3. Mark each line `[x]` or `[skip: reason]`. `ahk record <ID> --stage release` succeeds only when no
