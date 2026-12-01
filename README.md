@@ -33,10 +33,23 @@ ahk status          # stage table, open questions, next action
 
 In Claude Code: `/feature PROJ-123 <links>` runs the whole flow with the `sdd-harness` skill.
 
+New project, no code yet:
+
+```bash
+ahk init --mode indie                          # idea (lean canvas) → goal + milestones → stack → lean harness
+ahk init --mode company --spec <link|file>     # business spec → stack inside the org tech radar → full harness
+ahk plan check · ahk plan status                # indie: plan validation, progress toward the goal
+ahk stack catalog · ahk stack check · ahk init --accept-stack   # choose the stack, ADR, proposal, bootstrap
+```
+
+The `harness-init` skill runs this as a conversation: it brainstorms the idea one question at a time, asks
+what the spec leaves open, recommends a stack with alternatives, and lets you decide.
+
 ## Concepts
 
 | Concept | What it is |
 |---|---|
+| **Modes** | `company` (default): full SDD, all stages, sizes small or standard. `indie`: one person shipping toward a goal — lean stages (story with approach → TDD → code review → verify → ship), goal and milestones in `.harness/goal.toml`, progress with velocity and scope-cut advice. |
 | **Stages** | The workflow as data (`core/stages.toml`): artifact, required sections, exit checks, judge checks, retrieval scopes. Override per project with `[[stage_overrides]]`. |
 | **Intake** | Business spec, epic and story are *imported* from tracker/wiki links (Jira, Confluence, GitHub, URL, file, paste), snapshotted with their revision. Inside Claude Code the agent fetches through an MCP server already connected (Atlassian, GitHub) and hands the text over with `--paste STAGE --source URL --revision R`; the CLI adapters and their `AHK_TRACKER_*` / `AHK_WIKI_*` tokens are only needed outside Claude or for unattended `--refresh`. A changed revision makes the stage and everything after it stale. |
 | **Checkpoint** | `ahk record` stores checksums of artifacts and pinned sources; changed pins mark the stage and its downstream stages stale. Open questions block only the stages they affect. |
@@ -85,7 +98,8 @@ entries then go to `.git/info/exclude` instead of `.gitignore`.
 ## Commands
 
 ```
-ahk init [--profile P] [--yes] | --accept     ahk render [--dry-run]     ahk doctor
+ahk init [--profile P] [--mode indie|company] [--spec SRC] [--yes] | --accept | --accept-stack
+ahk render [--dry-run]     ahk doctor     ahk plan check|status     ahk stack catalog [--json] | check
 ahk feature-init <ID> [--size small] [--from URL]…    ahk status|resume [ID]    ahk use <ID>
 ahk intake [ID] --from URL | --paste STAGE [--source URL --revision R] | --refresh
 ahk artifact <ID> <stage>    ahk record [ID] --stage S [--confirm]    ahk check [ID] --before S

@@ -102,6 +102,11 @@ class DecisionTest(TempRepoCase):
         self.assertEqual((cfg["mode"], cfg["profile"]), ("indie", "web-frontend"))
         self.assertTrue((self.repo / ".harness/stack.toml").is_file())  # the decision record survives
 
+    def test_cli_reports_a_missing_decision_without_a_traceback(self):
+        code, out = self._cli("init", "--accept-stack")
+        self.assertEqual(code, 1)
+        self.assertIn("error: missing .harness/stack.toml", out)
+
     def test_cli_accept_stack_prints_bootstrap_and_next_steps(self):
         self._decide()
         code, out = self._cli("init", "--accept-stack")

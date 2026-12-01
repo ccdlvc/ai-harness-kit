@@ -18,7 +18,7 @@ from .util import harness_home, repo_root, safe_id
 
 KNOWN_ERRORS = (feature.FeatureError, intake.IntakeError, config.ConfigError, experience.ExperienceError,
                 init.InitError, install.InstallError, publish.PublishError, KeyError, ValueError, FileNotFoundError,
-                subprocess.CalledProcessError, tomllib.TOMLDecodeError)
+                subprocess.CalledProcessError, tomllib.TOMLDecodeError, stack.StackError)
 
 
 def _repo() -> Path:
@@ -45,8 +45,8 @@ def cmd_init(a, repo):
         print("Proposal written:\n  " + "\n  ".join(str(p.relative_to(repo)) for p in result["proposal"]))
         for profile, cmd in result["bootstrap"]:
             print(f"Bootstrap {profile} (the agent asks before running it): {cmd}")
-        print("Next: bootstrap the code, review .harness/_proposal, then: ahk init --accept "
-              "(re-run `ahk init --profile <name>` later to fit layers to the real paths)")
+        print("Next: bootstrap the code, review .harness/_proposal, then: ahk init --accept. If the generated layout "
+              "differs, adjust [layers.*].paths in .harness/harness.toml, then: ahk render")
         return 0
     if a.accept:
         _print([str(p) for p in init.accept(repo, force=a.force)])
@@ -336,7 +336,8 @@ def dispatch(a, repo) -> int:
     elif a.cmd == "plan":
         if a.action == "status":
             goal = plan.progress(repo)
-            print(plan.progress_text(goal) if goal else "No goal yet (.harness/goal.toml); start with: ahk init --mode indie")
+            print(plan.progress_text(goal) if goal else
+                  "No goal set yet: fill .harness/goal.toml (or start with: ahk init --mode indie), then: ahk plan check")
             return 0
         errors, warnings = plan.check(repo)
         for line in [*(f"error: {e}" for e in errors), *(f"warning: {w}" for w in warnings)] or ["plan ok"]:

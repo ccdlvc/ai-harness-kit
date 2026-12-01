@@ -120,6 +120,18 @@ class ProgressTest(TempRepoCase):
         self.assertIsNone(p["advice"])
         self.assertIn("no feature shipped yet", plan.progress_text(p))
 
+    def test_an_unfilled_goal_is_not_tracked_or_pinned(self):
+        init.greenfield(self.repo, "indie")
+        (self.repo / ".harness/goal.toml").unlink()
+        init.greenfield(self.repo, "indie")  # fresh template: outcome empty, no features
+        self.assertIsNone(plan.progress(self.repo))
+        self.assertNotIn("Goal:", context.l0(self.repo))
+
+    def test_a_milestone_without_features_is_not_done(self):
+        (self.repo / ".harness/goal.toml").write_text(GOAL.replace('features = ["reminders"]', "features = []"))
+        text = plan.progress_text(plan.progress(self.repo, today=dt.date(2026, 12, 5)))
+        self.assertIn("M2 Growth (due 2027-02-20): no features listed", text)
+
     def test_goal_is_pinned_in_the_session_digest(self):
         self.assertIn("Goal: Freelancers send an invoice in under two minutes", context.l0(self.repo))
 

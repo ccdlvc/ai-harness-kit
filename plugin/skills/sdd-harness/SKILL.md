@@ -18,6 +18,21 @@ ahk doctor            # tier and judge backend (kev / llm / none)
 No feature yet → `ahk feature-init <ID> --title "..." --from <tracker-link> --from <wiki-link>`
 (`--size small` for one-layer changes without contract changes: one `feature.md`, one section per stage).
 
+### Indie mode (`mode = "indie"` in harness.toml)
+
+The workflow is lean: story (with acceptance criteria and an **Approach** section, written with the user,
+not imported) → implementation (TDD on the core logic) → review → verification → release ("Ship").
+Sections 1 and 2 below do not apply.
+
+- Work goal-first: `ahk plan status` names the next feature (first unshipped one of the earliest open
+  milestone). Start features in that order.
+- When `ahk plan status` says a milestone is at risk, show the user the suggested scope cut and let them
+  decide; then move the feature ids in `.harness/goal.toml`.
+- Review: code-reviewer only. Also run security-reviewer when the diff touches authentication,
+  payments or personal data.
+- A feature counts as shipped when `ahk record <ID> --stage release` is accepted; record it right after
+  the release goes live.
+
 ## 1. Intake (biz-spec, epic, story) — imported, not authored
 
 Use the **intake** skill: normalize snapshots under `intake/` into the stage artifacts. Do not invent

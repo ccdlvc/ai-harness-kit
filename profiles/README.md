@@ -54,6 +54,12 @@ description = "SwiftUI / UIKit screens, navigation and accessibility"
 expertise = "Layer-specific rules (added after stack.expertise)."
 invariants = ["UI updates on the main actor only."]
 
+[choose]                                      # when a new project should pick this stack (ahk stack catalog)
+platforms = ["mobile"]                        # backend, web, mobile, desktop, cli, library, data
+good_for = ["native iOS apps", "Apple platform features"]
+avoid_when = ["Android is also needed soon and the team is small"]
+bootstrap = ""                                # project generator command; empty when the IDE creates the project
+
 [reviewers.swift-reviewer]                    # stack reviewer: rendered agent, runs in the review stage
 focus = ["Optionals and force unwraps", "Retain cycles in closures", "Main-actor isolation", "Obj-C nullability"]
 ```

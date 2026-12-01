@@ -99,13 +99,14 @@ def _shipped_on(repo: Path, fid: str) -> _dt.date | None:
 
 
 def progress(repo: Path, today: _dt.date | None = None) -> dict | None:
-    """None when there is no usable goal file."""
+    """None until the goal is set (an unfilled template is not tracked or pinned)."""
     try:
         goal = load_toml(goal_path(repo))
     except tomllib.TOMLDecodeError:
         return None
     g = goal.get("goal", {})
-    if not goal or not isinstance(g.get("deadline"), _dt.date) or not isinstance(g.get("start"), _dt.date):
+    if (not str(g.get("outcome", "")).strip() or not isinstance(g.get("deadline"), _dt.date)
+            or not isinstance(g.get("start"), _dt.date)):
         return None
     today = today or _dt.date.today()
     milestones, shipped = [], 0
@@ -141,6 +142,9 @@ def progress_text(p: dict) -> str:
     lines = [goal_line(p)]
     for m in p["milestones"]:
         total = len(m["done"]) + len(m["remaining"])
+        if not total:
+            lines.append(f"{m['id']} {m['title']} (due {m['due']}): no features listed")
+            continue
         nxt = f" — next: {m['remaining'][0]}" if m["remaining"] else " — done"
         lines.append(f"{m['id']} {m['title']} (due {m['due']}): {len(m['done'])}/{total} shipped{nxt}")
     if p["velocity"] is None:

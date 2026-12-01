@@ -451,6 +451,20 @@ the same files, so editing `harness.toml` is the primary way to adjust.
 All config files are TOML so the CLI runs on the Python 3.11+ standard library
 (`tomllib`) with zero dependencies.
 
+### 7.0 New projects and modes
+
+`mode = "company" | "indie"` in `harness.toml` (default `company`). The indie preset
+(`core/modes/indie.toml`) is a layer right above the kit defaults: lean stages (story with an approach
+section → TDD → code review → verify → ship), small features, no stack reviewers. On an empty repository,
+`ahk init --mode indie` starts from an idea (lean canvas, `.harness/idea.md`) and a goal with milestones
+(`.harness/goal.toml`, validated by `ahk plan check`, tracked by `ahk plan status` with velocity and
+scope-cut advice, pinned in the session digest); `ahk init --mode company --spec <src>` starts from the
+business spec. Both then choose a stack: profiles say when to pick them (`[choose]`), the skill asks what is
+open and writes `.harness/stack.toml`, `ahk stack check` validates it against the org tech radar
+(`stack_radar`, trusted-only), and `ahk init --accept-stack` writes the ADR, a greenfield proposal and a
+ledger decision and prints the bootstrap command, which the `bootstrap` gate makes the agent ask before
+running. Spec: `docs/superpowers/specs/2026-12-02-greenfield-modes-design.md`.
+
 ### 7.1 `.harness/harness.toml` boilerplate
 
 ```toml
