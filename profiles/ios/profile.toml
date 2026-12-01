@@ -1,0 +1,101 @@
+# Native iOS apps: Swift / Objective-C, SwiftUI + UIKit, Xcode, SwiftPM / CocoaPods.
+# Verify commands use a generic `App` scheme and `iPhone 15` simulator: harness-init replaces them
+# with the repo's real scheme / workspace / destination.
+name = "ios"
+description = "Native iOS apps in Swift / Objective-C (SwiftUI, UIKit, Xcode, SwiftPM / CocoaPods)."
+priority = 70
+
+[detect]
+files = ["Package.swift", "Podfile"]
+globs = ["*.xcodeproj", "*.xcworkspace"]
+# Flutter and React Native repos carry ios/*.xcodeproj too: those belong to their own profiles.
+exclude = ["pubspec.yaml", "metro.config.js", "react-native.config.js", "app.json", "app.config.js", "app.config.ts"]
+
+[stack]
+languages = ["Swift", "Objective-C"]
+expertise = """
+- Concurrency: async/await and structured tasks over completion handlers and GCD; no `DispatchSemaphore` to
+  wait on async work. Shared mutable state lives in an `actor`; types crossing isolation domains are `Sendable`.
+- UI state and UIKit/SwiftUI calls are `@MainActor`; never hop to the main queue by hand inside isolated code.
+  Cancel tasks you start (`.task {}` in SwiftUI, store and cancel `Task` handles in UIKit).
+- Memory: closures stored by `self` (callbacks, Combine sinks, timers, notification blocks) capture `[weak self]`;
+  `unowned` only when the lifetime is guaranteed. Delegates are `weak`.
+- Optionals: no force unwrap (`!`) or `try!` outside tests and IBOutlets; `guard let` early exits; no implicitly
+  unwrapped optionals in new code.
+- Prefer value types (`struct`, `enum` with associated values) for models; `final class` when reference
+  semantics are needed; `let` over `var`.
+- Errors: typed `Error` enums thrown and handled at the boundary that can show or recover; never `catch {}` silently.
+- SwiftUI state ownership: `@State` for view-local values, `@StateObject` / `@State` with `@Observable` for
+  objects the view owns, `@ObservedObject` / plain property / `@Bindable` for objects passed in. Views stay small
+  and side-effect free in `body`.
+- UIKit: work in `viewDidLoad` once, layout in `viewDidLayoutSubviews`, observers removed / tasks cancelled on
+  disappear or deinit; Auto Layout constraints, not frame math.
+- Obj-C interop: headers annotated (`NS_ASSUME_NONNULL_BEGIN`, `nullable`), lightweight generics on collections,
+  `@objc` only where the runtime needs it, bridging header kept minimal.
+- Dependencies: SwiftPM by default; `Package.resolved` / `Podfile.lock` committed and changed only with intent;
+  no secrets in `Info.plist` or xcconfig — use the Keychain at runtime.
+"""
+skills = ["swiftui-patterns", "swift-concurrency-6-2", "swift-protocol-di-testing", "swift-actor-persistence"]
+
+[verify]
+suites = ["build", "unit", "ui"]
+coverage_min = 0.6
+blocked_patterns = ["xcode-select: error", "requires Xcode", "Unable to find a destination matching",
+                    "Unable to boot", "No simulator", "Failed to launch simulator", "CoreSimulatorService",
+                    "command not found"]
+[verify.commands]
+build = "xcodebuild build-for-testing -scheme App -destination 'platform=iOS Simulator,name=iPhone 15' -quiet"
+unit = "xcodebuild test -scheme App -destination 'platform=iOS Simulator,name=iPhone 15' -only-testing:AppTests -enableCodeCoverage YES -quiet"
+ui = "xcodebuild test -scheme App -destination 'platform=iOS Simulator,name=iPhone 15' -only-testing:AppUITests -quiet"
+snapshot = "xcodebuild test -scheme App -destination 'platform=iOS Simulator,name=iPhone 15' -only-testing:AppSnapshotTests -quiet"
+
+[test_kinds.unit]
+suite = "unit"
+tool = "XCTest / Swift Testing"
+guidance = "One behaviour per test named after the AC; inject dependencies through protocols; async tests `await` results, no `sleep` or expectations with long timeouts; no network or disk."
+[test_kinds.ui]
+suite = "ui"
+tool = "XCUITest"
+guidance = "Drive through accessibility identifiers; stub the backend with launch arguments / environment; one journey per AC; wait with `waitForExistence`, never fixed sleeps."
+[test_kinds.snapshot]
+suite = "snapshot"
+tool = "swift-snapshot-testing"
+guidance = "Pin device, OS, locale and Dynamic Type size; cover light/dark and the largest accessibility size; re-record only when the visual change is intended."
+
+[layers.ui]
+paths = ["**/Views/**", "**/Screens/**", "**/*View.swift", "**/*ViewController.*", "**/*.storyboard", "**/*.xib"]
+agent = "ui-engineer"
+description = "SwiftUI / UIKit screens, view models, navigation and accessibility"
+expertise = "View models `@MainActor` and testable without the view; accessibility labels and identifiers on every interactive element; Dynamic Type and dark mode supported; strings localized."
+invariants = ["UI updates on the main actor only.",
+              "Every interactive element has an accessibility identifier used by UI tests."]
+[layers.domain]
+paths = ["**/Models/**", "**/Domain/**", "**/UseCases/**"]
+agent = "domain-engineer"
+description = "Models and use cases (business rules)"
+expertise = "Pure Swift with no UIKit / SwiftUI imports; value types; dependencies behind protocols; time and randomness injected for deterministic tests."
+invariants = ["Domain code does not import UIKit, SwiftUI or persistence frameworks."]
+[layers.data]
+paths = ["**/Networking/**", "**/Network/**", "**/Persistence/**", "**/Repositories/**", "**/*.xcdatamodeld/**"]
+agent = "data-engineer"
+description = "Networking, persistence (Core Data / SwiftData), Keychain, repositories"
+expertise = "URLSession with async APIs, timeouts and typed decoding errors; Core Data contexts used on their own queue (`perform`), SwiftData `ModelContext` on its actor; tokens and secrets only in the Keychain; versioned model migrations."
+invariants = ["Credentials and tokens are stored in the Keychain, never UserDefaults or files.",
+              "Core Data / SwiftData model changes ship with a migration.",
+              "Dependency and lockfile changes go through the action gate."]
+[layers.test]
+paths = ["*Tests/**", "**/*Tests/**", "**/*UITests/**"]
+agent = "test-engineer"
+description = "Unit, UI and snapshot tests, test doubles and fixtures"
+expertise = "Fakes over mocks for protocols; fixtures named after the scenario; UI tests isolated from the real backend."
+invariants = ["Never delete or re-record a test to make the suite green; change it only with the behaviour it covers."]
+
+[reviewers.swift-reviewer]
+focus = ["Force unwraps, `try!` and implicitly unwrapped optionals", "Retain cycles in stored closures and delegates",
+         "Main-actor isolation and `Sendable` across tasks", "Unstructured `Task` without cancellation",
+         "SwiftUI state ownership (`@State` / `@StateObject` / `@ObservedObject`)",
+         "Errors swallowed or mapped to generic messages"]
+[reviewers.objc-reviewer]
+focus = ["Nullability annotations on public headers", "ARC bridging (`__bridge`, `CFBridgingRelease`) and MRC leftovers",
+         "Nil messaging hiding failures (silent zero / nil returns)", "KVO observers removed and context checked",
+         "Category method name collisions (prefix category methods)", "Blocks capturing `self` strongly"]

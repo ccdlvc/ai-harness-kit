@@ -1,0 +1,87 @@
+# .NET services (C# / ASP.NET Core) built with the .NET SDK, xUnit/NUnit, WebApplicationFactory and Testcontainers.
+name = "dotnet"
+description = "C# / ASP.NET Core services and libraries built with the .NET SDK (xUnit/NUnit, WebApplicationFactory, Testcontainers)."
+priority = 60
+
+[detect]
+files = ["global.json"]
+globs = ["*.sln", "*.slnx", "*.csproj"]
+
+[stack]
+languages = ["C#"]
+expertise = """
+- async/await all the way down: no `.Result`, `.Wait()` or `GetAwaiter().GetResult()`; no `async void` outside event handlers.
+- Accept a `CancellationToken` on every async public method and pass it to every awaited call (EF Core, HttpClient, streams).
+- DI lifetimes: never inject a scoped service (DbContext, request state) into a singleton (captive dependency);
+  use `IServiceScopeFactory` in hosted services. `HttpClient` only via `IHttpClientFactory` / typed clients.
+- Nullable reference types enabled (`<Nullable>enable</Nullable>`); no `!` to silence warnings — fix the flow or the type.
+  Treat warnings as errors in new projects.
+- EF Core: `AsNoTracking()` for reads, project to DTOs with `Select`, `Include` or split queries to avoid N+1,
+  no unbounded `ToListAsync()`; schema changes only through migrations committed with the model change.
+- Configuration through the options pattern (`IOptions<T>` bound + `ValidateOnStart()`); no magic strings or
+  `IConfiguration["..."]` lookups in business code; secrets from user-secrets / environment, never appsettings.json.
+- Errors: domain exceptions mapped once (exception handler / `IExceptionHandler`) to RFC 7807 `ProblemDetails`;
+  never return stack traces; never swallow exceptions in empty `catch`.
+- Structured logging with message templates (`logger.LogInformation("Order {OrderId} placed", id)`), never string
+  interpolation; no PII or secrets; use `LoggerMessage` source generators on hot paths.
+- Prefer immutable types (`record`, `init` setters, `IReadOnlyList<T>`); return new values instead of mutating inputs.
+- Package versions centrally (`Directory.Packages.props`) when the repo uses it; lock files change only with intent.
+"""
+
+[verify]
+suites = ["build", "unit", "integration"]
+coverage_min = 0.6
+blocked_patterns = ["command not found", "The command could not be loaded", "A compatible .NET SDK was not found",
+                    "Cannot connect to the Docker daemon", "Docker is either not running", "NU1301", "401 (Unauthorized)"]
+[verify.commands]
+build = "dotnet build --nologo"
+unit = "dotnet test --nologo --filter \"Category!=Integration\""
+integration = "dotnet test --nologo --filter \"Category=Integration\""
+
+[test_kinds.unit]
+suite = "unit"
+tool = "xUnit / NUnit + Moq / NSubstitute + FluentAssertions"
+guidance = "One behaviour per test, named after the rule and the AC id; mock only ports (repositories, clients); `[Theory]`/`[TestCase]` for data cases; inject `TimeProvider` for time."
+[test_kinds.integration]
+suite = "integration"
+tool = "WebApplicationFactory + Testcontainers"
+guidance = "Mark with `[Trait(\"Category\", \"Integration\")]` / `[Category(\"Integration\")]`; real database in a container, migrations applied; drive through HTTP; no EF InMemory provider for relational behaviour."
+[test_kinds.coverage]
+suite = "unit"
+tool = "coverlet (`--collect:\"XPlat Code Coverage\"`)"
+guidance = "Raise coverage by testing behaviour, never by `[ExcludeFromCodeCoverage]` on logic."
+
+[layers.api]
+paths = ["**/Controllers/**", "**/Endpoints/**", "**/Dtos/**"]
+agent = "api-engineer"
+description = "Controllers / minimal API endpoints, DTOs, request validation"
+expertise = "Validate request DTOs at the boundary (data annotations or FluentValidation); explicit `TypedResults` / `ProducesResponseType`; DTOs never expose entities; integration test per endpoint."
+invariants = ["Controllers and endpoints stay thin: map DTO ↔ service, no business logic.",
+              "Errors leave the API as ProblemDetails.",
+              "Response contracts change only when the ticket requires it."]
+[layers.domain]
+paths = ["**/Domain/**", "**/Services/**", "**/Application/**"]
+agent = "domain-engineer"
+description = "Business logic, application services, domain model"
+expertise = "Domain free of ASP.NET and EF types where possible; dependencies behind interfaces registered in DI; `TimeProvider` and randomness injected so tests are deterministic."
+invariants = ["Domain code does not reference HttpContext or DbContext directly."]
+[layers.infra]
+paths = ["**/Infrastructure/**", "**/Data/**", "**/Migrations/**", "**/appsettings*.json", "Directory.*.props"]
+agent = "infra-engineer"
+description = "EF Core persistence, migrations, HTTP clients, messaging, configuration"
+expertise = "Migrations via `dotnet ef migrations add`, reviewed SQL for destructive changes; typed HttpClients with timeouts and resilience handlers (retry with backoff, circuit breaker); idempotent message consumers."
+invariants = ["Applied migrations are immutable; add a new migration.",
+              "New sensitive fields in logs or payloads must be masked.",
+              "Package and lockfile changes go through the action gate."]
+[layers.test]
+paths = ["tests/**", "**/*.Tests/**"]
+agent = "test-engineer"
+description = "Unit and integration test projects, fixtures"
+expertise = "Shared fixtures via `IClassFixture` / `ICollectionFixture`; test data builders over copy-pasted setup; no `Thread.Sleep` — await conditions with timeouts."
+invariants = ["Never delete or skip a test to make the suite green; delete it only with the behaviour it covers."]
+
+[reviewers.csharp-reviewer]
+focus = ["Sync-over-async (.Result/.Wait), async void and missing CancellationToken",
+         "DI lifetime mismatches (scoped captured by singleton)", "Nullable warnings suppressed with `!`",
+         "EF Core N+1, tracking on read paths and unbounded queries", "Exception handling and ProblemDetails mapping",
+         "IDisposable / HttpClient misuse and missing timeouts", "Log templates leaking PII or using interpolation"]

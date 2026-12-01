@@ -1,0 +1,86 @@
+# Rust crates, services and CLIs built with Cargo.
+name = "rust"
+description = "Rust crates, services and CLIs built with Cargo (workspaces supported), clippy, doc tests, optional proptest."
+priority = 60
+
+[detect]
+files = ["Cargo.toml"]
+
+[stack]
+languages = ["Rust"]
+expertise = """
+- Library code returns `Result` and propagates with `?`; no `unwrap()` / `expect()` / `panic!` outside tests, `main` and
+  documented invariants (`expect("reason the invariant holds")`).
+- Errors: `thiserror` enums in libraries (callers can match), `anyhow` with `.context(...)` in binaries; never `Box<dyn Error>`
+  in public library APIs.
+- Borrow before you clone: take `&str` / `&[T]` / `impl AsRef` in parameters; a `.clone()` to silence the borrow checker is a
+  design smell; prefer `Arc` only for real shared ownership.
+- Async (tokio): never block the runtime — no `std::thread::sleep`, blocking I/O or heavy CPU in async fns; use
+  `spawn_blocking`. Don't hold a `std::sync::Mutex` guard across `.await`. Spawned tasks are joined or cancelled.
+- Shared state across threads must be `Send + Sync`; reach for channels or `Arc<Mutex<_>>` deliberately, not by default.
+- `unsafe` only when unavoidable, in the smallest block, each with a `// SAFETY:` comment stating the invariant; wrap it in a
+  safe API.
+- `cargo clippy --all-targets -- -D warnings` and `cargo fmt` clean; fix lints, don't `#[allow]` them without a reason.
+- Feature flags are additive; code compiles with default features and `--all-features`; no feature changes public behaviour silently.
+- Public items get doc comments with a runnable example (doc test); `#[must_use]` on results that are easy to ignore.
+- `Cargo.lock` committed for binaries; new dependencies are deliberate and audited (`cargo audit` / `cargo deny` if present).
+"""
+skills = ["rust-patterns", "rust-testing"]
+
+[verify]
+suites = ["build", "lint", "test", "doc"]
+blocked_patterns = ["cargo: command not found", "command not found", "failed to download",
+                    "Couldn't resolve host", "Cannot connect to the Docker daemon"]
+[verify.commands]
+build = "cargo build --all-targets --all-features"
+lint = "cargo clippy --all-targets --all-features -- -D warnings"
+test = "cargo test --all-features"
+doc = "cargo test --doc --all-features"
+
+[test_kinds.unit]
+suite = "test"
+tool = "cargo test (`#[cfg(test)] mod tests` in the same file)"
+guidance = "One behaviour per `#[test]`, named after the rule; test private helpers in-module; `#[tokio::test]` for async; no network or real clock."
+[test_kinds.integration]
+suite = "test"
+tool = "cargo test (`tests/*.rs` against the public API)"
+guidance = "Exercise the crate only through its public API; shared fixtures in `tests/common/mod.rs`; real dependencies in containers when needed."
+[test_kinds.lint]
+suite = "lint"
+tool = "clippy with `-D warnings`"
+guidance = "Warnings fail the build; fix the code rather than adding `#[allow]`; any allow carries a justification comment."
+[test_kinds.doc]
+suite = "doc"
+tool = "rustdoc doc tests"
+guidance = "Every public item's example compiles and runs; use `?` in examples with a hidden `fn main() -> Result<..>`; no `ignore` without reason."
+[test_kinds.property]
+suite = "test"
+tool = "proptest / quickcheck"
+guidance = "Properties for parsers, encoders and invariants (round-trip, idempotence); commit regression files under `proptest-regressions/`."
+
+[layers.api]
+paths = ["src/main.rs", "src/bin/**", "**/src/handlers/**", "**/src/routes/**", "**/src/api/**", "**/src/cli/**"]
+agent = "api-engineer"
+description = "Binaries, HTTP / gRPC handlers, CLI parsing, wiring"
+expertise = "Handlers deserialize and validate into typed requests, call the domain, map errors to responses in one `IntoResponse` / error impl; `main` wires dependencies and handles graceful shutdown."
+invariants = ["Handlers contain no business logic.",
+              "Validate input at the boundary; parse into types that can't be invalid.",
+              "Public API and wire contracts change only when the ticket requires it."]
+[layers.domain]
+paths = ["src/lib.rs", "**/src/domain/**", "**/src/service*/**", "**/src/model*/**"]
+agent = "domain-engineer"
+description = "Library crate, domain types and business logic"
+expertise = "Newtypes and enums make invalid states unrepresentable; pure functions over I/O; traits for ports defined here, implemented in infra."
+invariants = ["Domain modules do not depend on transport or storage crates."]
+[layers.infra]
+paths = ["**/src/db/**", "**/src/repo*/**", "**/src/store/**", "migrations/**", "Cargo.toml", "Cargo.lock", "**/Cargo.toml"]
+agent = "infra-engineer"
+description = "Persistence, external clients, migrations, crate dependencies and features"
+expertise = "sqlx / diesel with bound parameters only; connection pools sized and with timeouts; clients with timeouts and retry with backoff; migrations versioned and forward-only."
+invariants = ["Applied migrations are immutable; add a new versioned migration.",
+              "Dependency and feature changes (`Cargo.toml` / `Cargo.lock`) go through the action gate."]
+
+[reviewers.rust-reviewer]
+focus = ["unwrap / expect / panic in library code", "Error type design and context",
+         "Unnecessary clones and lifetimes", "Blocking calls or held locks across .await",
+         "unsafe blocks without SAFETY justification", "Send/Sync and shared-state correctness"]

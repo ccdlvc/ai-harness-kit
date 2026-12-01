@@ -1,0 +1,69 @@
+# C and C++ projects built with CMake, tested through CTest (GoogleTest / Catch2).
+name = "cpp-cmake"
+description = "C / C++ projects built with CMake, tests via CTest (GoogleTest or Catch2), sanitizer builds."
+priority = 50
+
+[detect]
+files = ["CMakeLists.txt", "CMakePresets.json"]
+
+[stack]
+languages = ["C++", "C"]
+expertise = """
+- RAII for every resource (memory, files, locks, sockets); ownership expressed with `std::unique_ptr` (default) or
+  `std::shared_ptr` (real shared ownership); no raw `new` / `delete`, raw pointers and references are non-owning.
+- Rule of zero: let members manage resources; if you must write one of destructor / copy / move, write or `= delete` all five.
+- Const-correctness: `const` member functions, `const&` parameters for non-trivial types, `constexpr` where possible.
+- UB hazards: no uninitialised reads, signed overflow, out-of-bounds indexing, dangling references to temporaries or
+  invalidated iterators, data races; use `.at()` or checked spans at trust boundaries.
+- Concurrency: shared state guarded by `std::mutex` with `std::scoped_lock`; `std::atomic` only for simple flags/counters.
+- Errors: exceptions or `std::expected`/error codes consistently per module; never throw from destructors; mark `noexcept` moves.
+- Headers: include what you use, `#pragma once` or guards, no `using namespace` in headers, forward-declare to cut rebuilds.
+- Warnings as errors (`-Wall -Wextra -Wpedantic -Werror` / `/W4 /WX`); sanitizers (ASan + UBSan, TSan for threaded code) run in CI.
+- Modern CMake: target-based (`target_link_libraries`, `target_compile_options` with PRIVATE/PUBLIC); no global
+  `include_directories` / `CMAKE_CXX_FLAGS` edits; dependencies pinned via FetchContent / package manager.
+"""
+skills = ["cpp-coding-standards", "cpp-testing"]
+
+[verify]
+suites = ["build", "test", "sanitize"]
+blocked_patterns = ["cmake: command not found", "command not found", "No CMAKE_CXX_COMPILER could be found",
+                    "Could not find a package configuration file"]
+[verify.commands]
+build = "cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug && cmake --build build --parallel"
+test = "ctest --test-dir build --output-on-failure"
+sanitize = "cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS='-fsanitize=address,undefined -fno-omit-frame-pointer' && cmake --build build-asan --parallel && ctest --test-dir build-asan --output-on-failure"
+
+[test_kinds.unit]
+suite = "test"
+tool = "GoogleTest or Catch2, registered with CTest (`gtest_discover_tests` / `catch_discover_tests`)"
+guidance = "One behaviour per test, named after the rule; test through public interfaces; inject dependencies via interfaces or templates; no sleeps or real network."
+[test_kinds.sanitizer]
+suite = "sanitize"
+tool = "AddressSanitizer + UndefinedBehaviorSanitizer (ThreadSanitizer for concurrent code)"
+guidance = "The whole unit suite runs under sanitizers; any report is a failure; add a regression test that triggers the fixed defect."
+
+[layers.core]
+paths = ["src/**", "include/**", "lib/**"]
+agent = "core-engineer"
+description = "Library and application sources and public headers"
+expertise = "Public headers are the API: minimal, documented, ABI-conscious; implementation details in `src/` or a detail namespace; value semantics by default."
+invariants = ["Public header changes are API changes; make them only when the ticket requires it.",
+              "No raw owning pointers in new code."]
+[layers.build]
+paths = ["CMakeLists.txt", "**/CMakeLists.txt", "cmake/**", "CMakePresets.json", "vcpkg.json", "conanfile.*"]
+agent = "build-engineer"
+description = "CMake targets, toolchains, presets, third-party dependencies"
+expertise = "Target-scoped properties only; options documented with `option()`; dependencies pinned to versions or commits; keep warnings-as-errors and sanitizer presets working."
+invariants = ["Dependency changes go through the action gate.",
+              "Never lower warning levels or disable sanitizers to make a build pass."]
+[layers.test]
+paths = ["tests/**", "test/**"]
+agent = "test-engineer"
+description = "Unit and integration tests, fixtures, test CMake targets"
+expertise = "Fixtures (`TEST_F` / sections) for shared setup; parameterised tests for data cases; tests registered with CTest so `ctest` finds them."
+invariants = ["Never delete a test to make the suite green; delete it only with the behaviour it covers."]
+
+[reviewers.cpp-reviewer]
+focus = ["Ownership and raw new/delete", "Undefined behaviour (lifetimes, bounds, overflow, uninitialised reads)",
+         "Rule of 0/5 and move semantics", "Const-correctness and exception safety",
+         "Data races and lock discipline", "Header hygiene and CMake target scoping"]

@@ -1,0 +1,90 @@
+# Flutter apps in Dart (mobile, web, desktop).
+name = "flutter"
+description = "Flutter apps in Dart: widgets, state management, flutter_test, integration_test."
+priority = 70
+
+[detect]
+files = ["pubspec.yaml"]
+require = ["lib/main.dart"]   # a pure Dart package has pubspec.yaml but no Flutter app entry point
+
+[stack]
+languages = ["Dart"]
+expertise = """
+- Sound null safety: no `!` on values that can be null at runtime; `late` only when initialization is guaranteed
+  before use; model absent data explicitly.
+- `BuildContext` is not used across an async gap: check `if (!context.mounted) return;` (or `mounted` in State)
+  after every `await` before navigating, showing dialogs or reading inherited widgets.
+- Every `TextEditingController`, `AnimationController`, `ScrollController`, `FocusNode`, `StreamSubscription`
+  and `Timer` created in a State is disposed / cancelled in `dispose()`.
+- Rebuild cost: `const` constructors wherever possible; split large `build` methods into widgets (not helper
+  methods); no heavy work, I/O or object allocation of controllers inside `build`.
+- State management: one approach per app (the one already in use); UI reads state, business logic lives in
+  notifiers / blocs / controllers, never in widgets; no `setState` after dispose.
+- Long lists use `ListView.builder` / slivers; images sized and cached; isolates (`compute`) for CPU-heavy work.
+- Immutable models (`final` fields, `copyWith`, value equality); JSON through generated or hand-written
+  `fromJson` that validates input.
+- Errors: catch at the repository boundary and map to typed failures; never empty `catch`; async errors not lost
+  (await futures or handle them explicitly).
+- Platform code via method channels returns typed errors (`PlatformException`) handled on the Dart side.
+- `pubspec.lock` committed for apps; dependency upgrades are intentional; `flutter analyze` clean with the repo's lints.
+"""
+skills = []
+
+[verify]
+suites = ["analyze", "unit", "integration"]
+coverage_min = 0.6
+blocked_patterns = ["No devices found", "No supported devices connected", "No connected devices",
+                    "Unable to locate a development device", "flutter: command not found", "command not found"]
+[verify.commands]
+analyze = "flutter analyze"
+unit = "flutter test --coverage"
+integration = "flutter test integration_test"
+
+[test_kinds.unit]
+suite = "unit"
+tool = "flutter_test (package:test API) + mocktail"
+guidance = "Pure Dart logic (models, notifiers, blocs, repositories) with fakes for ports; one behaviour per test named after the AC."
+[test_kinds.widget]
+suite = "unit"
+tool = "flutter_test (testWidgets, WidgetTester)"
+guidance = "Pump the widget with its providers; find by `Key` or semantics; `pumpAndSettle` or explicit `pump(duration)`, no real timers or network."
+[test_kinds.golden]
+suite = "unit"
+tool = "flutter_test matchesGoldenFile"
+guidance = "Fixed surface size, fonts and theme; golden files updated (`--update-goldens`) only for intended visual changes."
+[test_kinds.integration]
+suite = "integration"
+tool = "integration_test"
+guidance = "One user journey per AC on a device or emulator; backend stubbed through a test entry point; no fixed delays."
+
+[layers.ui]
+paths = ["lib/**/presentation/**", "lib/**/screens/**", "lib/**/pages/**", "lib/**/widgets/**", "lib/**/ui/**"]
+agent = "ui-engineer"
+description = "Widgets, screens, navigation, theming and accessibility"
+expertise = "Semantics labels on interactive widgets; text scales with system font size; theme tokens instead of hard-coded colors; strings localized."
+invariants = ["Widgets contain no business logic or direct I/O.",
+              "BuildContext is never used after an await without a mounted check."]
+[layers.domain]
+paths = ["lib/**/domain/**", "lib/**/models/**", "lib/**/application/**", "lib/**/blocs/**", "lib/**/providers/**"]
+agent = "domain-engineer"
+description = "Models, use cases and state (notifiers / blocs)"
+expertise = "No Flutter imports in domain models and use cases; state classes immutable; time and randomness injected for deterministic tests."
+invariants = ["Domain code does not import package:flutter."]
+[layers.data]
+paths = ["lib/**/data/**", "lib/**/repositories/**", "lib/**/services/**", "lib/**/api/**"]
+agent = "data-engineer"
+description = "HTTP clients, local storage, platform channels, repositories"
+expertise = "HTTP with timeouts and typed error mapping; secrets and tokens in secure storage, not shared preferences; local DB schema changes versioned with migrations."
+invariants = ["Tokens are stored in secure storage only.",
+              "Dependency and lockfile changes go through the action gate."]
+[layers.test]
+paths = ["test/**", "integration_test/**"]
+agent = "test-engineer"
+description = "Unit, widget, golden and integration tests"
+expertise = "Shared pump helpers wrap widgets in the app's providers and theme; fakes over mocks; goldens per platform kept in sync."
+invariants = ["Never delete a test or regenerate goldens to make the suite green."]
+
+[reviewers.dart-reviewer]
+focus = ["Null-safety escapes (`!`, unchecked `late`)", "BuildContext used across async gaps",
+         "Controllers, subscriptions and timers not disposed", "Rebuild cost: missing `const`, work inside `build`",
+         "State management misuse (logic in widgets, setState after dispose)", "Unawaited futures and swallowed errors"]

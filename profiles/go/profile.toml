@@ -1,0 +1,83 @@
+# Go services and CLIs built as Go modules, tested with the standard toolchain.
+name = "go"
+description = "Go services and CLIs (Go modules), standard `go test`, race detector, build-tagged integration tests."
+priority = 60
+
+[detect]
+files = ["go.mod", "go.work"]
+
+[stack]
+languages = ["Go"]
+expertise = """
+- Check every error; wrap with context via `fmt.Errorf("load user %s: %w", id, err)`; compare with `errors.Is` / `errors.As`,
+  never by string. Panic only for programmer errors at init, never across package boundaries.
+- `context.Context` is the first parameter of every call that does I/O or may block; pass it down, never store it in a struct;
+  honour cancellation (`select` on `ctx.Done()`), set deadlines at the edge.
+- Every goroutine has an owner and an exit path: start them with `errgroup.WithContext` or a `sync.WaitGroup`, stop them via
+  context; no fire-and-forget goroutines, no unbuffered sends nobody will receive.
+- Channels to pass ownership or signal; `sync.Mutex` to guard shared state. Keep the mutex next to the fields it guards;
+  never copy a struct holding one.
+- Define interfaces at the consumer, small (1–3 methods); return concrete types; accept interfaces only where you need a seam.
+- No package-level mutable state or `init()` side effects; dependencies passed through constructors (`NewService(repo, clock)`).
+- Close what you open (`defer rows.Close()`, `defer resp.Body.Close()`); HTTP clients and servers always have timeouts.
+- Tests live next to the code (`foo_test.go`) and belong to the layer they test; table-driven with `t.Run`, `t.Parallel()`
+  where safe, `t.Helper()` in helpers; no sleeps, poll with deadlines.
+- `gofmt`, `go vet` and staticcheck clean; no unused results of `Close`/`Write` ignored silently.
+- Module hygiene: `go mod tidy` leaves no diff; no `replace` directives committed for local paths; new dependencies are deliberate.
+"""
+skills = ["golang-patterns", "golang-testing"]
+
+[verify]
+suites = ["build", "vet", "unit", "race", "integration"]
+blocked_patterns = ["go: command not found", "command not found", "cannot find main module",
+                    "dial tcp: lookup proxy.golang.org", "Cannot connect to the Docker daemon"]
+[verify.commands]
+build = "go build ./..."
+vet = "go vet ./..."
+unit = "go test ./..."
+race = "go test -race ./..."
+integration = "go test -tags=integration ./..."
+
+[test_kinds.unit]
+suite = "unit"
+tool = "go test (testing package, optionally testify)"
+guidance = "Table-driven cases with `t.Run(name, ...)` covering valid, boundary and error inputs; fakes for consumer-side interfaces, no network or disk."
+[test_kinds.race]
+suite = "race"
+tool = "go test -race"
+guidance = "Any code that spawns goroutines or shares state gets a test exercising it concurrently; a race report is a failure, never flaky."
+[test_kinds.integration]
+suite = "integration"
+tool = "go test with `//go:build integration` + testcontainers-go / httptest"
+guidance = "Real database or broker in containers for repositories and migrations; `httptest.Server` for HTTP clients; tagged so `go test ./...` stays hermetic."
+[test_kinds.fuzz]
+suite = "unit"
+tool = "go test native fuzzing (`func FuzzX(f *testing.F)`)"
+guidance = "Fuzz parsers and decoders; seed corpus in `testdata/fuzz`; seeds run as part of the normal unit suite, long runs with `-fuzz` locally."
+
+[layers.api]
+paths = ["cmd/**", "internal/**/handler*/**", "**/http/**", "**/grpc/**", "api/**"]
+agent = "api-engineer"
+description = "Entry points, HTTP / gRPC handlers, request decoding and validation, wiring"
+expertise = "Handlers decode, validate, call a service, encode; map domain errors to status codes in one place; `main` only wires dependencies and handles signals for graceful shutdown (`signal.NotifyContext`, `srv.Shutdown`)."
+invariants = ["Handlers contain no business logic.",
+              "Validate input at the boundary; never trust request bodies.",
+              "API contracts (routes, protobufs) change only when the ticket requires it."]
+[layers.domain]
+paths = ["internal/**/service/**", "internal/**/domain/**"]
+agent = "domain-engineer"
+description = "Business logic, domain types and use cases"
+expertise = "Pure Go with no transport or SQL types; dependencies as consumer-defined interfaces; time and randomness injected so table tests are deterministic."
+invariants = ["Domain packages do not import transport or storage packages."]
+[layers.infra]
+paths = ["internal/**/repository/**", "**/store/**", "migrations/**", "go.mod", "go.sum"]
+agent = "infra-engineer"
+description = "Persistence, external clients, migrations, module dependencies"
+expertise = "Parameterised queries only; transactions scoped in one function with deferred rollback; clients with timeouts and retries with backoff; migrations versioned and forward-only."
+invariants = ["Applied migrations are immutable; add a new versioned migration.",
+              "Dependency changes (`go.mod` / `go.sum`) go through the action gate."]
+
+[reviewers.go-reviewer]
+focus = ["Unchecked or unwrapped errors", "Context propagation and cancellation",
+         "Goroutine leaks and missing shutdown paths", "Data races and mutex misuse",
+         "Resource leaks (bodies, rows, files) and missing timeouts", "Interface placement and package-level state"]

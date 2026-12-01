@@ -1,9 +1,26 @@
 # Spring Boot + Gradle services with JUnit, Testcontainers and an optional BDD component suite.
 name = "spring-gradle"
-conventions = "conventions.md"
+description = "Spring Boot services built with Gradle (Java or Kotlin), JUnit 5, Testcontainers, optional Cucumber."
+priority = 60
 
 [detect]
 files = ["build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"]
+exclude = ["app/src/main/AndroidManifest.xml", "src/main/AndroidManifest.xml", "*/src/main/AndroidManifest.xml"]  # Android → android-gradle
+
+[stack]
+languages = ["Java", "Kotlin"]
+expertise = """
+- Constructor injection only; no field `@Autowired`. Beans are stateless; request state lives in method scope.
+- Transactions at the service boundary (`@Transactional` on public service methods), never on controllers;
+  no remote calls inside a DB transaction.
+- Prefer immutable value types (records / data classes, `List.copyOf`); return new objects instead of mutating inputs.
+- Errors: domain exceptions mapped once in a `@ControllerAdvice` to the API error envelope; never swallow exceptions.
+- Configuration through typed `@ConfigurationProperties`; no hard-coded URLs, timeouts or feature switches.
+- Logging with placeholders (`log.info("x {}", id)`), never PII or secrets; correlation id from MDC.
+- JPA: fetch what the use case needs (projections / join fetch), watch N+1; schema changes only via migrations.
+- Gradle: dependency versions through the version catalog / platform BOM; lockfiles change only with intent.
+"""
+skills = ["springboot-patterns", "springboot-tdd", "java-coding-standards", "jpa-patterns"]
 
 [verify]
 suites = ["build", "check", "component"]
@@ -15,10 +32,28 @@ build = "./gradlew compileJava compileTestJava"
 check = "./gradlew check"
 component = "./gradlew cucumber"
 
+[test_kinds.unit]
+suite = "check"
+tool = "JUnit 5 + Mockito + AssertJ"
+guidance = "One behaviour per test, named after the rule and the AC id; mock only ports (repositories, clients); parameterized tests for data cases."
+[test_kinds.integration]
+suite = "check"
+tool = "Spring Boot test slices + Testcontainers"
+guidance = "Real database / broker in containers for repositories, migrations and messaging; no H2 substitutes for vendor SQL."
+[test_kinds.component]
+suite = "component"
+tool = "Cucumber + WireMock"
+guidance = "Black-box through HTTP and events; Scenario Outline + Examples (valid, boundary, error); stub external services with WireMock."
+[test_kinds.coverage]
+suite = "check"
+tool = "JaCoCo"
+guidance = "Coverage gate in `check`; raise it by testing behaviour, never by excluding classes."
+
 [layers.api]
 paths = ["**/controller/**", "**/dto/**", "**/validation/**", "**/filter/**"]
 agent = "api-engineer"
 description = "REST controllers, DTOs, input validation, filters"
+expertise = "Bean Validation on request DTOs (`@Valid`, custom constraints); explicit status codes; DTOs never expose entities; MockMvc / WebTestClient tests per endpoint."
 invariants = ["Controllers stay thin: map DTO ↔ service, no business logic.",
               "Validate input at the boundary with bean validation.",
               "Response contracts change only when the ticket requires it."]
@@ -26,11 +61,13 @@ invariants = ["Controllers stay thin: map DTO ↔ service, no business logic.",
 paths = ["**/service/**", "**/domain/**", "**/utils/**"]
 agent = "domain-engineer"
 description = "Business logic, orchestration, providers"
+expertise = "Pure business rules free of framework types where possible; strategy beans for variants; time and randomness injected (Clock) so tests are deterministic."
 invariants = ["Variant-specific behaviour goes through configuration or strategy beans, not scattered if-statements."]
 [layers.infra]
 paths = ["**/infra/**", "**/config/**", "**/repository/**", "src/main/resources/**", "build.gradle*"]
 agent = "infra-engineer"
 description = "Persistence, messaging, HTTP clients, configuration, migrations, build"
+expertise = "Flyway/Liquibase versioned migrations; HTTP clients with timeouts, retries with backoff and circuit breakers; idempotent consumers; outbox for events tied to DB writes."
 invariants = ["Applied database migrations are immutable; add a new versioned migration.",
               "New sensitive fields in logs or payloads must be masked.",
               "Dependency and lockfile changes go through the action gate."]
@@ -38,5 +75,11 @@ invariants = ["Applied database migrations are immutable; add a new versioned mi
 paths = ["src/test/**/component/**", "src/test/**/cucumber/**", "src/test/resources/features*/**"]
 agent = "test-engineer"
 description = "Component / BDD tests and fixtures"
+expertise = "Steps reusable and declarative; fixtures (WireMock `__files`) named after the scenario; no sleeps — await conditions."
 invariants = ["Data cases use Scenario Outline + Examples (valid, boundary, error).",
               "Never delete a scenario to make the suite green; delete it only with the behaviour it covers."]
+
+[reviewers.java-reviewer]
+focus = ["Null handling and Optional misuse", "Transaction boundaries and lazy-loading outside a session",
+         "Thread safety of singleton beans", "Exception handling and error mapping",
+         "N+1 queries and unbounded result sets", "Resource leaks (streams, clients) and missing timeouts"]

@@ -1,0 +1,91 @@
+# Spring Boot + Maven services with JUnit, Testcontainers, Failsafe integration tests and optional Cucumber.
+name = "spring-maven"
+description = "Spring Boot services built with Maven (Java or Kotlin), JUnit 5, Testcontainers, Failsafe, optional Cucumber."
+priority = 60
+
+[detect]
+files = ["pom.xml"]
+exclude = ["app/src/main/AndroidManifest.xml", "src/main/AndroidManifest.xml", "*/src/main/AndroidManifest.xml"]  # Android → android-gradle
+
+[stack]
+languages = ["Java", "Kotlin"]
+expertise = """
+- Constructor injection only; no field `@Autowired`. Beans are stateless; request state lives in method scope.
+- Transactions at the service boundary (`@Transactional` on public service methods), never on controllers;
+  no remote calls inside a DB transaction.
+- Prefer immutable value types (records / data classes, `List.copyOf`); return new objects instead of mutating inputs.
+- Errors: domain exceptions mapped once in a `@ControllerAdvice` to the API error envelope; never swallow exceptions.
+- Configuration through typed `@ConfigurationProperties`; no hard-coded URLs, timeouts or feature switches.
+- Logging with placeholders (`log.info("x {}", id)`), never PII or secrets; correlation id from MDC.
+- JPA: fetch what the use case needs (projections / join fetch), watch N+1; schema changes only via migrations.
+- Maven: versions managed in `<dependencyManagement>` / the Spring Boot BOM, never repeated per module;
+  no `SNAPSHOT` dependencies on release branches; use the wrapper (`./mvnw`), not a local `mvn`.
+- Unit tests `*Test` run in Surefire (`test` phase); integration tests `*IT` run in Failsafe (`integration-test`/`verify`).
+"""
+skills = ["springboot-patterns", "springboot-tdd", "java-coding-standards", "jpa-patterns"]
+
+[verify]
+suites = ["build", "unit", "verify", "component"]
+coverage_min = 0.6
+blocked_patterns = ["Cannot connect to the Docker daemon", "Could not find a valid Docker environment",
+                    "401 Unauthorized", "Could not resolve dependencies", "Could not transfer artifact",
+                    "command not found"]
+[verify.commands]
+build = "./mvnw -q compile test-compile"
+unit = "./mvnw test"
+verify = "./mvnw verify"
+component = "./mvnw verify -Pcomponent"
+
+[test_kinds.unit]
+suite = "unit"
+tool = "JUnit 5 + Mockito + AssertJ (Surefire)"
+guidance = "One behaviour per test, named after the rule and the AC id; mock only ports (repositories, clients); parameterized tests for data cases."
+[test_kinds.integration]
+suite = "verify"
+tool = "Spring Boot test slices + Testcontainers (Failsafe, `*IT`)"
+guidance = "Real database / broker in containers for repositories, migrations and messaging; no H2 substitutes for vendor SQL."
+[test_kinds.component]
+suite = "component"
+tool = "Cucumber + WireMock"
+guidance = "Black-box through HTTP and events; Scenario Outline + Examples (valid, boundary, error); stub external services with WireMock."
+[test_kinds.coverage]
+suite = "verify"
+tool = "JaCoCo (`jacoco:check` bound to `verify`)"
+guidance = "Coverage gate in `verify`; raise it by testing behaviour, never by excluding classes."
+
+[layers.api]
+paths = ["src/main/**/controller/**", "src/main/**/dto/**", "src/main/**/validation/**", "src/main/**/filter/**"]
+agent = "api-engineer"
+description = "REST controllers, DTOs, input validation, filters"
+expertise = "Bean Validation on request DTOs (`@Valid`, custom constraints); explicit status codes; DTOs never expose entities; MockMvc / WebTestClient tests per endpoint."
+invariants = ["Controllers stay thin: map DTO ↔ service, no business logic.",
+              "Validate input at the boundary with bean validation.",
+              "Response contracts change only when the ticket requires it."]
+[layers.domain]
+paths = ["src/main/**/service/**", "src/main/**/domain/**", "src/main/**/utils/**"]
+agent = "domain-engineer"
+description = "Business logic, orchestration, providers"
+expertise = "Pure business rules free of framework types where possible; strategy beans for variants; time and randomness injected (Clock) so tests are deterministic."
+invariants = ["Variant-specific behaviour goes through configuration or strategy beans, not scattered if-statements."]
+[layers.infra]
+paths = ["src/main/**/infra/**", "src/main/**/config/**", "src/main/**/repository/**", "src/main/resources/**",
+         "pom.xml", "**/pom.xml", ".mvn/**"]
+agent = "infra-engineer"
+description = "Persistence, messaging, HTTP clients, configuration, migrations, build"
+expertise = "Flyway/Liquibase versioned migrations under `src/main/resources/db`; HTTP clients with timeouts, retries with backoff and circuit breakers; idempotent consumers; outbox for events tied to DB writes; plugin versions pinned in `<pluginManagement>`."
+invariants = ["Applied database migrations are immutable; add a new versioned migration.",
+              "New sensitive fields in logs or payloads must be masked.",
+              "Dependency, plugin and parent-POM changes go through the action gate."]
+[layers.test]
+paths = ["src/test/**/component/**", "src/test/**/cucumber/**", "src/test/resources/features*/**", "src/test/**/*IT.*"]
+agent = "test-engineer"
+description = "Integration, component / BDD tests and fixtures"
+expertise = "Steps reusable and declarative; fixtures (WireMock `__files`) named after the scenario; no sleeps — await conditions; `*IT` naming so Failsafe, not Surefire, picks them up."
+invariants = ["Data cases use Scenario Outline + Examples (valid, boundary, error).",
+              "Never delete a scenario to make the suite green; delete it only with the behaviour it covers."]
+
+[reviewers.java-reviewer]
+focus = ["Null handling and Optional misuse", "Transaction boundaries and lazy-loading outside a session",
+         "Thread safety of singleton beans", "Exception handling and error mapping",
+         "N+1 queries and unbounded result sets", "Resource leaks (streams, clients) and missing timeouts",
+         "Dependency scope and version drift outside the BOM"]

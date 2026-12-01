@@ -1,19 +1,85 @@
+# Python services and libraries (FastAPI / Flask / plain packages) tested with pytest.
 name = "python"
+description = "Python services and libraries (FastAPI, Flask or plain packages), pytest, ruff, mypy/pyright."
+priority = 40
 
 [detect]
 files = ["pyproject.toml", "setup.py", "setup.cfg", "requirements.txt"]
+exclude = ["manage.py"]  # Django → django
+
+[stack]
+languages = ["Python"]
+expertise = """
+- Type hints on every public function and class; the type checker (mypy / pyright) runs clean, no blanket `# type: ignore`.
+- Typed data at the boundaries: pydantic models (or dataclasses with validation) for requests, config and external payloads;
+  never pass raw dicts across layers.
+- No mutable default arguments (`def f(x=[])`); use `None` and create inside, or `field(default_factory=...)`.
+- Resources (files, connections, sessions, clients) through context managers (`with` / `async with`); nothing left open.
+- Explicit exceptions: no bare `except:` or `except Exception: pass`; raise domain exceptions, map them once at the API edge.
+- `logging` with lazy args (`log.info("x %s", id)`), never `print`, never secrets or PII.
+- Async correctness: no blocking calls (`requests`, `time.sleep`, sync DB drivers) inside `async def`; use async clients
+  or `run_in_executor` / `asyncio.to_thread`; always await coroutines.
+- Packaging and tool config in `pyproject.toml`; dependencies pinned through the lockfile, changed only with intent.
+- Code formatted and linted by ruff (or black + ruff); fix lint, don't suppress it.
+- Configuration from the environment via a typed settings object; no hard-coded URLs, timeouts or credentials.
+"""
+skills = ["python-patterns", "python-testing"]
 
 [verify]
-suites = ["unit"]
+suites = ["lint", "unit"]
+coverage_min = 0.8
+blocked_patterns = ["No module named pytest", "No module named ruff", "command not found",
+                    "Cannot connect to the Docker daemon", "Could not find a valid Docker environment"]
 [verify.commands]
-unit = "python3 -m pytest -q"
+lint = "ruff check ."
+unit = "python -m pytest -q"
+integration = "python -m pytest -q -m integration"
 
-[layers.code]
-paths = ["src/**", "app/**", "*/**/*.py"]
-agent = "python-engineer"
-description = "Application code"
-invariants = ["Type annotations on public functions.", "No secrets in code; read them from the environment."]
+[test_kinds.unit]
+suite = "unit"
+tool = "pytest"
+guidance = "One behaviour per test named after the rule and the AC id; fixtures over setup methods; `pytest.mark.parametrize` for data cases; mock only ports (repositories, clients)."
+[test_kinds.integration]
+suite = "integration"
+tool = "pytest -m integration + testcontainers"
+guidance = "Real database / broker in containers for repositories and migrations; mark with `@pytest.mark.integration`; no SQLite stand-in for vendor SQL."
+[test_kinds.coverage]
+suite = "unit"
+tool = "pytest-cov"
+guidance = "Coverage gate via `--cov --cov-fail-under` in pytest config; raise it by testing behaviour, never by omitting modules."
+
+[layers.api]
+paths = ["**/api/**", "**/routers/**", "**/routes/**", "**/views/**", "**/schemas/**", "**/schemas.py"]
+agent = "api-engineer"
+description = "HTTP routers / views, request and response schemas"
+expertise = "Pydantic request/response models; explicit status codes; dependencies injected (FastAPI `Depends`); test endpoints with the framework test client."
+invariants = ["Routers stay thin: validate, call a service, map the result; no business logic.",
+              "Response schemas never expose ORM models directly.",
+              "Response contracts change only when the ticket requires it."]
+[layers.domain]
+paths = ["**/domain/**", "**/services/**", "**/service/**", "**/core/**"]
+agent = "domain-engineer"
+description = "Business logic and use-case orchestration"
+expertise = "Pure functions and plain classes free of framework imports; time, randomness and I/O injected so tests are deterministic."
+invariants = ["Domain code does not import the web framework or the ORM session."]
+[layers.infra]
+paths = ["**/db/**", "**/repositories/**", "**/clients/**", "**/models/**", "alembic/**", "migrations/**",
+         "pyproject.toml", "requirements*.txt"]
+agent = "infra-engineer"
+description = "Persistence, repositories, external clients, migrations, packaging"
+expertise = "Alembic versioned migrations; HTTP clients with timeouts and bounded retries; sessions scoped per request / unit of work."
+invariants = ["Applied migrations are immutable; add a new revision.",
+              "Every outbound call has a timeout.",
+              "Dependency and lockfile changes go through the action gate."]
 [layers.test]
-paths = ["tests/**", "test/**"]
+paths = ["tests/**", "test/**", "conftest.py"]
 agent = "test-engineer"
-description = "pytest / unittest suites"
+description = "pytest suites, fixtures and conftest"
+expertise = "Shared fixtures in conftest.py with the narrowest scope that works; factories over hand-built objects; no sleeps — poll conditions."
+invariants = ["Never delete or skip a test to make the suite green; delete it only with the behaviour it covers."]
+
+[reviewers.python-reviewer]
+focus = ["Type hints and checker suppressions", "Mutable defaults and shared state",
+         "Bare or swallowed exceptions", "Blocking calls inside async code",
+         "Unclosed resources (files, sessions, clients) and missing timeouts",
+         "Input validation at boundaries and secrets in logs"]

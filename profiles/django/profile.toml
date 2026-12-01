@@ -1,0 +1,90 @@
+# Django / Django REST Framework services tested with pytest-django.
+name = "django"
+description = "Django and Django REST Framework services, pytest-django, ruff."
+priority = 70
+
+[detect]
+files = ["manage.py"]
+
+[stack]
+languages = ["Python"]
+expertise = """
+- Business logic in models or a services module; views / viewsets stay thin (parse, authorize, call, respond).
+- ORM efficiency: `select_related` for FK / one-to-one, `prefetch_related` for reverse / M2M; no queries in loops
+  or templates (N+1); `.only()` / `.values()` for wide tables; paginate every list endpoint.
+- Multi-row writes in `transaction.atomic()`; `select_for_update` for read-modify-write; `F()` expressions for counters.
+- Migrations: one per schema change, committed with the model change; applied migrations are never edited;
+  data migrations use `apps.get_model`, not direct model imports.
+- Settings from the environment (`DEBUG`, `SECRET_KEY`, `ALLOWED_HOSTS`, DB URL); no secrets in settings files.
+- Security: CSRF middleware stays on; protect views with `login_required` / permission classes; no `csrf_exempt`
+  without a stated reason; raw SQL only with parameters.
+- DRF: validation in serializers (`validate_<field>` / `validate`), explicit `fields` (never `__all__`), separate
+  read and write serializers when shapes differ.
+- Signals sparingly: only for decoupled side effects; prefer explicit service calls.
+- Type hints on services and helpers; `logging` not `print`; no bare `except`.
+"""
+skills = ["django-patterns", "django-security", "django-tdd", "django-verification", "python-testing"]
+
+[verify]
+suites = ["check", "migrations", "lint", "test"]
+coverage_min = 0.8
+blocked_patterns = ["No module named pytest", "No module named django", "No module named ruff",
+                    "command not found", "could not connect to server", "Connection refused"]
+[verify.commands]
+check = "python manage.py check"
+migrations = "python manage.py makemigrations --check --dry-run"
+lint = "ruff check ."
+test = "python -m pytest -q"
+
+[test_kinds.unit]
+suite = "test"
+tool = "pytest-django"
+guidance = "One behaviour per test named after the rule and the AC id; model/service logic tested without HTTP; factory_boy factories over fixtures files; `parametrize` for data cases."
+[test_kinds.integration]
+suite = "test"
+tool = "pytest-django (`db` / `client` / DRF `APIClient`)"
+guidance = "Hit endpoints through the test client against the real test database; assert status, body and permissions; `django_assert_num_queries` on list endpoints."
+[test_kinds.coverage]
+suite = "test"
+tool = "pytest-cov"
+guidance = "Coverage gate via `--cov --cov-fail-under` in pytest config; exclude migrations only."
+
+[layers.api]
+paths = ["**/views.py", "**/views/**", "**/serializers.py", "**/serializers/**", "**/urls.py", "**/forms.py",
+         "**/permissions.py", "**/templates/**"]
+agent = "api-engineer"
+description = "Views / viewsets, serializers, forms, URL routing, templates"
+expertise = "DRF viewsets with explicit permission and throttle classes; serializers own validation; querysets in `get_queryset` with select/prefetch."
+invariants = ["Views stay thin: no business rules in views or serializers' `create`/`update` beyond mapping.",
+              "Every view declares its authentication / permission requirement.",
+              "Response contracts change only when the ticket requires it."]
+[layers.domain]
+paths = ["**/models.py", "**/models/**", "**/services.py", "**/services/**", "**/selectors.py", "**/managers.py"]
+agent = "domain-engineer"
+description = "Models, managers, services and selectors"
+expertise = "Invariants enforced in model `clean()` / DB constraints (`UniqueConstraint`, `CheckConstraint`); query logic in managers / selectors."
+invariants = ["Model changes ship with their migration in the same change."]
+[layers.infra]
+paths = ["**/migrations/**", "**/settings.py", "**/settings/**", "**/signals.py", "**/tasks.py",
+         "**/management/commands/**", "pyproject.toml", "requirements*.txt"]
+agent = "infra-engineer"
+description = "Migrations, settings, signals, background tasks, management commands, packaging"
+expertise = "Reversible migrations; zero-downtime order (add nullable → backfill → constrain); idempotent tasks with retries; outbound calls with timeouts."
+invariants = ["Applied migrations are immutable; add a new migration.",
+              "Settings read secrets from the environment only.",
+              "Dependency and lockfile changes go through the action gate."]
+[layers.test]
+paths = ["**/tests/**", "**/tests.py", "**/test_*.py", "conftest.py"]
+agent = "test-engineer"
+description = "pytest-django suites, factories and fixtures"
+expertise = "Mark DB tests with `@pytest.mark.django_db`; factories per model; freeze time instead of sleeping."
+invariants = ["Never delete or skip a test to make the suite green; delete it only with the behaviour it covers."]
+
+[reviewers.python-reviewer]
+focus = ["Type hints and checker suppressions", "Mutable defaults and shared state",
+         "Bare or swallowed exceptions", "Unclosed resources and missing timeouts"]
+[reviewers.django-reviewer]
+focus = ["N+1 queries and missing select_related / prefetch_related", "Unpaginated or unbounded querysets",
+         "Edited applied migrations or model changes without migration", "Missing auth / permission classes and csrf_exempt",
+         "Serializer validation and `fields = '__all__'`", "Transactions around multi-row writes",
+         "Secrets or DEBUG in settings"]

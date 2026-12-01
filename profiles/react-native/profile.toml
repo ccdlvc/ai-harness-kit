@@ -1,0 +1,86 @@
+# React Native apps (bare or Expo) in TypeScript / JavaScript.
+name = "react-native"
+description = "React Native apps (bare or Expo) in TypeScript / JavaScript, Jest + Testing Library, Detox."
+priority = 80   # above web / node profiles that also match package.json
+
+[detect]
+files = ["metro.config.js", "react-native.config.js", "app.json", "app.config.js", "app.config.ts"]
+require = ["package.json"]
+
+[stack]
+languages = ["TypeScript", "JavaScript"]
+expertise = """
+- Keep the JS thread free: no heavy synchronous work in render or event handlers; defer with
+  `InteractionManager` or move to native / worklets; animations on the native driver or Reanimated.
+- Lists use `FlatList` / `SectionList` (or FlashList) with stable `keyExtractor`, memoized `renderItem` and
+  `getItemLayout` when sizes are fixed; never `.map()` a long array inside a `ScrollView`.
+- Effects clean up: subscriptions, listeners (`AppState`, `Keyboard`, `Linking`), timers and in-flight requests
+  are removed / aborted in the effect's cleanup; no state updates after unmount.
+- Platform differences explicit: `Platform.select` or `.ios.tsx` / `.android.tsx` files; safe areas, keyboard
+  avoidance and back-button handling checked on both platforms.
+- Native modules: every call is awaited with errors caught and mapped; check availability before use;
+  permissions requested and denial handled.
+- TypeScript strict; props and navigation params typed; no `any` at module boundaries; API responses validated.
+- Re-render cost: stable callbacks / memoized values passed to list rows and heavy children; styles via
+  `StyleSheet.create`, not inline objects in hot paths.
+- Secrets never in the JS bundle; tokens in the platform keychain / keystore (secure storage), not AsyncStorage.
+- Dependencies: one package manager and its lockfile; native dependency changes require `pod install` / rebuild
+  and are called out; Expo SDK and RN versions upgraded together with their compatible libraries.
+"""
+skills = ["frontend-patterns", "coding-standards"]
+
+[verify]
+suites = ["typecheck", "lint", "unit", "e2e"]
+coverage_min = 0.6
+blocked_patterns = ["No simulator", "Unable to boot", "No devices", "Failed to find a device",
+                    "xcode-select: error", "ANDROID_HOME", "adb: command not found", "command not found"]
+[verify.commands]
+typecheck = "npx tsc --noEmit"
+lint = "npx eslint ."
+unit = "npx jest --coverage"
+e2e = "npx detox test --configuration ios.sim.debug"
+
+[test_kinds.unit]
+suite = "unit"
+tool = "Jest"
+guidance = "Hooks, reducers, utilities and services in isolation; native modules mocked at the module boundary; one behaviour per test named after the AC."
+[test_kinds.component]
+suite = "unit"
+tool = "Jest + React Native Testing Library"
+guidance = "Render with the app's providers; query by role, label or text (testID as fallback); `userEvent` / `fireEvent` then `findBy*` for async; no snapshot-only tests."
+[test_kinds.e2e]
+suite = "e2e"
+tool = "Detox"
+guidance = "One journey per AC on a simulator / emulator; elements by `testID`; backend stubbed through a test build config; rely on Detox synchronization, no fixed sleeps."
+
+[layers.ui]
+paths = ["src/**/screens/**", "src/**/components/**", "src/**/navigation/**", "app/**/*.tsx", "src/**/*.tsx"]
+agent = "ui-engineer"
+description = "Screens, components, navigation, styling and accessibility"
+expertise = "`accessibilityRole` / `accessibilityLabel` on touchables; `testID` on elements e2e tests drive; dynamic font sizes respected; theme tokens, not hard-coded colors."
+invariants = ["Components contain no direct API calls; data comes through hooks or state.",
+              "Every element an e2e test drives has a stable testID."]
+[layers.domain]
+paths = ["src/**/hooks/**", "src/**/store/**", "src/**/state/**", "src/**/domain/**", "src/**/features/**/model/**"]
+agent = "domain-engineer"
+description = "Hooks, state, business rules"
+expertise = "Business rules in plain TS functions free of React Native imports; state updates immutable; time and randomness injected for deterministic tests."
+invariants = ["Business logic does not import react-native."]
+[layers.data]
+paths = ["src/**/api/**", "src/**/services/**", "src/**/storage/**", "src/**/native/**", "ios/**", "android/**"]
+agent = "data-engineer"
+description = "API clients, storage, native modules and platform projects"
+expertise = "Fetch with timeouts / AbortController and typed error mapping; offline and retry behaviour explicit; native module code changed on both platforms together."
+invariants = ["Tokens are stored in secure storage, never AsyncStorage.",
+              "Native and dependency changes go through the action gate."]
+[layers.test]
+paths = ["**/__tests__/**", "**/*.test.ts", "**/*.test.tsx", "e2e/**"]
+agent = "test-engineer"
+description = "Jest / Testing Library tests and Detox e2e"
+expertise = "Shared render helper with providers; mocks for native modules in one setup file; e2e fixtures named after the scenario."
+invariants = ["Never delete a test or update a snapshot to make the suite green."]
+
+[reviewers.react-native-reviewer]
+focus = ["JS thread blocking and heavy work in render", "List virtualization (FlatList keys, ScrollView + map)",
+         "Effect cleanup and state updates after unmount", "Platform differences (iOS vs Android) not handled",
+         "Native module errors and permission denial unhandled", "Secrets or tokens in the bundle or AsyncStorage"]

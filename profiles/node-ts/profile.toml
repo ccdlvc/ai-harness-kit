@@ -1,23 +1,97 @@
+# Node.js backend services in TypeScript (Express / Fastify / NestJS) with Vitest or Jest.
 name = "node-ts"
+description = "Node.js backend services in TypeScript (Express, Fastify, NestJS), Vitest/Jest, supertest, Testcontainers."
+priority = 40
 
 [detect]
 files = ["package.json", "tsconfig.json"]
+# a package.json next to another stack's marker is frontend tooling of that stack, not a Node service
+exclude = ["app.json", "app.config.js", "app.config.ts", "manage.py", "artisan", "config/application.rb", "pubspec.yaml"]
+exclude_globs = ["next.config.*", "vite.config.*", "angular.json", "nuxt.config.*", "svelte.config.*",
+                 "metro.config.js", "react-native.config.js"]   # frontend → web-frontend; React Native → mobile
+
+[stack]
+languages = ["TypeScript"]
+expertise = """
+- `strict: true` in tsconfig; no `any` (use `unknown` + narrowing); no non-null `!` to silence the compiler.
+- Every promise is awaited, returned or explicitly handled; no floating promises (`@typescript-eslint/no-floating-promises`);
+  async route handlers forward errors to the framework error handler (Express 4 needs a wrapper or `next(err)`).
+- Validate every request body, query, param and message payload at the edge with a schema (zod / class-validator);
+  handlers receive the parsed, typed value, never `req.body` as-is.
+- Typed config loaded and validated once at startup (zod over `process.env`); fail fast on missing values; no
+  `process.env` reads scattered through the code.
+- Errors: domain error classes mapped once in a central error handler to the API error envelope; never leak stack traces.
+- Structured JSON logging (pino / framework logger) with a request id; never log PII, tokens or full payloads.
+- DB access through a repository or ORM (Prisma / TypeORM / Drizzle / Knex) with parameterized queries; schema changes only
+  via versioned migrations.
+- Never block the event loop: no sync fs/crypto/zlib in request paths, no unbounded loops over large data; offload
+  CPU work to worker threads or a queue.
+- Graceful shutdown on SIGTERM: stop accepting connections, drain in-flight requests, close DB pools and consumers.
+- Outbound HTTP with timeouts (AbortSignal) and bounded retries; dependency versions pinned by the lockfile.
+"""
+skills = ["backend-patterns", "coding-standards", "api-design", "database-migrations"]
 
 [verify]
-suites = ["build", "unit"]
+suites = ["build", "lint", "unit", "integration"]
+coverage_min = 0.7
+blocked_patterns = ["Cannot connect to the Docker daemon", "Could not find a working container runtime strategy",
+                    "ECONNREFUSED 127.0.0.1", "npm ERR! code E401", "command not found"]
 [verify.commands]
 build = "npm run build --if-present"
+lint = "npm run lint --if-present"
 unit = "npm test --silent"
+integration = "npm run test:integration --if-present"
+
+[test_kinds.unit]
+suite = "unit"
+tool = "Vitest or Jest"
+guidance = "One behaviour per test, named after the rule and AC id; mock only ports (repositories, clients); fake timers and injected clock for time; no network or real DB."
+[test_kinds.integration]
+suite = "integration"
+tool = "supertest + Testcontainers (or a docker-compose DB)"
+guidance = "Drive the real app over HTTP with a real database; run migrations before the suite; isolate data per test (transaction rollback or truncate); assert status, body and persisted state."
+[test_kinds.contract]
+suite = "integration"
+tool = "OpenAPI schema validation or Pact"
+guidance = "Responses validated against the published OpenAPI schema (or consumer pacts); a breaking change fails the suite."
+[test_kinds.coverage]
+suite = "unit"
+tool = "c8 / Istanbul (Vitest / Jest --coverage)"
+guidance = "Coverage gate in the test config; raise it by testing behaviour, never by excluding files."
 
 [layers.api]
-paths = ["src/**/routes/**", "src/**/controllers/**", "src/**/api/**"]
+paths = ["src/**/routes/**", "src/**/controllers/**", "src/**/api/**", "src/**/middleware*/**", "src/**/*.controller.ts",
+         "src/**/dto/**"]
 agent = "api-engineer"
-description = "HTTP handlers and request validation"
+description = "HTTP handlers / controllers, request validation, middleware"
+expertise = "Schema-validated input (zod / class-validator DTOs); explicit status codes; response DTOs never expose ORM entities; supertest test per endpoint including the 4xx paths."
+invariants = ["Handlers stay thin: parse input, call a service, map the result; no business logic or DB calls.",
+              "Validate input at the boundary with a schema.",
+              "Response contracts change only when the ticket requires it."]
 [layers.domain]
-paths = ["src/**/services/**", "src/**/domain/**", "src/**/lib/**"]
+paths = ["src/**/services/**", "src/**/domain/**", "src/**/lib/**", "src/**/*.service.ts"]
 agent = "domain-engineer"
-description = "Business logic"
+description = "Business logic and orchestration"
+expertise = "Pure functions and plain classes free of framework types; dependencies injected (constructor / Nest DI) so tests swap them; clock and randomness injected; return new objects instead of mutating inputs."
+invariants = ["No HTTP request/response objects in services.",
+              "Variant-specific behaviour goes through configuration or strategy objects, not scattered if-statements."]
+[layers.infra]
+paths = ["src/**/repositor*/**", "src/**/db/**", "src/**/config/**", "src/**/clients/**", "prisma/**", "migrations/**",
+         "src/**/migrations/**"]
+agent = "infra-engineer"
+description = "Persistence, migrations, external clients, configuration"
+expertise = "Versioned migrations (Prisma Migrate / TypeORM / Knex); pooled connections closed on shutdown; clients with timeouts and backoff; idempotent message consumers."
+invariants = ["Applied migrations are immutable; add a new one.",
+              "Dependency and lockfile changes go through the action gate."]
 [layers.test]
-paths = ["test/**", "tests/**", "**/*.test.ts", "**/*.spec.ts"]
+paths = ["test/**", "tests/**", "**/*.test.ts", "**/*.spec.ts", "**/*.e2e-spec.ts"]
 agent = "test-engineer"
-description = "Unit and integration tests"
+description = "Unit and integration tests and fixtures"
+expertise = "Factories over shared fixtures; no sleeps — await conditions; each test owns its data; containers started once per suite."
+invariants = ["Never delete or skip a test to make the suite green; delete it only with the behaviour it covers."]
+
+[reviewers.typescript-reviewer]
+focus = ["Type safety: `any`, unsafe casts, non-null assertions", "Floating promises and unhandled rejections",
+         "Error handling and mapping to the error envelope", "Unvalidated input reaching services or queries",
+         "Injection (SQL / NoSQL / command) and unsafe string building", "Resource cleanup: pools, streams, timers, listeners",
+         "Event-loop blocking (sync I/O, heavy CPU) in request paths"]

@@ -1,0 +1,89 @@
+# Laravel applications (PHP, Composer) tested with PHPUnit / Pest, optional Larastan and Dusk.
+name = "php-laravel"
+description = "Laravel applications in PHP managed with Composer (PHPUnit / Pest, Larastan, optional Dusk)."
+priority = 70
+
+[detect]
+files = ["artisan"]
+require = ["composer.json"]
+
+[stack]
+languages = ["PHP"]
+expertise = """
+- Thin controllers: validation in Form Requests (`rules()`, `authorize()`), business logic in actions / services,
+  responses through API Resources.
+- Authorization through policies and gates (`$this->authorize()`, `can` middleware); never ad-hoc role checks in views or controllers.
+- Eloquent: eager-load relations (`with`, `load`), enable `Model::preventLazyLoading()` outside production;
+  paginate or `chunkById` instead of `all()` on large tables; select only the columns needed.
+- Mass assignment: explicit `$fillable` (or guarded) on every model; never `$request->all()` into `create`/`update` —
+  use `$request->validated()`.
+- Migrations are immutable once run anywhere shared; add a new migration. Every migration has a working `down()`.
+- Queued jobs and listeners are idempotent and retry-safe (`$tries`, `backoff`, unique jobs); pass ids, not models
+  with stale state; no long work inside the HTTP request.
+- `env()` only inside `config/*.php`; application code reads `config('...')` (config caching breaks `env()` elsewhere).
+- Wrap multi-write operations in `DB::transaction`; dispatch events/jobs `afterCommit`.
+- Raw queries only with bindings (`whereRaw('x = ?', [$v])`); escape output with `{{ }}`, `{!! !!}` only for trusted HTML.
+- `declare(strict_types=1)`, typed properties and return types; PSR-12 via Pint; composer.lock changes only with intent.
+"""
+skills = ["laravel-patterns", "laravel-tdd", "laravel-security", "laravel-verification"]
+
+[verify]
+suites = ["static", "test"]
+coverage_min = 0.6
+blocked_patterns = ["command not found", "Could not open input file: artisan", "vendor/autoload.php",
+                    "could not find driver", "Connection refused", "SQLSTATE[HY000] [2002]"]
+[verify.commands]
+static = "vendor/bin/phpstan analyse --no-progress"
+test = "php artisan test"
+browser = "php artisan dusk"
+
+[test_kinds.unit]
+suite = "test"
+tool = "PHPUnit / Pest (tests/Unit)"
+guidance = "One behaviour per test named after the rule and the AC id; no database or framework boot for pure logic; datasets / data providers for data cases."
+[test_kinds.feature]
+suite = "test"
+tool = "PHPUnit / Pest feature tests (tests/Feature) + RefreshDatabase + factories"
+guidance = "Drive through HTTP (`getJson`, `postJson`) and assert status, JSON shape and DB state; `Queue::fake`, `Event::fake`, `Http::fake` for side effects; cover the policy denial path."
+[test_kinds.static]
+suite = "static"
+tool = "PHPStan / Larastan"
+guidance = "Keep the configured level green; fix types instead of adding baseline entries or `@phpstan-ignore`."
+[test_kinds.browser]
+suite = "browser"
+tool = "Laravel Dusk"
+guidance = "Only when the repo already has tests/Browser; one journey per AC through `dusk` selectors; no sleeps — `waitFor`."
+
+[layers.api]
+paths = ["app/Http/**", "routes/**"]
+agent = "api-engineer"
+description = "Routes, controllers, Form Requests, middleware, API Resources"
+expertise = "Route model binding with scoped bindings; Form Request per write endpoint; API Resources shape every response; rate limiting on public routes."
+invariants = ["Controllers stay thin: no queries beyond simple lookups, no business rules.",
+              "Every write endpoint validates through a Form Request and authorizes through a policy.",
+              "Response contracts change only when the ticket requires it."]
+[layers.domain]
+paths = ["app/Models/**", "app/Actions/**", "app/Services/**", "app/Policies/**", "app/Jobs/**", "app/Events/**", "app/Listeners/**"]
+agent = "domain-engineer"
+description = "Models, actions / services, policies, jobs and events"
+expertise = "Business rules in single-purpose actions/services; casts and enums on models; observers only for persistence concerns, never hidden business side effects."
+invariants = ["Jobs are idempotent and safe to retry."]
+[layers.infra]
+paths = ["database/**", "config/**", "app/Providers/**", "composer.json"]
+agent = "infra-engineer"
+description = "Migrations, factories, seeders, configuration, service providers, dependencies"
+expertise = "Migrations reversible and zero-downtime friendly (add nullable, backfill, then constrain); indexes for new query paths; HTTP clients with timeouts and retries."
+invariants = ["Migrations that have run are immutable; add a new migration.",
+              "Secrets only through .env / config, never committed.",
+              "Dependency and composer.lock changes go through the action gate."]
+[layers.test]
+paths = ["tests/**"]
+agent = "test-engineer"
+description = "Unit, feature and browser tests, factories usage"
+expertise = "Factories with states over hand-built fixtures; `RefreshDatabase` / `LazilyRefreshDatabase`; freeze time with `travelTo`."
+invariants = ["Never delete or skip a test to make the suite green; delete it only with the behaviour it covers."]
+
+[reviewers.php-reviewer]
+focus = ["Mass assignment and use of `$request->all()`", "Missing Form Request validation or policy authorization",
+         "Eloquent N+1 and unbounded queries", "Raw SQL without bindings and unescaped Blade output",
+         "env() outside config files", "Job idempotency and transaction / afterCommit boundaries"]

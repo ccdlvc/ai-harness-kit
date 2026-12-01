@@ -1,0 +1,88 @@
+# Ruby on Rails applications managed with Bundler, tested with RSpec (or minitest), RuboCop and Capybara system tests.
+name = "ruby-rails"
+description = "Ruby on Rails applications managed with Bundler (RSpec or minitest, RuboCop, Capybara system tests)."
+priority = 70
+
+[detect]
+files = ["config/application.rb", "bin/rails"]
+require = ["Gemfile"]
+
+[stack]
+languages = ["Ruby"]
+expertise = """
+- Skinny controllers: one action = load, authorize, call a model method / service object, render. No business rules in controllers or views.
+- Strong parameters (`params.require(:x).permit(...)` / `params.expect`) on every write; never `permit!`.
+- ActiveRecord: `includes` / `preload` / `eager_load` for associations used in loops (Bullet or `strict_loading` in dev/test);
+  `find_each` for batches; `exists?` over `present?` on relations; no unbounded `.all` in requests.
+- Migrations are reversible (`change` or `up`/`down`) and immutable once deployed; add a new migration. Large tables:
+  add columns nullable, backfill in a job, then add constraints; `algorithm: :concurrently` for Postgres indexes.
+- Database constraints (NOT NULL, unique indexes, foreign keys) back every model validation that matters.
+- Background jobs (ActiveJob / Sidekiq) are idempotent and retry-safe; pass ids, not records; enqueue after commit.
+- Callbacks only for the record's own data (normalization); side effects (mail, jobs, external calls) are explicit
+  in a service or `after_commit`, never hidden in `before_save`.
+- SQL only through AR or bound parameters (`where("x = ?", v)`); no string interpolation into queries; escape output (no `html_safe` on user data).
+- Credentials via `Rails.application.credentials` / ENV; no secrets in config/*.yml committed to the repo.
+- RuboCop (rubocop-rails) clean; Gemfile.lock changes only with intent.
+"""
+
+[verify]
+suites = ["lint", "test", "system"]
+coverage_min = 0.6
+blocked_patterns = ["command not found", "Could not find gem", "Bundler::GemNotFound", "ActiveRecord::ConnectionNotEstablished",
+                    "could not connect to server", "Connection refused", "Selenium::WebDriver::Error::WebDriverError",
+                    "Webdrivers::BrowserNotFound", "Failed to find Chrome binary"]
+[verify.commands]
+lint = "bundle exec rubocop"
+test = "bundle exec rspec --exclude-pattern \"spec/system/**/*_spec.rb\""
+system = "bundle exec rspec spec/system"
+
+[test_kinds.unit]
+suite = "test"
+tool = "RSpec (minitest: `bin/rails test`) + FactoryBot"
+guidance = "Model and service specs: one behaviour per example named after the rule and the AC id; `build_stubbed` when no DB is needed; shared examples for data cases."
+[test_kinds.request]
+suite = "test"
+tool = "RSpec request specs (minitest: integration tests)"
+guidance = "Drive through HTTP and assert status, body and DB changes; cover unauthorized and invalid-params paths; `have_enqueued_job` for side effects; WebMock for external HTTP."
+[test_kinds.system]
+suite = "system"
+tool = "Capybara system specs (headless Chrome)"
+guidance = "One journey per AC; find by role / label, not CSS; no `sleep` — rely on Capybara waiting matchers. Reported blocked when no browser is available."
+[test_kinds.lint]
+suite = "lint"
+tool = "RuboCop (rubocop-rails, rubocop-rspec)"
+guidance = "Fix offenses instead of adding inline disables or todo entries."
+
+[layers.api]
+paths = ["app/controllers/**", "app/views/**", "app/serializers/**", "config/routes.rb"]
+agent = "api-engineer"
+description = "Routes, controllers, views / serializers, request handling"
+expertise = "Resourceful routes; authorization per action (Pundit / CanCanCan if present); `rescue_from` mapped once to the error format; request spec per endpoint."
+invariants = ["Controllers stay skinny: no business rules or multi-step queries.",
+              "Every write action uses strong parameters and authorizes the record.",
+              "Response contracts change only when the ticket requires it."]
+[layers.domain]
+paths = ["app/models/**", "app/services/**", "app/jobs/**", "app/mailers/**", "app/policies/**", "lib/**"]
+agent = "domain-engineer"
+description = "Models, service objects, jobs, mailers, policies"
+expertise = "Plain Ruby service objects with one public `call`; scopes for reusable queries; `Time.current` / `travel_to` so time is testable."
+invariants = ["Jobs are idempotent and safe to retry.", "Callbacks never hide external side effects."]
+[layers.infra]
+paths = ["db/**", "config/**", "Gemfile"]
+agent = "infra-engineer"
+description = "Migrations, schema, configuration, initializers, dependencies"
+expertise = "Reversible, zero-downtime migrations with indexes for new query paths; `db/schema.rb` (or structure.sql) committed with the migration; HTTP clients with timeouts."
+invariants = ["Deployed migrations are immutable; add a new migration.",
+              "Secrets only in credentials or ENV, never committed.",
+              "Dependency and Gemfile.lock changes go through the action gate."]
+[layers.test]
+paths = ["spec/**", "test/**"]
+agent = "test-engineer"
+description = "Specs / tests, factories, support files"
+expertise = "FactoryBot traits over fixtures sprawl; transactional tests; `let` over instance variables; no `sleep`."
+invariants = ["Never delete or skip a test to make the suite green; delete it only with the behaviour it covers."]
+
+[reviewers.ruby-reviewer]
+focus = ["Strong params and mass assignment", "ActiveRecord N+1 and unbounded queries",
+         "Migration reversibility and edits to deployed migrations", "Callbacks hiding side effects",
+         "Job idempotency and enqueue-after-commit", "SQL interpolation and `html_safe` on user data"]

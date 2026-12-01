@@ -1,0 +1,92 @@
+# Browser frontends in TypeScript: React / Next.js / Vue / Nuxt / Angular / Svelte, Testing Library, Playwright.
+name = "web-frontend"
+description = "Web frontends in TypeScript (React, Next.js, Vue, Nuxt, Angular, Svelte), Vitest/Jest + Testing Library, Playwright."
+priority = 70
+
+[detect]
+globs = ["next.config.*", "vite.config.*", "angular.json", "nuxt.config.*", "svelte.config.*"]
+require = ["package.json"]
+
+[stack]
+languages = ["TypeScript"]
+expertise = """
+- One owner per piece of state: server data in the data-fetching cache (TanStack Query / SWR / framework loaders),
+  URL state in the router, form state in the form, UI state local; never copy server data into a global store.
+- Data fetching: typed API client, loading / error / empty states rendered for every request, cancellation on unmount
+  or navigation, cache keys include every parameter.
+- Accessibility: semantic elements first (`button`, `a`, `label`); every control has an accessible name; full keyboard
+  operation with visible focus; no `div` with `onClick`; meet WCAG AA contrast.
+- No secrets in client code: anything in the bundle or a `NEXT_PUBLIC_` / `VITE_` variable is public.
+- XSS: no `dangerouslySetInnerHTML` / `v-html` / `[innerHTML]` without sanitizing (DOMPurify); never build URLs or
+  `href`s from unvalidated input (`javascript:`).
+- Strict TypeScript, no `any`; props and API responses typed; responses validated at the client edge when untrusted.
+- Performance: memoize (`useMemo`, `memo`, `computed`) only when a profile shows the cost; code-split routes and heavy
+  widgets; images sized and lazy-loaded; watch bundle size on new dependencies.
+- Effects only for synchronizing with the outside world; derive values during render instead of syncing state.
+- All user-visible strings through the i18n layer; no string concatenation for sentences; locale-aware dates and numbers.
+- SSR / RSC (Next, Nuxt): no browser globals during server render; server-only code never imported into client components.
+"""
+skills = ["frontend-patterns", "coding-standards", "e2e-testing"]
+
+[verify]
+suites = ["build", "lint", "unit", "e2e"]
+coverage_min = 0.6
+blocked_patterns = ["Executable doesn't exist", "npx playwright install", "browserType.launch",
+                    "npm ERR! code E401", "command not found"]
+[verify.commands]
+build = "npm run build --if-present"
+lint = "npm run lint --if-present"
+unit = "npm test --silent"
+e2e = "npx playwright test"
+
+[test_kinds.unit]
+suite = "unit"
+tool = "Vitest or Jest"
+guidance = "Pure logic (hooks, stores, formatters, mappers) tested directly; fake timers for time; no network."
+[test_kinds.component]
+suite = "unit"
+tool = "Testing Library (React / Vue / Angular) + MSW"
+guidance = "Query by role and accessible name, interact with user-event, assert what the user sees; mock the network with MSW, never the component's internals; cover loading, error and empty states."
+[test_kinds.e2e]
+suite = "e2e"
+tool = "Playwright"
+guidance = "One journey per AC against a built app; role-based locators, web-first assertions, no fixed waits; stub third-party services at the network layer; add an axe check on key pages."
+
+[layers.ui]
+paths = ["src/**/components/**", "src/**/ui/**", "components/**", "src/**/*.vue", "src/**/*.component.ts"]
+agent = "ui-engineer"
+description = "Presentational components, design-system usage, accessibility"
+expertise = "Small components with typed props; composition over boolean-prop explosions; design tokens instead of hard-coded colors and spacing; styles scoped to the component."
+invariants = ["Every interactive element is keyboard operable and has an accessible name.",
+              "No user-visible string literals outside the i18n layer."]
+[layers.pages]
+paths = ["src/**/pages/**", "pages/**", "app/**", "src/app/**", "src/**/routes/**", "src/**/views/**"]
+agent = "pages-engineer"
+description = "Routes, pages, layouts, navigation and route-level data loading"
+expertise = "Route-level code splitting; data loaded at the route (loaders / server components) where the framework supports it; page title and focus managed on navigation; error and not-found boundaries per route."
+invariants = ["Pages compose components and hooks; no direct fetch calls or business rules inline."]
+[layers.state]
+paths = ["src/**/store/**", "src/**/stores/**", "src/**/state/**", "src/**/services/**", "src/**/api/**", "src/**/hooks/**",
+         "src/**/composables/**"]
+agent = "state-engineer"
+description = "State management, data fetching, API client"
+expertise = "One typed API client; query hooks / services own caching and invalidation; mutations invalidate exactly the affected keys; reducers and stores return new objects."
+invariants = ["Server data lives in the fetching cache, not duplicated in a global store.",
+              "API contract changes only when the ticket requires it."]
+[layers.test]
+paths = ["e2e/**", "tests/**", "test/**", "**/*.test.ts", "**/*.test.tsx", "**/*.spec.ts", "**/*.spec.tsx",
+         "playwright.config.*"]
+agent = "test-engineer"
+description = "Component and end-to-end tests, MSW handlers, fixtures"
+expertise = "Shared MSW handlers per API resource; Playwright page objects only for repeated flows; tests own their data; traces on failure."
+invariants = ["Never delete or skip a test to make the suite green; delete it only with the behaviour it covers."]
+
+[reviewers.typescript-reviewer]
+focus = ["Type safety: `any`, unsafe casts, untyped API responses", "Floating promises and missing error states",
+         "Effect misuse: missing dependencies, state synced instead of derived, leaks on unmount",
+         "XSS: raw HTML injection and unvalidated URLs", "Secrets or private config in client bundles",
+         "Unmeasured memoization and missing code splitting on heavy imports"]
+[reviewers.a11y-reviewer]
+focus = ["Semantic elements and correct roles", "Accessible names for controls, images and icons",
+         "Keyboard operability and visible focus", "Focus management on dialogs and navigation",
+         "Form labels, error messages linked to fields", "Color contrast and no information by color alone"]

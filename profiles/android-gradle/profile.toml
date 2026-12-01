@@ -1,0 +1,89 @@
+# Android apps (Kotlin / Java) built with Gradle: Jetpack Compose and Views, JUnit, Robolectric, Espresso.
+name = "android-gradle"
+description = "Android apps in Kotlin / Java (Jetpack Compose and Views), Gradle, JUnit + MockK, Robolectric, Espresso / Compose UI tests."
+priority = 70
+
+[detect]
+files = ["app/src/main/AndroidManifest.xml", "src/main/AndroidManifest.xml", "*/src/main/AndroidManifest.xml"]
+
+[stack]
+languages = ["Kotlin", "Java"]
+expertise = """
+- Unidirectional data flow: ViewModel exposes immutable `StateFlow<UiState>`; UI sends events, never mutates state.
+- Coroutines: launch in `viewModelScope` / `lifecycleScope`, never `GlobalScope`; inject dispatchers so tests use
+  `StandardTestDispatcher`; disk and network on `Dispatchers.IO`, never the main thread (StrictMode clean).
+- Collect flows lifecycle-aware (`repeatWithLifecycle` / `collectAsStateWithLifecycle`); no Activity/View/Context
+  references held in ViewModels, singletons or long-lived lambdas.
+- Survive config change and process death: UI state in ViewModel, small restorable state in `SavedStateHandle`.
+- Compose: hoist state, pass immutable/stable params, `remember` derived values, stable `key`s in lazy lists;
+  no side effects in composition — use `LaunchedEffect` / `DisposableEffect`.
+- Dependency injection through Hilt/Koin/constructors; no service locators in UI code.
+- Strings, dimensions and colors from resources; `contentDescription` on actionable images; touch targets ≥ 48dp.
+- Gradle: versions in the version catalog (`libs.versions.toml`); `minSdk`/`targetSdk` change only with intent.
+- Release builds are minified: classes used via reflection/serialization need R8 keep rules; check `release` builds.
+- Never log tokens or PII; secrets not in `BuildConfig` or resources; `EncryptedSharedPreferences`/Keystore for credentials.
+"""
+skills = ["android-clean-architecture", "compose-multiplatform-patterns", "kotlin-coroutines-flows", "kotlin-testing"]
+
+[verify]
+suites = ["build", "lint", "unit", "ui"]
+coverage_min = 0.6
+blocked_patterns = ["No connected devices", "No online devices found", "SDK location not found",
+                    "ANDROID_HOME", "Could not resolve all files", "401 Unauthorized", "command not found"]
+[verify.commands]
+build = "./gradlew assembleDebug assembleDebugAndroidTest"
+lint = "./gradlew lintDebug"
+unit = "./gradlew testDebugUnitTest"
+ui = "./gradlew connectedDebugAndroidTest"
+
+[test_kinds.unit]
+suite = "unit"
+tool = "JUnit + MockK / Mockito + Turbine + kotlinx-coroutines-test"
+guidance = "Test ViewModels, use cases and repositories on the JVM; `runTest` with an injected test dispatcher; assert emitted UiState sequences with Turbine; fakes over mocks for repositories."
+[test_kinds.robolectric]
+suite = "unit"
+tool = "Robolectric + Compose UI test (`createComposeRule`) on the JVM"
+guidance = "Screen-level behaviour without a device: render with fake state, find by test tag / semantics, assert visible text and emitted events."
+[test_kinds.instrumented]
+suite = "ui"
+tool = "Espresso / Compose UI test (AndroidJUnitRunner)"
+guidance = "One journey per AC on a device or emulator; Hilt test modules or a fake backend, never real services; idling resources or `waitUntil`, no sleeps."
+[test_kinds.lint]
+suite = "lint"
+tool = "Android Lint"
+guidance = "New warnings are fixed, not baselined; baseline changes only with intent."
+
+[layers.ui]
+paths = ["**/ui/**", "**/*Screen.kt", "**/*Activity.kt", "**/*Activity.java", "**/*Fragment.kt",
+         "**/*Fragment.java", "**/*ViewModel.kt", "**/src/main/res/**"]
+agent = "ui-engineer"
+description = "Compose screens, Activities/Fragments, ViewModels, navigation, resources and accessibility"
+expertise = "Stateless composables with a stateful route wrapper; previews for each state (loading, content, error, empty); test tags on interactive nodes; ViewBinding for Views, no `findViewById` chains."
+invariants = ["UI reads state and emits events; business logic stays out of composables and Activities.",
+              "Every user-visible string is a resource.",
+              "No blocking I/O on the main thread."]
+[layers.domain]
+paths = ["**/domain/**", "**/usecase/**"]
+agent = "domain-engineer"
+description = "Use cases and domain models"
+expertise = "Pure Kotlin with no Android framework imports; one use case per operation (`operator fun invoke`); immutable data classes; time injected."
+invariants = ["The domain layer does not depend on Android, data or UI packages."]
+[layers.data]
+paths = ["**/data/**", "**/repository/**", "**/network/**", "**/db/**"]
+agent = "data-engineer"
+description = "Repositories, network clients, local database, persistence"
+expertise = "Repository is the single source of truth (local DB first, network refreshes it); map DTOs/entities to domain models at the boundary; Retrofit/OkHttp with timeouts; Room migrations with exported schemas and migration tests."
+invariants = ["Room schema changes ship with a migration; never `fallbackToDestructiveMigration` in release.",
+              "Network and DB errors are mapped to domain results, not leaked as exceptions to the UI."]
+[layers.test]
+paths = ["**/src/test/**", "**/src/androidTest/**"]
+agent = "test-engineer"
+description = "JVM unit tests, Robolectric tests, instrumented UI tests and fixtures"
+expertise = "Shared fakes in a test-fixtures module; deterministic dispatchers and clocks; instrumented tests isolated (clear app state per test)."
+invariants = ["Never delete or `@Ignore` a test to make the suite green; remove it only with the behaviour it covers."]
+
+[reviewers.kotlin-reviewer]
+focus = ["Coroutine scopes, cancellation and structured concurrency", "Lifecycle leaks (Context/View held past lifecycle)",
+         "Main-thread I/O and blocking calls", "Compose recomposition, stability and state hoisting",
+         "Nullability and Java platform types", "R8/ProGuard keep rules for reflection and serialization",
+         "Permissions, exported components and sensitive data in logs"]
