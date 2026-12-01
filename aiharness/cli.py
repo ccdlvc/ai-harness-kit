@@ -172,6 +172,8 @@ def cmd_knowledge(a, repo):
                                              ("stale-source", h["stale_source"]), ("proposed", h["unverified_source"])) if on)
             print(f"- {h['id']} [{h['scope']}] {h['ref']} {flags}\n  {' '.join(h['text'].split())[:240]}")
     elif a.action == "add":  # a page the agent fetched through MCP, text on stdin
+        if sys.stdin.isatty():
+            raise ValueError("pipe the page text in: ahk knowledge add --source … --revision … < page.md")
         path = wiki.add(repo, cfg, sys.stdin.read(), a.source or "", a.revision or "", a.title, a.classification)
         print(f"written {path}" if path else "unchanged: the stored revision is the same or newer")
     elif a.action == "sync":

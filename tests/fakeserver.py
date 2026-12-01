@@ -27,8 +27,11 @@ class FakeServer:
                         break
                 else:
                     status, payload = 404, {"error": "no route"}
+                location = payload.pop("location", None) if isinstance(payload, dict) and 300 <= status < 400 else None
                 data = payload.encode() if isinstance(payload, str) else json.dumps(payload).encode()
                 self.send_response(status)
+                if location:  # redirects: {"location": url} in the payload becomes the Location header
+                    self.send_header("Location", location)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()

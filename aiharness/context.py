@@ -12,7 +12,8 @@ from .knowledge import cross
 from . import stages as stages_mod
 from .knowledge import search as ksearch
 from .knowledge.redact import redact
-from .util import append_jsonl, deep_merge, estimate_tokens, kit_root, load_toml, now_iso, read_json, read_jsonl, write_json
+from .util import (append_jsonl, deep_merge, estimate_tokens, git_out, kit_root, load_toml, now_iso, read_json,
+                   read_jsonl, write_json)
 
 POINTER_TOKENS = 60
 STACK = re.compile(r"Traceback \(most recent call last\)|^\s+at [\w.$]+\([\w.]*:\d+\)|Exception in thread|^panic:", re.M)
@@ -103,10 +104,26 @@ def _code(repo: Path, query: str, n: int) -> list[dict]:
     return items[:n]
 
 
+def _repo_paths(repo: Path, query: str) -> list[str]:
+    """Repository-relative files named in the task (absolute paths from stack traces included)."""
+    root, out = repo.resolve(), []
+    for token in PATH_TOKEN.findall(query):
+        path = Path(token)
+        try:
+            rel = path.resolve().relative_to(root).as_posix() if path.is_absolute() else token
+        except ValueError:
+            continue
+        if (repo / rel).is_file() and rel not in out:
+            out.append(rel)
+    return out
+
+
 def _cochange(repo: Path, query: str, n: int) -> list[dict]:
-    """Files named in the task and the files that usually change with them (git history)."""
+    """Files named in the task (else the active work's changed files) and the files that usually change with them."""
+    names = _repo_paths(repo, query) or [f for f in (git_out(repo, "diff", "--name-only", "HEAD") or "").splitlines()
+                                         if f and not f.startswith(".harness/")]
     items = []
-    for name in [t for t in PATH_TOKEN.findall(query) if (repo / t).is_file()][:2]:
+    for name in names[:2]:
         pairs = graph.co_change(repo, name, limit=3)
         if pairs:
             listed = ", ".join(f"{p} ({c}×)" for p, c in pairs)
@@ -118,7 +135,7 @@ def _cochange(repo: Path, query: str, n: int) -> list[dict]:
 
 def _cross(repo: Path, cfg: dict, query: str) -> list[dict]:
     out = graph.query(repo, query, graph=cross.merged_graph(cfg))
-    return [{"id": "graph:cross", "source": "code", "title": "cross-repository graph",
+    return [{"id": "graph:cross", "source": "rag", "scope": "cross", "title": "cross-repository graph",
              "summary": " ".join(out.split())[:160], "score": 0.7, "full": out}] if out else []
 
 
@@ -160,7 +177,7 @@ def prepare(repo: Path, query: str, stage: str | None = None, task_type_: str | 
     if not light and ttype == "discovery":
         code += _cross(repo, cfg, query)
     live_items = _runtime(repo, cfg, fid) if live and ttype == "debug" and not light else []
-    items = (live_items + _rules(repo, cfg)[: cap["rules"]] + rag_items + code
+    items = (_rules(repo, cfg)[: cap["rules"]] + live_items + rag_items + code  # invariants first, always
              + (_experience(repo, query, cap["experience"]) if recipe["shares"]["experience"] else []))
     items = egress.guard(repo, cfg, items)
     lines, used, kept = [f"Context ({ttype}) — expand with: ahk context expand <id>"], 0, []

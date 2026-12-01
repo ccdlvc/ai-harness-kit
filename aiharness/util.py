@@ -161,15 +161,20 @@ def repo_files(repo: Path, limit: int = 20000) -> list[str]:
 MAX_HTTP_BYTES = 5 * 2**20
 
 
+REDIRECT_SAFE_HEADERS = {"accept", "accept-encoding", "content-type", "user-agent"}
+
+
 class _StripAuthOnRedirect(urllib.request.HTTPRedirectHandler):
-    """Never forward credentials to a different host on redirect."""
+    """A redirect to another host or scheme keeps no header but the harmless ones: credentials come in many
+    names (Authorization, DD-API-KEY, X-…-Token), so allow-list instead of deny-list."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         new = super().redirect_request(req, fp, code, msg, headers, newurl)
-        if new is not None and urllib.parse.urlparse(newurl).netloc != urllib.parse.urlparse(req.full_url).netloc:
-            for key in ("Authorization", "X-api-key", "x-api-key"):
-                new.headers.pop(key, None)
-                new.unredirected_hdrs.pop(key, None)
+        old, nxt = urllib.parse.urlparse(req.full_url), urllib.parse.urlparse(newurl)
+        if new is not None and (nxt.netloc != old.netloc or nxt.scheme != old.scheme):
+            for store in (new.headers, new.unredirected_hdrs):
+                for key in [k for k in store if k.lower() not in REDIRECT_SAFE_HEADERS]:
+                    del store[key]
         return new
 
 

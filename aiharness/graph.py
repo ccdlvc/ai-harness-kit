@@ -81,8 +81,8 @@ def co_change(repo: Path, path: str, limit: int = 5, commits: int = 200) -> list
     shas = (git(repo, "log", f"-{commits}", "--format=%H", "--", path) or "").split()
     if not shas:
         return []
-    shown = git(repo, "show", "--name-only", "--format=%x00", *shas) or ""
+    shown = git(repo, "-c", "core.quotepath=off", "show", "--name-only", "--format=%x00", *shas) or ""
     counter: Counter = Counter()
-    for chunk in shown.split("\x00"):
-        counter.update({f for f in chunk.split() if f and f != path})
+    for chunk in shown.split("\x00"):  # one chunk per commit, one file name per line (spaces allowed)
+        counter.update({f.strip() for f in chunk.splitlines() if f.strip() and f.strip() != path})
     return counter.most_common(limit)

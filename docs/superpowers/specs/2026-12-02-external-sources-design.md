@@ -43,6 +43,22 @@ read. Decisions taken without a brainstorm round at the user's request (2026-12-
   default `internal`, plus redaction). No keys or an unreachable API: no runtime items, a `runtime_unavailable`
   log entry, never an error.
 
+## Addendum after security review
+
+- Redirects to another host or scheme keep only harmless headers (allow-list), so no credential — whatever
+  its header name — follows a redirect; this applies to every adapter using `http_open`.
+- Redaction also covers quoted keys and values (`"card_number": "…"`, `'ssn': '…'`).
+- `knowledge add`: one file per wiki page id (else URL + hash), numeric revisions compare as numbers and any
+  other different revision replaces, a stored classification survives a later revision without one, empty
+  text or an interactive stdin is refused. `sync` saves its position only after a complete run, one day early,
+  per spaces/keywords, and reports HTTP failures as errors.
+- `cross` follows no symlink out of a repository, skips files over 1 MB, rebuilds each repository's folder
+  (named with a path hash) and removes folders of repositories no longer listed; the merged graph is
+  classified under the `cross` floor.
+- Runtime: an untrusted `service` name falls back to the repository name; server errors and odd JSON yield
+  no items. Invariants come first in a context pack; co-change normalizes absolute paths and, when the task
+  names no file, uses the working tree's changed files.
+
 ## Out of scope
 
 Other APM vendors (the adapter is one function; add more when needed), OTel collectors, continuous sync
