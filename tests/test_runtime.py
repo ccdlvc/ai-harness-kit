@@ -65,6 +65,26 @@ class InitRenderTest(TempRepoCase):
         self.assertIn("keep me", (self.repo / "AGENTS.md").read_text())
         self.assertIn("other", json.loads((self.repo / ".mcp.json").read_text())["mcpServers"])
 
+    def test_render_keeps_hand_written_agents(self):
+        self.write("src/main/java/x/controller/A.java", "class A {}\n")
+        self.write(".harness/harness.toml", 'profile = "spring-gradle"\n')
+        self.write(".claude/agents/api-engineer.md", "hand written\n")
+        actions = dict(init.render(self.repo))
+        self.assertEqual(actions[self.repo / ".claude/agents/api-engineer.md"], "kept (not generated)")
+        self.assertEqual((self.repo / ".claude/agents/api-engineer.md").read_text(), "hand written\n")
+
+    def test_local_only_writes_git_exclude_not_gitignore(self):
+        subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
+        self.write(".gitignore", "build/\n")
+        self.write(".harness/harness.toml", 'profile = "generic"\n[render]\nlocal_only = true\n')
+        init.render(self.repo)
+        self.assertEqual((self.repo / ".gitignore").read_text(), "build/\n")
+        exclude = (self.repo / ".git/info/exclude").read_text()
+        self.assertIn("/.harness/", exclude)
+        self.assertIn("/AGENTS.md", exclude)
+        init.render(self.repo)  # idempotent
+        self.assertEqual((self.repo / ".git/info/exclude").read_text(), exclude)
+
 
 class DoctorInstallTest(TempRepoCase):
     def test_doctor_reports_tier(self):
