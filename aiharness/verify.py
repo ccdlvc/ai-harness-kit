@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 from . import config, events, experience, feature
+from .knowledge.redact import redact, sensitive_fields
 from .util import git, now_iso, read_json, worktree_digest, write_json
 
 MATRIX_SUITE = re.compile(r"^([\w-]+):\$\{matrix\.(\w+)\}$")
@@ -46,16 +47,32 @@ def _classify(rc: int, output: str, vcfg: dict) -> str:
     return "fail"
 
 
-FIX_PATCH_MAX = 200_000  # characters kept from the fix diff
+FIX_PATCH_MAX = 200_000  # characters kept from the fix diff, cut at a file boundary
 
 
-def _fix_patch(repo: Path, head: str | None, rundir: Path) -> Path | None:
-    """What changed in tracked files between the failing run's commit and this passing run (design §4.2)."""
-    diff = git(repo, "diff", head) if head else None
-    if not diff:
+def _raw_git(repo: Path, *args: str) -> str:
+    """git output as is (util.git strips it, which would corrupt a patch's trailing context line)."""
+    result = subprocess.run(["git", "-C", str(repo), *args], text=True, capture_output=True, check=False)
+    return result.stdout if result.returncode in (0, 1) else ""  # diff --no-index exits 1 when files differ
+
+
+def _fix_patch(repo: Path, head: str | None, rundir: Path, fields: list[str]) -> Path | None:
+    """What changed between the failing run's commit and this passing run (design §4.2): tracked changes plus
+    new files, redacted, outside .harness/. Unrelated edits made in between are included too."""
+    if not head:
         return None
+    diff = _raw_git(repo, "diff", head, "--", ".", ":(exclude).harness")
+    for name in _raw_git(repo, "ls-files", "--others", "--exclude-standard").splitlines():
+        if name and not name.startswith(".harness/"):
+            diff += _raw_git(repo, "diff", "--no-index", "--", "/dev/null", name)
+    if not diff.strip():
+        return None
+    diff = redact(diff, fields)
+    if len(diff) > FIX_PATCH_MAX:
+        cut = diff.rfind("\ndiff --git", 0, FIX_PATCH_MAX)
+        diff = diff[: cut + 1 if cut > 0 else FIX_PATCH_MAX] + "# truncated: the fix diff is larger than kept here\n"
     path = rundir / "fix.patch"
-    path.write_text(diff[:FIX_PATCH_MAX] + "\n")
+    path.write_text(diff)
     return path
 
 
@@ -178,7 +195,7 @@ def run(repo: Path, fid: str | None = None, only: list[str] | None = None, timeo
         failed = [s["name"] for s in read_json(decisive[-1])["suites"] if s["outcome"] == "fail"]
         fdir = feature.feature_dir(repo, fid)
         evidence = [str(decisive[-1].relative_to(fdir)), str((rundir / "result.json").relative_to(fdir))]
-        fix = _fix_patch(repo, read_json(decisive[-1]).get("head"), rundir)
+        fix = _fix_patch(repo, read_json(decisive[-1]).get("head"), rundir, sensitive_fields(cfg))
         experience.capture(repo, fid, {
             "type": "failure", "trigger": f"{', '.join(failed)} failing during {fid}",
             "root_cause": "fill in: why it failed", "resolution": "fill in: what fixed it (see fix.patch)",

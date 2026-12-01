@@ -331,13 +331,18 @@ def record(repo: Path, fid: str, sid: str, artifacts: list[str] | None = None,
 
 
 def _close(repo: Path, fid: str, fdir: Path) -> None:
-    """Shipped: its decisions get outcome labels, its unproven experience candidates expire."""
+    """Shipped: its decisions get outcome labels, its unproven experience candidates expire. The stage is
+    already saved, so a failure here is reported as an event, never raised; both steps are idempotent."""
     from . import experience  # experience imports this module
-    passed = sorted(p for p in (fdir / "verify").glob("*/result.json")
-                    if (read_json(p) or {}).get("outcome") == "pass") if (fdir / "verify").is_dir() else []
-    evidence = f"shipped:{fid}@{now_iso()[:10]}" + (f" {passed[-1].relative_to(fdir)}" if passed else "")
-    ledger.close_feature(repo, fid, evidence)
-    experience.expire_candidates(repo, fid)
+    from .knowledge.redact import sensitive_fields
+    try:
+        passed = [p for p in sorted((fdir / "verify").glob("*/result.json"))
+                  if isinstance(read_json(p), dict) and read_json(p).get("outcome") == "pass"]
+        evidence = f"shipped:{fid}@{now_iso()[:10]}" + (f" {passed[-1].relative_to(fdir)}" if passed else "")
+        ledger.close_feature(repo, fid, evidence, sensitive_fields(config.load(repo)))
+        experience.expire_candidates(repo, fid)
+    except Exception as exc:  # noqa: BLE001 — see docstring
+        events.emit(repo, "close_failed", feature=fid, error=str(exc)[:200])
 
 
 def add_question(repo: Path, fid: str, text: str, owner: str = "product", affects: list[str] | None = None) -> str:

@@ -110,8 +110,16 @@ def search(repo: Path, cfg: dict, query: str, scope_list: list[str], top: int = 
     hits = None if engine == "builtin" else _rag_cli(query, dirs, top * 2, cfg)
     if hits is None:
         hits = _builtin(query, dirs, top * 2)
-    kept = [h for h in hits if h.get("meta", {}).get("status", "active") not in DROP_STATUS]
+    kept = [h for h in hits if h.get("meta", {}).get("status", "active") not in DROP_STATUS
+            and not _foreign_decision(h["path"], repo)]
     return [_annotate(h, cfg, scopes.trusted_scopes(h["path"], repo)) for h in kept][:top]
+
+
+def _foreign_decision(path: str, repo: Path) -> bool:
+    """Ledger decisions of other repositories share the experience directory; each repo sees only its own."""
+    decisions = (scopes.scope_dir("experience") / "decisions").resolve()
+    real = Path(path).resolve()
+    return real.is_relative_to(decisions) and not real.is_relative_to(decisions / repo.name)
 
 
 def search_guarded(repo: Path, cfg: dict, query: str, scope_list: list[str], top: int = 8,

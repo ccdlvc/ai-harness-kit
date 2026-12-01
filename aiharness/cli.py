@@ -14,6 +14,7 @@ from . import (config, context, doctor, egress, evals, experience, feature, feed
                intake, mcp_server, notify, plan, stack, verify)
 from . import judge as judge_mod
 from .judge import ledger
+from .knowledge.redact import sensitive_fields
 from .knowledge import harvest, publish, scopes, search as ksearch
 from .util import harness_home, load_toml, repo_root, safe_id
 
@@ -184,8 +185,14 @@ def cmd_memory(a, repo):
                "evidence": a.evidence or [], "symbols": a.symbol or [], "reuse_scope": a.scope}
         print(experience.capture(repo, _fid(repo, a.id), rec))
     elif a.action == "promote":  # several --name at once: the batch approval at harvest
+        failed = 0
         for name in a.name:
-            print(experience.promote(repo, _fid(repo, a.id), name, approve=a.approve))
+            try:
+                print(experience.promote(repo, _fid(repo, a.id), name, approve=a.approve))
+            except (experience.ExperienceError, ValueError) as exc:  # report each, keep going
+                failed += 1
+                print(f"error: {name}: {exc}")
+        return 1 if failed else 0
     elif a.action == "recall":
         hits = experience.recall(repo, a.query)
         for h in egress.guard(repo, config.load(repo), [{**h, "source": "experience"} for h in hits]):
@@ -379,8 +386,9 @@ def dispatch(a, repo) -> int:
     elif a.cmd == "ledger":
         if a.action == "label":
             if not (a.entry and a.label):
-                raise ValueError("usage: ahk ledger label <entry-id> good|bad|unknown --evidence <text>")
-            if not ledger.label_outcome(repo, a.entry, a.label, a.evidence):
+                raise ValueError("usage: ahk ledger label <entry-id> good|bad|unknown --evidence <text> "
+                                 "(ids starting with '-': ahk ledger label -- <entry-id> ...)")
+            if not ledger.label_outcome(repo, a.entry, a.label, a.evidence, sensitive_fields(config.load(repo))):
                 raise ValueError(f"no ledger entry {a.entry}")
             print(f"labelled {a.entry} {a.label}")
         elif a.action == "export":

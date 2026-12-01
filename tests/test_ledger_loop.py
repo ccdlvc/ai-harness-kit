@@ -41,6 +41,32 @@ class LedgerCompletenessTest(TempRepoCase):
         self.assertEqual(entry["state"]["context_refs"], ["wiki:1001@v3"])
         self.assertNotIn("abc123", json.dumps(entry))
 
+    def test_ledger_keeps_references_not_content(self):
+        mcp_server.call("judge_gate", {"action": "curl -H 'Authorization: Bearer abcdefghijklmnop1234'",
+                                       "intent": "call the API"})
+        mcp_server.call("judge_verify", {"task": "refunds", "chunks": ["Refund margin rule is 12 percent"],
+                                         "refs": ["wiki:1001@v3", "free text with spaces\nand lines"]})
+        dump = json.dumps(ledger.read(self.repo))
+        self.assertNotIn("abcdefghijklmnop1234", dump)
+        self.assertNotIn("12 percent", dump)
+        self.assertEqual(ledger.read(self.repo)[-1]["state"]["context_refs"], ["wiki:1001@v3"])
+
+    def test_concurrent_appends_survive_labelling_and_ids_stay_unique(self):
+        import threading
+        first = ledger.record(self.repo, feature=None, stage=None, kind="rank", task="t", candidates=["a"])
+        writers = [threading.Thread(target=ledger.record, args=(self.repo,),
+                                    kwargs={"feature": None, "stage": None, "kind": "gate", "task": f"t{i}"})
+                   for i in range(20)]
+        for w in writers:
+            w.start()
+        for _ in range(10):
+            ledger.label_outcome(self.repo, first["id"], "good", "x")
+        for w in writers:
+            w.join()
+        entries = ledger.read(self.repo)
+        self.assertEqual(len(entries), 21)
+        self.assertEqual(len({e["id"] for e in entries}), 21)
+
     def test_cli_judge_calls_are_recorded(self):
         _cli(self.repo, "judge", "rank", "which cache", "redis", "memcached")
         self.assertEqual(ledger.read(self.repo)[-1]["kind"], "rank")
@@ -79,6 +105,35 @@ class OutcomeTest(TempRepoCase):
                                   ("implementation", "evaluate", "good"), ("story", "gate", "unknown"),
                                   ("story", "rank", "good")])
         self.assertTrue(ledger.read(self.repo)[0]["outcome"]["evidence"].startswith("shipped:F1@"))
+
+    def test_a_judge_catch_that_was_fixed_is_good_not_bad(self):
+        self._shipping_feature()
+        ledger.record(self.repo, feature="F1", stage="implementation", kind="evaluate", task="exit checks",
+                      candidates=["q"], result={"backend": "kev", "checks": [{"check": "q", "verdict": "reject"}]})
+        feature.record(self.repo, "F1", "release")
+        impl = [e for e in ledger.read(self.repo) if e["stage"] == "implementation"]
+        self.assertEqual([e["outcome"]["label"] for e in impl], ["good", "good"])  # no override followed
+
+    def test_finishing_survives_a_malformed_ledger_and_verify_result(self):
+        self._shipping_feature()
+        with ledger.path(self.repo).open("a") as f:
+            f.write('{"feature": "F1", "outcome": {"label": "unknown"}}\n')
+        bad = feature.feature_dir(self.repo, "F1") / "verify" / "001"
+        bad.mkdir(parents=True)
+        (bad / "result.json").write_text("[]")
+        feature.record(self.repo, "F1", "release")
+        self.assertEqual(feature.load(self.repo, "F1")["stage"], "done")
+
+    def test_decisions_stay_with_their_repo_and_hide_reasons(self):
+        self._shipping_feature()
+        ledger.record(self.repo, feature="F1", stage="story", kind="decision", task="choose cache strategy",
+                      human={"choice": "redis", "reason": "token=s3cr3tvalue chosen by lead"})
+        feature.record(self.repo, "F1", "release")
+        self.assertNotIn("s3cr3tvalue", "".join(p.read_text() for p in ledger.decisions_dir(self.repo).glob("*.md")))
+        other = self.tmp / "other-repo"
+        other.mkdir()
+        hits = ksearch.search(other, config.load(other), "cache strategy orders", ["experience"], engine="builtin")
+        self.assertEqual(hits, [])
 
     def test_labelled_decisions_become_experience_records(self):
         self._shipping_feature()
@@ -156,6 +211,38 @@ class ExperienceLoopTest(TempRepoCase):
         [cand] = (self.fdir / "experience").glob("*.md")
         self.assertIn("verify/002/fix.patch", cand.read_text())
         self.assertEqual(res["outcome"], "pass")
+
+    def test_fix_patch_has_new_files_and_no_secrets(self):
+        self.write("app.txt", "broken\n")
+        self.write(".harness/harness.toml", '[verify]\nsuites = ["unit"]\n[verify.commands]\nunit = "test -f fix.txt"\n')
+        os.system(f"cd {self.repo} && git add -A >/dev/null && git commit -qm init >/dev/null")
+        verify.run(self.repo, "PROJ-1")
+        self.write("fix.txt", "password=hunter2\n")
+        verify.run(self.repo, "PROJ-1")
+        patch = (feature.feature_dir(self.repo, "PROJ-1") / "verify" / "002" / "fix.patch").read_text()
+        self.assertIn("fix.txt", patch)
+        self.assertNotIn("hunter2", patch)
+
+    def test_placeholder_candidates_expire_and_expired_ones_cannot_be_promoted(self):
+        name = self._candidate(root_cause="fill in: why it failed")
+        experience.expire_candidates(self.repo, "PROJ-1")
+        with self.assertRaises(experience.ExperienceError):
+            experience.promote(self.repo, "PROJ-1", name, approve=True)
+
+    def test_recall_tolerates_odd_metadata(self):
+        experience.write_record(experience.personal_dir("project"), {
+            "id": "exp-odd", "type": "failure", "project": self.repo.name, "reuse_scope": "project",
+            "trigger": "refund rounding wrong", "resolution": "round", "confidence": "verified",
+            "evidence": ["x"], "symbols": [], "use_count": "many", "last_used": "2999-01-01"}, "")
+        self.assertEqual(experience.recall(self.repo, "refund rounding")[0]["id"], "exp-odd")
+
+    def test_batch_promote_reports_failures_and_continues(self):
+        good = self._candidate("a lesson about retries")
+        code, out = _cli(self.repo, "memory", "promote", "--id", "PROJ-1", "--name", "missing-one",
+                         "--name", good, "--approve")
+        self.assertEqual(code, 1)
+        self.assertIn("missing-one", out)
+        self.assertFalse((self.fdir / "experience" / f"{good}.md").exists())  # the second one still went through
 
     def test_candidates_without_evidence_expire_when_the_feature_finishes(self):
         name = self._candidate(evidence=[])

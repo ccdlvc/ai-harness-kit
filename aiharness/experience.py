@@ -130,6 +130,9 @@ def promote(repo: Path, fid: str, name: str, approve: bool = False) -> Path:
     except ValueError as exc:
         raise ExperienceError(f"candidate {name} has unreadable front matter: {exc}") from exc
     safe_id(str(meta.get("id", "")), "experience id")
+    if meta.get("status", "active") == "expired":
+        raise ExperienceError(f"candidate {name} expired when the feature shipped (no evidence or unfilled); "
+                              "capture it again with evidence")
     if meta.get("reuse_scope", "project") not in SCOPES:
         raise ExperienceError(f"reuse_scope must be one of {', '.join(SCOPES)}")
     evidence = meta.get("evidence", [])
@@ -219,7 +222,10 @@ def recall(repo: Path, query: str, top: int = 5) -> list[dict]:
         text = " ".join(str(meta.get(k, "")) for k in ("trigger", "root_cause", "resolution", "domain"))
         similarity = jaccard(query, text)
         if similarity > 0:
-            uses = int(meta.get("use_count", 0) or 0)
+            try:
+                uses = max(0, int(meta.get("use_count", 0) or 0))
+            except (TypeError, ValueError):
+                uses = 0
             hits.append({"id": meta["id"], "path": str(path), "meta": meta,
                          "score": round(similarity * (1 + 0.1 * min(uses, 10)), 3),  # reuse that worked ranks higher
                          "summary": f"{meta.get('trigger')} → {meta.get('resolution')} ({_trust(meta, uses)})",
@@ -230,14 +236,18 @@ def recall(repo: Path, query: str, top: int = 5) -> list[dict]:
 def _trust(meta: dict, uses: int) -> str:
     """How much to trust a lesson: confidence, evidence and how recently it helped (design §4.2 retrieval)."""
     try:
-        age = f"{(today() - _dt.date.fromisoformat(str(meta.get('last_used'))[:10])).days} days ago"
+        age = f"{max(0, (today() - _dt.date.fromisoformat(str(meta.get('last_used'))[:10])).days)} days ago"
     except ValueError:
         age = "never used"
     return f"{meta.get('confidence', 'candidate')}, {len(meta.get('evidence', []))} evidence, used {uses}×, {age}"
 
 
+PLACEHOLDER = "fill in:"  # left by automatic capture until a person writes the lesson
+
+
 def expire_candidates(repo: Path, fid: str) -> list[str]:
-    """When the feature closes, candidates without machine-checkable evidence expire (pollution guard 1)."""
+    """When the feature closes, candidates without machine-checkable evidence, or still holding the capture
+    placeholders, expire (pollution guard 1)."""
     expired = []
     for path in sorted((feature.feature_dir(repo, fid) / "experience").glob("*.md")):
         try:
@@ -245,7 +255,10 @@ def expire_candidates(repo: Path, fid: str) -> list[str]:
         except (ValueError, OSError):
             continue
         evidence = meta.get("evidence", [])
-        if meta.get("status", "active") == "active" and not (evidence and all(_evidence_ok(repo, fid, e) for e in evidence)):
+        proven = isinstance(evidence, list) and evidence and all(isinstance(e, str) and _evidence_ok(repo, fid, e)
+                                                                 for e in evidence)
+        unfilled = any(PLACEHOLDER in str(meta.get(k, "")) for k in ("trigger", "root_cause", "resolution"))
+        if meta.get("status", "active") == "active" and (not proven or unfilled):
             meta["status"] = "expired"
             path.write_text(frontmatter.dump(meta, notes))
             expired.append(path.stem)
