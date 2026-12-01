@@ -1,7 +1,7 @@
 import unittest
 
 from helpers import TempRepoCase
-from aiharness import config
+from aiharness import config, init
 from aiharness import stages as stages_mod
 
 BASE = ["biz-spec", "epic", "story", "impact", "hld", "technical-solution", "contract",
@@ -39,6 +39,21 @@ class ModeLayerTest(TempRepoCase):
         self.write(".harness/harness.toml", 'version = 1\nmode = "solo"\n')
         with self.assertRaises(config.ConfigError):
             config.load(self.repo)
+
+
+class LeanReviewTest(TempRepoCase):
+    def test_indie_renders_code_review_only_with_a_security_reminder(self):
+        self.write(".harness/harness.toml", 'version = 1\nmode = "indie"\nprofile = "spring-gradle"\n')
+        init.render(self.repo)
+        self.assertFalse((self.repo / ".claude/agents/java-reviewer.md").exists())
+        block = (self.repo / "AGENTS.md").read_text()
+        self.assertNotIn("Stack reviewers", block)
+        self.assertIn("security-reviewer when the diff touches auth, payment or personal data", block)
+
+    def test_company_keeps_stack_reviewers(self):
+        self.write(".harness/harness.toml", 'version = 1\nprofile = "spring-gradle"\n')
+        init.render(self.repo)
+        self.assertTrue((self.repo / ".claude/agents/java-reviewer.md").exists())
 
 
 if __name__ == "__main__":

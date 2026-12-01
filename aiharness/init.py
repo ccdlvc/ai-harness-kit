@@ -263,6 +263,11 @@ def active_layers(repo: Path, cfg: dict) -> dict:
             if n in explicit or any(_matches(files, p) for p in l.get("paths", []))}
 
 
+def stack_reviewers(cfg: dict) -> dict:
+    """Profile reviewers that run next to code-reviewer; the indie preset turns them off."""
+    return cfg.get("reviewers", {}) if cfg.get("review", {}).get("stack_reviewers", True) else {}
+
+
 def agents_block(cfg: dict, layers: dict | None = None) -> str:
     stage_list = stages_mod.load(cfg)
     stage_ids = " → ".join(s["id"] for s in stage_list)
@@ -270,13 +275,18 @@ def agents_block(cfg: dict, layers: dict | None = None) -> str:
     first_dev = next((s["id"] for s in stage_list if not s.get("intake")), "impact")
     rows = "\n".join(f"| {n} | {l.get('agent', n + '-engineer')} | {', '.join(f'`{p}`' for p in l['paths'])} |"
                      for n, l in (layers if layers is not None else cfg.get("layers", {})).items())
-    reviewers = ", ".join(cfg.get("reviewers", {}))
+    reviewers = ", ".join(stack_reviewers(cfg))
     kinds = ", ".join(f"{k} (`{v.get('suite', '')}`)" for k, v in cfg.get("test_kinds", {}).items())
     stack_lines = ""
     if reviewers:
         stack_lines += f"\n- Stack reviewers (always, next to code-reviewer): {reviewers}."
     if kinds:
         stack_lines += f"\n- Tests: qa-engineer designs them per AC; kinds: {kinds}."
+    review = ("code-reviewer; run security-reviewer when the diff touches auth, payment or personal data; "
+              "all must approve" if not cfg.get("review", {}).get("stack_reviewers", True) else
+              "code-reviewer, plus architecture-reviewer / security-reviewer when triggered; all must approve")
+    if cfg.get("mode") == "indie":
+        stack_lines += "\n- Goal and milestones: `.harness/goal.toml`; next feature = first unshipped one of the earliest open milestone (`ahk plan status`)."
     gates = ", ".join(g["name"] for g in cfg.get("gate_actions", []))
     protected = ", ".join(f"`{p}`" for p in cfg.get("protected", {}).get("paths", []))
     return f"""{BEGIN}
@@ -287,7 +297,7 @@ and `--paste <stage> --source <link> --revision <rev>`); developer work starts a
 
 - Before changing code: `ahk check <id> --before implementation` must be clean.
 - TDD: RED (save failing output to `evidence/red.log`) → GREEN (`evidence/green.log`) → refactor; remove superseded code and tests.
-- Review: code-reviewer, plus architecture-reviewer / security-reviewer when triggered; all must approve (`review/<role>.json`).{stack_lines}
+- Review: {review} (`review/<role>.json`).{stack_lines}
 - Verify: `ahk verify <id>` — `blocked` is not a pass.
 - Context: `ahk context prepare "<task>"` then `ahk context expand <id>`; code: `graphify query|explain|path`.
 - Gated actions ask first: {gates}. Protected files (propose changes, never edit): {protected}.
@@ -331,7 +341,7 @@ def render(repo: Path, dry_run: bool = False) -> list[tuple[Path, str]]:
     generated = [_agent(cfg, name, layer) for name, layer in layers.items()]
     if cfg.get("test_kinds"):
         generated.append(("qa-engineer", _qa_agent(cfg)))
-    generated += [(name, _reviewer_agent(cfg, name, spec)) for name, spec in cfg.get("reviewers", {}).items()]
+    generated += [(name, _reviewer_agent(cfg, name, spec)) for name, spec in stack_reviewers(cfg).items()]
     for agent, text in generated:
         path = repo / ".claude" / "agents" / f"{agent}.md"
         if path.is_symlink() and not path.exists():  # e.g. target removed with an old harness
