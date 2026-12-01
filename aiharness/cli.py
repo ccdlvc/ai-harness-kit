@@ -1,4 +1,4 @@
-"""`harness` command line. Every command works without an LLM; agents call the same commands."""
+"""`ahk` command line. Every command works without an LLM; agents call the same commands."""
 from __future__ import annotations
 
 import argparse

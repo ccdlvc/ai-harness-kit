@@ -65,6 +65,16 @@ class InitRenderTest(TempRepoCase):
         self.assertIn("keep me", (self.repo / "AGENTS.md").read_text())
         self.assertIn("other", json.loads((self.repo / ".mcp.json").read_text())["mcpServers"])
 
+    def test_render_replaces_block_whose_begin_marker_text_changed(self):
+        old = "<!-- harness:begin (older wording) -->\nold block\n<!-- harness:end -->"
+        self.write("AGENTS.md", f"# Notes\n\n{old}\n\ntail\n")
+        self.write(".harness/harness.toml", 'profile = "generic"\n')
+        init.render(self.repo)
+        text = (self.repo / "AGENTS.md").read_text()
+        self.assertEqual(text.count("harness:begin"), 1)
+        self.assertNotIn("old block", text)
+        self.assertIn("tail", text)
+
     def test_render_keeps_hand_written_agents(self):
         self.write("src/main/java/x/controller/A.java", "class A {}\n")
         self.write(".harness/harness.toml", 'profile = "spring-gradle"\n')

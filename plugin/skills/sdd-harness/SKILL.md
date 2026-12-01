@@ -1,11 +1,11 @@
 ---
 name: sdd-harness
-description: "Orchestrates a feature through the spec-driven, test-driven workflow (intake → impact → design → contract → TDD implementation → review → verification → release) using the `harness` CLI. Use when the user asks to implement, continue, resume or review a ticket or feature, or says 'harness', 'implement PROJ-123', 'next stage', 're-run review/QA'."
+description: "Orchestrates a feature through the spec-driven, test-driven workflow (intake → impact → design → contract → TDD implementation → review → verification → release) using the `ahk` CLI. Use when the user asks to implement, continue, resume or review a ticket or feature, or says 'ahk', 'harness', 'implement PROJ-123', 'next stage', 're-run review/QA'."
 ---
 
 # SDD → TDD harness orchestrator
 
-The `harness` CLI holds the state; you do the thinking. Never claim a stage is done until
+The `ahk` CLI holds the state; you do the thinking. Never claim a stage is done until
 `ahk record` accepted it. Never report "done" before review approval and a passing verification.
 
 ## 0. Orient
