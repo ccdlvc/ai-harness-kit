@@ -8,9 +8,12 @@ from unittest import mock
 from helpers import TempRepoCase
 from aiharness import cli, config, context, egress, experience, feature, mcp_server
 from aiharness import judge as judge_mod
+from aiharness.judge import kev
 from aiharness.judge.kev import JudgeUnavailable
 from aiharness.knowledge import scopes
 from aiharness.knowledge import search as ksearch
+from fakeserver import FakeServer
+from test_judge import kev_routes
 
 CONF = '+++\nid = "pricing"\nclassification = "confidential"\n+++\n# Pricing\nRefund margin rule is 12 percent.\n'
 
@@ -137,17 +140,35 @@ class JudgeEgressTest(TempRepoCase):
             judge_mod.Guarded(inner, cfg, "other-vendor").evaluate("artifact text", ["q"])
         self.assertEqual(inner.sent, [])
 
-    def test_get_wraps_only_judges_that_leave_the_machine(self):
+    def _pick(self, backend, url):
         cfg = config.load(self.repo)
+        os.environ["AHK_JUDGE"] = backend  # TempRepoCase.tearDown removes it
+        jcfg = {**cfg["judge"], backend: {**cfg["judge"].get(backend, {}), "url": url}}
+        return judge_mod.get({**cfg, "judge": jcfg})
 
-        def pick(backend, url):
-            os.environ["AHK_JUDGE"] = backend  # TempRepoCase.tearDown removes it
-            jcfg = {**cfg["judge"], backend: {**cfg["judge"].get(backend, {}), "url": url}}
-            return judge_mod.get({**cfg, "judge": jcfg})
+    def test_get_wraps_only_judges_that_leave_the_machine(self):
+        self.assertIsNone(getattr(self._pick("kev", "http://127.0.0.1:8009"), "provider", None))
+        self.assertEqual(self._pick("kev", "http://10.1.2.3:8009").provider, "kev")
+        self.assertEqual(self._pick("llm", "https://api.anthropic.com/v1/messages").provider, "anthropic")
 
-        self.assertIsNone(getattr(pick("kev", "http://127.0.0.1:8009"), "provider", None))
-        self.assertEqual(pick("kev", "http://10.1.2.3:8009").provider, "kev")
-        self.assertEqual(pick("llm", "https://api.anthropic.com/v1/messages").provider, "anthropic")
+    def test_llm_judge_on_loopback_is_still_guarded(self):  # a local gateway or tunnel may forward anywhere
+        self.assertEqual(self._pick("llm", "http://127.0.0.1:4000/v1/messages").provider, "anthropic")
+
+    def test_loopback_kev_never_goes_through_an_http_proxy(self):
+        dead_proxy = {"HTTP_PROXY": "http://127.0.0.1:9", "http_proxy": "http://127.0.0.1:9",
+                      "NO_PROXY": "", "no_proxy": ""}
+        with FakeServer(kev_routes()) as srv, mock.patch.dict(os.environ, dead_proxy):
+            self.assertEqual(kev.KevJudge({"url": srv.url}, {}).rank("t", ["a", "b"])["best"], "b")
+
+    def test_verify_skips_the_judge_when_nothing_may_be_sent_and_caps_unjudged_hits(self):
+        cfg = config.load(self.repo)  # confidential may go nowhere
+        inner = Recorder()
+        hits = [{"id": str(i), "source": "rag", "scope": "company", "text": f"doc {i}",
+                 "meta": {"classification": "confidential"}} for i in range(5)]
+        with mock.patch.object(judge_mod, "get", return_value=judge_mod.Guarded(inner, cfg, "anthropic")):
+            out = ksearch.verify(cfg, "q", hits)
+        self.assertEqual(inner.sent, [])
+        self.assertEqual(len(out), ksearch.NO_JUDGE_CAP)
 
     def test_verify_keeps_chunks_the_judge_may_not_receive_on_this_machine(self):
         base = config.load(self.repo)
@@ -201,6 +222,37 @@ class TrustedClassificationTest(TempRepoCase):
         self.assertEqual(empty["withheld"], "unclassified")
         self.assertEqual(unknown["withheld"], "unclassified")
 
+    def test_repo_doc_symlinked_into_the_company_kb_gets_the_company_floor(self):
+        company = scopes.scope_dir("company")
+        company.mkdir(parents=True)
+        (company / "plan.md").write_text("# Plan\nAcquisition margin target 40 percent.\n")
+        (self.repo / "docs").mkdir()
+        (self.repo / "docs" / "notes.md").symlink_to(company / "plan.md")
+        cfg = _with(config.load(self.repo), company="confidential")
+        kept, withheld = ksearch.search_guarded(self.repo, cfg, "acquisition margin target", ["project"],
+                                                engine="builtin")
+        self.assertNotIn("40 percent", json.dumps(kept))
+        self.assertTrue(withheld)
+
+    def test_repo_doc_symlinked_outside_any_scope_is_withheld(self):
+        outside = self.tmp / "private-notes.md"
+        outside.write_text("# Notes\nPersonal salary figures.\n")
+        (self.repo / "docs").mkdir()
+        (self.repo / "docs" / "notes.md").symlink_to(outside)
+        kept, withheld = ksearch.search_guarded(self.repo, config.load(self.repo), "salary figures", ["project"],
+                                                engine="builtin")
+        self.assertEqual(kept, [])
+        self.assertTrue(withheld)
+
+    def test_project_settings_cannot_reach_outside_the_repo(self):
+        outside = self.tmp / "outside"
+        outside.mkdir()
+        (outside / "secret.md").write_text("# Secret\n- Controllers stay thin.\n")
+        self.write(".harness/harness.toml",
+                   f'invariants_file = "../outside/secret.md"\n[knowledge]\ndocs = ["../outside", "{outside}"]\n')
+        self.assertEqual(scopes.project_sources(self.repo, config.load(self.repo)), [])
+        self.assertNotIn("Controllers stay thin", context.l0(self.repo))
+
     def test_stale_index_rows_are_skipped(self):
         rows = [{"filePath": str(self.tmp / "moved.md"), "text": "restricted margin", "score": 0.9}]
         self.assertEqual(ksearch._rows_to_hits(rows, 5), [])
@@ -213,6 +265,14 @@ class PlaceholderTest(TempRepoCase):
              "meta": {"classification": "secret"}}])
         self.assertNotIn("acme", json.dumps(out))
         self.assertIn("acme-merger-plan", (self.repo / ".harness/context/log.jsonl").read_text())  # user can look it up
+
+    def test_placeholder_handles_cannot_confirm_a_guessed_name(self):
+        item = {"id": "rag:acme-merger-plan#0", "source": "rag", "scope": "company", "full": "x",
+                "meta": {"classification": "secret"}}
+        cfg = config.load(self.repo)
+        [first] = egress.guard(self.repo, cfg, [item])
+        [second] = egress.guard(self.repo, cfg, [item])
+        self.assertNotEqual(first["id"], second["id"])
 
     def test_guarding_twice_keeps_the_class_and_logs_once(self):
         cfg = {**config.load(self.repo), "egress": {"internal": [], "secret": []}}

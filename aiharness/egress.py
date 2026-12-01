@@ -10,10 +10,11 @@ the user without seeing its name; the local, content-free log keeps the real id 
 """
 from __future__ import annotations
 
+import secrets
 from pathlib import Path
 
 from .knowledge.redact import redact, sensitive_fields
-from .util import append_jsonl, now_iso, sha256_text
+from .util import append_jsonl, now_iso
 
 TEXT_FIELDS = ("title", "summary", "full", "text")
 UNCLASSIFIED = "unclassified"
@@ -27,9 +28,9 @@ def classes(cfg: dict, item: dict) -> list[str]:
     """The document's own class first (the more telling label), then the trusted floor."""
     meta = item.get("meta") or {}
     own = [str(meta["classification"]).strip() or UNCLASSIFIED] if "classification" in meta else []
-    key = item.get("scope") if item.get("source") == "rag" else item.get("source", "default")
-    floor = cfg.get("knowledge", {}).get("classification", {}).get(key)
-    return own + [str(floor or UNCLASSIFIED)]
+    keys = (item.get("scopes") or [item.get("scope")]) if item.get("source") == "rag" else [item.get("source", "default")]
+    floors = cfg.get("knowledge", {}).get("classification", {})
+    return own + [str(floors.get(k) or UNCLASSIFIED) for k in keys]
 
 
 def allowed(cfg: dict, cls: str, to: str) -> bool:
@@ -58,7 +59,7 @@ def guard(repo: Path, cfg: dict, items: list[dict], to: str | None = None) -> li
         if cls is None:
             out.append({**item, **{k: redact(item[k], fields) for k in TEXT_FIELDS if isinstance(item.get(k), str)}})
             continue
-        handle = f"withheld:{sha256_text(str(item.get('id')))[:10]}"
+        handle = f"withheld:{secrets.token_hex(5)}"  # random: a guessed source name cannot be confirmed
         append_jsonl(repo / ".harness" / "context" / "log.jsonl",
                      {"at": now_iso(), "kind": "withheld", "handle": handle, "id": item.get("id"),
                       "source": item.get("source"), "classification": cls, "provider": to})

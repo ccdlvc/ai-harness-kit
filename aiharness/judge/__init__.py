@@ -7,14 +7,10 @@ from __future__ import annotations
 
 import os
 import urllib.error
-import urllib.parse
-import urllib.request
 from typing import Protocol
 
 from .. import egress
 from . import kev, llm, none
-
-LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 
 
 class Judge(Protocol):
@@ -28,7 +24,7 @@ class Judge(Protocol):
 
 def _kev_alive(url: str) -> bool:
     try:
-        urllib.request.urlopen(f"{url.rstrip('/')}/v1/systemone", timeout=1)
+        kev.open_url(f"{url.rstrip('/')}/v1/systemone", timeout=1)
         return True
     except urllib.error.HTTPError:
         return True  # 405 Method Not Allowed on GET means the server is up
@@ -37,7 +33,7 @@ def _kev_alive(url: str) -> bool:
 
 
 class Guarded:
-    """A judge whose endpoint is off this machine is an egress (design §11.1): every string is redacted, and
+    """A judge that may send text off this machine is an egress (design §11.1): every string is redacted, and
     free text whose class may not reach the judge's provider raises JudgeUnavailable, so callers fall back
     to asking the user. Callers holding classified items (RAG chunks, experience) check `egress.denied`
     against `provider` before sending them."""
@@ -73,8 +69,11 @@ class Guarded:
 
 
 def _guarded(judge: Judge, cfg: dict, bcfg: dict) -> Judge:
-    host = urllib.parse.urlparse(judge.url).hostname or ""
-    return judge if host in LOOPBACK else Guarded(judge, cfg, bcfg.get("provider", judge.name))
+    """Only a kev on loopback counts as local (it connects directly, never through a proxy). An llm judge is
+    always guarded: a loopback URL may be a gateway or tunnel that forwards anywhere."""
+    if judge.name == "kev" and kev.is_loopback(judge.url):
+        return judge
+    return Guarded(judge, cfg, bcfg.get("provider", judge.name))
 
 
 def get(cfg: dict) -> Judge:

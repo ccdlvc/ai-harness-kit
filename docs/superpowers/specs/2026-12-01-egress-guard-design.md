@@ -63,6 +63,19 @@ The first version left gaps, now closed:
   already withheld are not guarded again; `l0` classifies the invariants; empty or unknown classes and
   unknown scopes fail closed; RAG index rows whose file is gone are skipped.
 
+Second review round:
+
+- Scopes come from the file's real location (symlinks resolved) against every trusted base, not from the
+  requested scope list: the project scope is the repository itself, other scopes are harness-home
+  directories, and a file inside several gets every floor. A repo doc symlinked into the company KB gets
+  the company floor; one symlinked outside every base is withheld.
+- `knowledge.docs` and `invariants_file` (untrusted project keys) are ignored when they resolve outside the
+  repository.
+- Every `llm` judge is guarded (a loopback URL may be a gateway or tunnel); only a loopback `kev` is local,
+  and it connects without any HTTP proxy.
+- `verify` skips the judge call when nothing may be sent and keeps at most three unjudged hits; placeholder
+  ids are random, so a guessed source name cannot be confirmed.
+
 ## Out of scope
 
 - Ledger and log redaction (already done).

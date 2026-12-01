@@ -89,16 +89,9 @@ def _rows_to_hits(rows: list, top: int) -> list[dict]:
     return hits
 
 
-def _dir_scope(path: str, pairs: list[tuple[str, Path]]) -> str:
-    p = Path(path)
-    for scope, base in pairs:
-        if any(c.is_relative_to(b) for c in (p, p.resolve()) for b in (base, base.resolve())):
-            return scope
-    return "unknown"
-
-
-def _annotate(hit: dict, cfg: dict, scope: str) -> dict:
+def _annotate(hit: dict, cfg: dict, found: list[str]) -> dict:
     meta = hit.get("meta", {})
+    scope = found[0] if found else "unknown"
     fresh = cfg.get("knowledge", {}).get("freshness_days", {}).get(scope)
     synced = meta.get("last_synced_at")
     stale = False
@@ -106,20 +99,19 @@ def _annotate(hit: dict, cfg: dict, scope: str) -> dict:
         day = synced if isinstance(synced, _dt.date) else _dt.date.fromisoformat(str(synced)[:10])
         stale = (_dt.date.today() - day).days > fresh
     hid = meta.get("id") or f"{Path(hit['path']).stem}#{hit.get('chunk', 0)}"
-    return {**hit, "id": hid, "scope": scope, "stale_source": stale,
+    return {**hit, "id": hid, "scope": scope, "scopes": found, "stale_source": stale,
             "unverified_source": meta.get("authority") == "proposed",
             "ref": f"{hit['path']}#{hit.get('chunk', 0)}", "digest": sha256_text(hit["text"])[:12]}
 
 
 def search(repo: Path, cfg: dict, query: str, scope_list: list[str], top: int = 8,
            engine: str = "auto") -> list[dict]:
-    pairs = [(scope, d) for scope in scope_list for d in scopes.dirs_for([scope], repo, cfg)]
-    dirs = [d for _, d in pairs]
+    dirs = scopes.dirs_for(scope_list, repo, cfg)
     hits = None if engine == "builtin" else _rag_cli(query, dirs, top * 2, cfg)
     if hits is None:
         hits = _builtin(query, dirs, top * 2)
     kept = [h for h in hits if h.get("meta", {}).get("status", "active") not in DROP_STATUS]
-    return [_annotate(h, cfg, _dir_scope(h["path"], pairs)) for h in kept][:top]
+    return [_annotate(h, cfg, scopes.trusted_scopes(h["path"], repo)) for h in kept][:top]
 
 
 def search_guarded(repo: Path, cfg: dict, query: str, scope_list: list[str], top: int = 8,
@@ -137,15 +129,17 @@ def verify(cfg: dict, task: str, hits: list[dict], use_judge: bool = True) -> li
     sendable = [to is None or egress.denied(cfg, h, to) is None for h in hits]
     texts = [h["text"] for h, ok in zip(hits, sendable) if ok]
     try:
-        result = judge.verify(task, texts)
+        result = judge.verify(task, texts) if texts else {"backend": "none", "results": []}
     except (JudgeUnavailable, KeyError, ValueError):
         result = judge_mod.none.NoneJudge().verify(task, texts)
     judged = iter(result["results"])
-    out = []
+    out, unjudged = [], 0
     for hit, ok in zip(hits, sendable):
         res = next(judged) if ok else {"verdict": "unverified", "relevance": None}  # kept here, unjudged
+        if res["verdict"] == "unverified":
+            unjudged += 1
+            if unjudged > NO_JUDGE_CAP:  # whatever no judge looked at: at most three
+                continue
         if res["verdict"] in ("keep", "unverified"):
             out.append({**hit, "verdict": res["verdict"], "relevance": res.get("relevance")})
-    if result["backend"] == "none":
-        out = out[:NO_JUDGE_CAP]
     return out

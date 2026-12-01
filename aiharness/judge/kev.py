@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import urllib.error
+import urllib.parse
 import urllib.request
 
 CONTROL = "Boilerplate text about installing dependencies and opening the project in an editor."
@@ -13,8 +14,22 @@ GATE_CRITERIA = {
 }
 
 
+LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+_DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 class JudgeUnavailable(Exception):
     pass
+
+
+def is_loopback(url: str) -> bool:
+    return (urllib.parse.urlparse(url).hostname or "") in LOOPBACK
+
+
+def open_url(req: urllib.request.Request | str, timeout: float):
+    """Loopback requests never use an HTTP proxy: a proxy would turn a local judge into an egress."""
+    url = req.full_url if isinstance(req, urllib.request.Request) else req
+    return (_DIRECT.open if is_loopback(url) else urllib.request.urlopen)(req, timeout=timeout)
 
 
 def band(p: float, t: dict) -> str:
@@ -41,7 +56,7 @@ class KevJudge:
         req = urllib.request.Request(f"{self.url}/v1/{endpoint}", data=body,
                                      headers={"Content-Type": "application/json"})
         try:
-            return json.loads(urllib.request.urlopen(req, timeout=self.timeout).read())
+            return json.loads(open_url(req, self.timeout).read())
         except (urllib.error.URLError, OSError, ValueError) as exc:
             raise JudgeUnavailable(f"kev at {self.url}: {exc}") from exc
 

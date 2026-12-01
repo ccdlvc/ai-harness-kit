@@ -56,10 +56,16 @@ def _log(repo: Path, **entry) -> None:
     append_jsonl(_store(repo) / "log.jsonl", {"at": now_iso(), **entry})
 
 
+def _invariants(repo: Path, cfg: dict) -> Path | None:
+    """`invariants_file` comes from the untrusted project config: only a file inside the repo is read."""
+    inv = repo / cfg.get("invariants_file", ".harness/invariants.md")
+    return inv if inv.is_file() and inv.resolve().is_relative_to(repo.resolve()) else None
+
+
 def _rules(repo: Path, cfg: dict) -> list[dict]:
     items = []
-    inv = repo / cfg.get("invariants_file", ".harness/invariants.md")
-    if inv.is_file():
+    inv = _invariants(repo, cfg)
+    if inv:
         text = inv.read_text()
         first = next((l.strip("-# ") for l in text.splitlines() if l.strip("-# ").strip()), "invariants")
         items.append({"id": "rules:invariants", "source": "rules", "title": "Project invariants",
@@ -70,7 +76,8 @@ def _rules(repo: Path, cfg: dict) -> list[dict]:
 def _rag(repo: Path, cfg: dict, query: str, scopes: list[str], n: int, light: bool = False) -> list[dict]:
     kept, withheld = ksearch.search_guarded(repo, cfg, query, scopes, top=n, engine="builtin" if light else "auto")
     hits = ksearch.verify(cfg, query, kept, use_judge=not light)
-    items = [{"id": f"rag:{h['id']}", "source": "rag", "scope": h["scope"], "title": h.get("title", ""),
+    items = [{"id": f"rag:{h['id']}", "source": "rag", "scope": h["scope"], "scopes": h["scopes"],
+              "title": h.get("title", ""),
               "meta": h.get("meta", {}),
               "summary": " ".join(h["text"].split())[:160], "score": h.get("relevance") or h.get("score", 0),
               "full": h["text"], "ref": h["ref"], "note": "unverified" if h["verdict"] == "unverified" else ""}
@@ -163,8 +170,8 @@ def l0(repo: Path) -> str:
     cfg = config.load(repo)
     limit = cfg.get("context", {}).get("l0_max_tokens", 1500) * 4
     parts = ["## Harness"]
-    inv = repo / cfg.get("invariants_file", ".harness/invariants.md")
-    if inv.is_file():
+    inv = _invariants(repo, cfg)
+    if inv:
         [rules] = egress.guard(repo, cfg, [{"id": "rules:invariants", "source": "rules",
                                             "full": "\n".join(inv.read_text().splitlines()[:12])}])
         parts.append("Invariants:\n" + (rules["title"] if rules.get("withheld") else rules["full"]))

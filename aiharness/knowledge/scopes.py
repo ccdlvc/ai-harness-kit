@@ -19,9 +19,23 @@ def scope_dir(scope: str, name: str | None = None) -> Path:
     return base / name if name else base
 
 
+def _inside(repo: Path, d: Path) -> bool:
+    return d.is_dir() and d.resolve().is_relative_to(repo.resolve())
+
+
 def project_sources(repo: Path, cfg: dict) -> list[Path]:
+    """`knowledge.docs` comes from the untrusted project config: entries resolving outside the repo are ignored."""
     docs = cfg.get("knowledge", {}).get("docs", ["docs/"])
-    return [repo / d for d in docs if (repo / d).is_dir()]
+    return [repo / d for d in docs if _inside(repo, repo / d)]
+
+
+def trusted_scopes(path: str, repo: Path) -> list[str]:
+    """Scopes whose base really holds the file (symlinks resolved), so a document cannot choose its own floor:
+    the project scope is the repository itself, the others are directories under the harness home. A file can
+    sit in several (a KB nested in another); every floor then applies. Empty means unknown: withheld."""
+    real = Path(path).resolve()
+    found = [s for s in SCOPES if s != "project" and real.is_relative_to(scope_dir(s).resolve())]
+    return found + (["project"] if real.is_relative_to(repo.resolve()) else [])
 
 
 def link_project(repo: Path, cfg: dict) -> list[Path]:
@@ -45,7 +59,7 @@ def dirs_for(scopes: list[str], repo: Path, cfg: dict) -> list[Path]:
         if scope == "project":
             out.extend(project_sources(repo, cfg))
             exp = repo / "docs" / "experience"
-            if exp.is_dir() and exp not in out:
+            if _inside(repo, exp) and exp not in out:
                 out.append(exp)
         elif scope in ("company", "cross") and org != "none":
             out.append(scope_dir(scope, org))

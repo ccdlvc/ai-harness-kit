@@ -676,12 +676,15 @@ read-only by default; secrets are filtered before any context leaves the machine
 Every exit point (context pack, expand, session-start digest, MCP search and recall, CLI search and
 recall) goes through one guard (`aiharness/egress.py`). An item's classes are the trusted floor for its
 scope or source (`knowledge.classification`, from kit, stack, org pack or user config only) plus the
-document's own `classification`, which can raise the floor but never lower it; the scope is the directory
-the file was found in, not a front-matter claim. Unknown or empty classes are withheld. A withheld item
-appears as a `[withheld: <class>]` placeholder with an opaque id, so the agent can ask the user; the local
-log keeps the real id. A judge whose endpoint is not loopback is an egress too: `judge.get()` wraps it so
-every string is redacted and checked against the judge's own `provider` in `[egress]`, and classified
-items it may not receive stay on this machine unjudged.
+document's own `classification`, which can raise the floor but never lower it. Scopes come from where
+the file really lives (symlinks resolved): the project scope is the repository itself, the others are
+directories under the harness home, and a file in several gets every floor. `knowledge.docs` and
+`invariants_file` come from the untrusted project config, so paths outside the repository are ignored.
+Unknown or empty classes are withheld. A withheld item appears as a `[withheld: <class>]` placeholder with
+a random id, so the agent can ask the user; the local log keeps the real id. A judge is an egress too:
+`judge.get()` wraps every `llm` judge (a loopback URL may be a gateway) and any non-loopback `kev`, so
+every string is redacted and checked against the judge's own `provider` in `[egress]`; classified items it
+may not receive stay on this machine unjudged. A loopback `kev` connects directly, never through a proxy.
 
 ## 12. Logical modules and runtime
 
