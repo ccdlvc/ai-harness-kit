@@ -59,6 +59,24 @@ result keeps per-rule counts (fires, suppressed) that `report` reads.
   `ahk guardrail adopt|retire`.
 - The feedback digest points guardrail candidates at `ahk guardrail new <id> --from <pid>`.
 
+## Addendum after code review
+
+- Only `<id>.toml` files whose name does not start with `_` and whose `id` matches the file name are active;
+  others are reported as broken. A broken file fails the suite without hiding the other rules' results.
+- Baselines live in a sidecar `<id>.baseline` (one fingerprint per line); fingerprints carry an occurrence
+  index, so baselining one line never accepts later copies of it. `adopt` refuses to replace an active rule or
+  adopt a draft whose id differs.
+- Suppression needs the exact id (`harness-ignore: <id>` not followed by more id characters).
+- The gate also covers `python -m aiharness guardrail adopt|retire` and any Bash command touching
+  `.harness/guardrails/` outside `_proposed/`; protected paths cover rules and baselines. Bash remains the
+  weakest boundary: a determined agent can still script around a regex gate.
+- Lines are split on `\n` only; each line given to the regex is capped at 4000 characters; files larger than
+  5 MB are scanned up to that point and logged. Python's `re` has no timeout: a catastrophic pattern can
+  still hang verify (rules are human-adopted; known limit).
+- `report` uses the latest run's suppression count; command rules are killed as a process group on timeout;
+  text values are written as escaped TOML strings; `new --from` an unknown proposal fails; `check` exits 1 on
+  blocked rules too.
+
 ## Out of scope
 
 Built-in ast-grep / Semgrep engines (use `engine = "command"`), generating rules automatically, the task

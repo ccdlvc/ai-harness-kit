@@ -1,8 +1,11 @@
+import contextlib
+import io
 import json
+import os
 import unittest
 
 from helpers import TempRepoCase
-from aiharness import feature, guardrails, hooks, verify
+from aiharness import cli, feature, guardrails, hooks, verify
 
 RULE = """id = "no-field-injection"
 description = "Constructor injection only"
@@ -60,6 +63,69 @@ class RuleTest(GuardrailCase):
             self.assertEqual(result["outcome"], expect, command)
 
 
+class HardeningTest(GuardrailCase):
+    def test_only_named_rule_files_are_active(self):
+        self.activate(rid="_sneaky")
+        self.activate(RULE.replace('id = "no-field-injection"', 'id = "other"'), rid="mismatch")
+        self.assertEqual(guardrails.active(self.repo), [])
+        self.assertTrue(guardrails.broken(self.repo))      # the mismatch is reported, not silently run
+
+    def test_suppression_needs_the_exact_id(self):
+        rule = guardrails.load_rule(self.activate(RULE.replace("no-field-injection", "a"), rid="a"))
+        self.write("src/main/java/X.java", "@Autowired private R r; // harness-ignore: ab\n")
+        self.assertEqual(len(guardrails.scan(self.repo, rule)["violations"]), 1)
+
+    def test_baseline_counts_identical_lines(self):
+        self.write("src/main/java/X.java", "@Autowired private R r;\n")
+        self.draft()
+        guardrails.adopt(self.repo, "no-field-injection", baseline=True)
+        self.write("src/main/java/X.java", "@Autowired private R r;\n@Autowired private R r;\n")
+        [result] = guardrails.check(self.repo, "no-field-injection")
+        self.assertEqual([v["line"] for v in result["violations"]], [2])
+
+    def test_line_numbers_ignore_form_feeds(self):
+        rule = guardrails.load_rule(self.activate())
+        self.write("src/main/java/X.java", "a\x0cb\n@Autowired private R r;\n")
+        self.assertEqual(guardrails.scan(self.repo, rule)["violations"][0]["line"], 2)
+
+    def test_adopt_never_replaces_an_active_rule_and_ids_must_match(self):
+        self.activate()
+        self.draft()
+        with self.assertRaises(guardrails.GuardrailError):
+            guardrails.adopt(self.repo, "no-field-injection")
+        self.draft(RULE.replace('id = "no-field-injection"', 'id = "x"'), rid="y")
+        with self.assertRaises(guardrails.GuardrailError):
+            guardrails.adopt(self.repo, "y")
+
+    def test_text_values_are_escaped_and_missing_proposals_fail(self):
+        self.activate()
+        retired = guardrails.retire(self.repo, "no-field-injection", 'path C:\\x "quoted"\nnext line')
+        import tomllib
+        self.assertIn("next line", tomllib.loads(retired.read_text())["retired_reason"])
+        with self.assertRaises(guardrails.GuardrailError):
+            guardrails.new(self.repo, "z", source="fb-missing")
+
+    def test_a_broken_rule_does_not_hide_the_others(self):
+        self.activate()
+        (self.repo / ".harness/guardrails/bad.toml").write_text("id = [\n")
+        self.write("src/main/java/X.java", "@Autowired private R r;\n")
+        run = self.tmp / "run"
+        run.mkdir()
+        suite = guardrails.run_suite(self.repo, run)
+        self.assertEqual(suite["outcome"], "fail")
+        self.assertEqual(suite["rules"]["no-field-injection"]["fires"], 1)
+
+    def test_cli_check_fails_on_blocked_rules(self):
+        self.activate('id = "arch"\ndescription = "x"\nengine = "command"\ncommand = "exit 3"\n', rid="arch")
+        cwd = os.getcwd()
+        os.chdir(self.repo)
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(cli.main(["guardrail", "check"]), 1)
+        finally:
+            os.chdir(cwd)
+
+
 class VerifyTest(GuardrailCase):
     def test_verify_runs_active_guardrails_with_counts(self):
         feature.init_feature(self.repo, "PROJ-1")
@@ -109,10 +175,11 @@ class LifecycleTest(GuardrailCase):
         for i in range(12):
             run = self.repo / ".harness/verify" / f"{i + 1:03d}"
             run.mkdir(parents=True)
-            rules = {"no-field-injection": {"fires": 0, "suppressed": 0}, "noisy": {"fires": 1, "suppressed": 1}}
+            rules = {"no-field-injection": {"fires": 0, "suppressed": 0}, "noisy": {"fires": 1, "suppressed": 3}}
             (run / "result.json").write_text(json.dumps({"outcome": "pass", "suites": [
                 {"name": "guardrails", "outcome": "pass", "rules": rules}]}))
         flags = {r["id"]: r["flag"] for r in guardrails.report(self.repo)}
+        self.assertEqual(guardrails.report(self.repo)[1]["suppressed"], 3)   # the latest run, not 12 runs × 3
         self.assertIn("never fired", flags["no-field-injection"])
         self.assertIn("suppressed", flags["noisy"])
         self.assertTrue(noisy.exists())
@@ -127,8 +194,11 @@ class WiringTest(GuardrailCase):
         edit = lambda rel: self._decision({"tool_name": "Edit", "tool_input": {"file_path": str(self.repo / rel)}})
         self.assertEqual(edit(".harness/guardrails/no-field-injection.toml"), "deny")
         self.assertIsNone(edit(".harness/guardrails/_proposed/no-field-injection.toml"))
-        bash = {"tool_name": "Bash", "tool_input": {"command": "ahk guardrail adopt no-field-injection --baseline"}}
-        self.assertEqual(self._decision(bash), "ask")
+        for command in ("ahk guardrail adopt no-field-injection --baseline",
+                        "python -m aiharness guardrail retire x --reason y",
+                        "mv .harness/guardrails/_proposed/x.toml .harness/guardrails/x.toml",
+                        "rm .harness/guardrails/no-field-injection.toml"):
+            self.assertEqual(self._decision({"tool_name": "Bash", "tool_input": {"command": command}}), "ask", command)
 
 
 if __name__ == "__main__":

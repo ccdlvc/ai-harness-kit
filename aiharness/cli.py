@@ -405,13 +405,15 @@ def dispatch(a, repo) -> int:
                 print(f"{r['id']}: {r['runs']} runs, {r['fires']} fires, {r['suppressed']} suppressed {('— ' + r['flag']) if r['flag'] else ''}")
         else:
             results = guardrails.check(repo, a.id)
+            for bad in guardrails.broken(repo):
+                print(f"broken rule file: {bad}")
             for r in results:
                 print(f"{r['id']}: {r['outcome']}")
                 for line in r["fixtures"] + [f"  {v['path']}:{v['line']}: {v['excerpt']}" for v in r["violations"]]:
                     print(f"  {line.strip()}")
                 if r["blocked"]:
                     print(f"  blocked: {r['blocked']}")
-            return 1 if any(r["outcome"] == "fail" for r in results) else 0
+            return 1 if guardrails.broken(repo) or any(r["outcome"] != "pass" for r in results) else 0
     elif a.cmd == "review":
         fid = _fid(repo, a.id)
         if a.action == "decide":
