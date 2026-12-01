@@ -173,11 +173,12 @@ def cmd_feedback(a, repo):
 
 def cmd_verify(a, repo):
     fid = a.id or feature.active(repo)
-    res = verify.run(repo, fid, only=a.suite)
+    res = verify.run(repo, fid, only=a.suite,
+                     on_start=lambda s: print(f"▶ {s['name']}: {s['command']}  (log: {s['log']})", flush=True))
     for s in res["suites"]:
         print(f"{s['outcome']:<8} {s['name']:<24} {s['seconds']}s  {res['dir']}/{s['log']}")
-    print(f"outcome: {res['outcome']}")
-    return {"pass": 0, "fail": 1, "blocked": 2}[res["outcome"]]
+    print(f"outcome: {res['outcome']}" + ("  (interrupted: the suite tree was stopped)" if res.get("interrupted") else ""))
+    return 130 if res.get("interrupted") else {"pass": 0, "fail": 1, "blocked": 2}[res["outcome"]]
 
 
 def cmd_install(a, repo):

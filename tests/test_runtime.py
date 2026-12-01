@@ -34,6 +34,52 @@ class VerifyTest(TempRepoCase):
         self.assertTrue(cands)
 
 
+class VerifyProgressTest(TempRepoCase):
+    def test_log_is_written_while_the_suite_runs(self):
+        import threading
+        import time
+        feature.init_feature(self.repo, "PROJ-1")
+        self.write(".harness/harness.toml", '[verify]\nsuites = ["slow"]\n[verify.commands]\nslow = "echo first; sleep 2; echo second"\n')
+        started = []
+        worker = threading.Thread(target=lambda: verify.run(self.repo, "PROJ-1", on_start=started.append))
+        worker.start()
+        time.sleep(1.0)
+        log = feature.feature_dir(self.repo, "PROJ-1") / "verify" / "001" / "slow.log"
+        body = lambda: log.read_text().split("\n", 1)[1]   # skip the "$ command" header line
+        try:
+            self.assertIn("first", body())                 # visible before the suite ends
+            self.assertNotIn("second", body())
+        finally:
+            worker.join()
+        self.assertIn("second", body())
+        self.assertEqual(started[0]["name"], "slow")
+
+    def test_interrupt_kills_the_suite_and_records_a_blocked_run(self):
+        import signal
+        import time
+        feature.init_feature(self.repo, "PROJ-1")
+        pidfile = self.tmp / "child.pid"
+        self.write(".harness/harness.toml", '[verify]\nsuites = ["slow"]\n[verify.commands]\n'
+                   f'slow = "sh -c \'echo $$ > {pidfile}; sleep 30\'"\n')
+        env = {**os.environ, "PYTHONPATH": str(KIT)}
+        proc = subprocess.Popen([sys.executable, "-m", "aiharness", "verify", "PROJ-1"], cwd=self.repo, env=env,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        for _ in range(50):
+            if pidfile.exists() and pidfile.read_text().strip():
+                break
+            time.sleep(0.1)
+        proc.send_signal(signal.SIGTERM)
+        out, _ = proc.communicate(timeout=20)
+        child = int(pidfile.read_text())
+        time.sleep(0.3)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(child, 0)                           # the whole suite tree is gone, no orphan
+        result = json.loads((feature.feature_dir(self.repo, "PROJ-1") / "verify" / "001" / "result.json").read_text())
+        self.assertEqual(result["outcome"], "blocked")
+        self.assertTrue(result["interrupted"])
+        self.assertIn("slow", out)                      # progress line was printed
+
+
 class InitRenderTest(TempRepoCase):
     def test_detect_propose_accept_render_idempotent(self):
         self.write("build.gradle", "plugins {}\n")

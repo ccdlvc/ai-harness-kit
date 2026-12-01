@@ -9,6 +9,7 @@ import os
 import re
 import signal
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -63,47 +64,97 @@ def _run_dir(base: Path) -> Path:
             continue
 
 
-def _execute(command: str, cwd: Path, env: dict, timeout: int) -> tuple[str, int]:
-    proc = subprocess.Popen(command, shell=True, cwd=cwd, env=env, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, text=True, errors="replace", start_new_session=True)
+class Interrupted(Exception):
+    """SIGTERM / Ctrl-C during a run: the suite tree is killed and the run is recorded as blocked."""
+
+
+_current: dict = {}
+TAIL_BYTES = 65536
+
+
+def _kill_tree(proc: subprocess.Popen) -> None:
     try:
-        out, _ = proc.communicate(timeout=timeout)
-        return out or "", proc.returncode
-    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, signal.SIGKILL)  # kill the whole tree, not just the shell
+    except OSError:
+        pass
+
+
+def _tail(path: Path) -> str:
+    with path.open("rb") as handle:
+        handle.seek(max(0, path.stat().st_size - TAIL_BYTES))
+        return handle.read().decode("utf-8", "replace")
+
+
+def _execute(command: str, cwd: Path, env: dict, timeout: int, log: Path) -> tuple[str, int]:
+    """Stream output into `log` while the suite runs; return the tail (for classification) and the exit code."""
+    with log.open("w") as handle:
+        handle.write(f"$ {command}\n")
+        handle.flush()
+        proc = subprocess.Popen(command, shell=True, cwd=cwd, env=env, stdout=handle, stderr=subprocess.STDOUT,
+                                start_new_session=True)
+        _current["proc"] = proc
         try:
-            os.killpg(proc.pid, signal.SIGKILL)  # kill the whole tree, not just the shell
-        except OSError:
-            pass
-        out, _ = proc.communicate()
-        return f"{out or ''}\ntimeout after {timeout}s", 124
+            rc = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _kill_tree(proc)
+            proc.wait()
+            handle.write(f"\ntimeout after {timeout}s\n")
+            rc = 124
+        except BaseException:
+            _kill_tree(proc)
+            proc.wait()
+            handle.write("\ninterrupted\n")
+            raise
+        finally:
+            _current.pop("proc", None)
+    return _tail(log), rc
 
 
-def run(repo: Path, fid: str | None = None, only: list[str] | None = None, timeout: int = 3600) -> dict:
+def _on_sigterm(signum, frame):
+    raise Interrupted()
+
+
+def run(repo: Path, fid: str | None = None, only: list[str] | None = None, timeout: int = 3600,
+        on_start=None) -> dict:
     cfg = config.load(repo)
     vcfg = cfg.get("verify", {})
     base = (feature.feature_dir(repo, fid) if fid else repo / ".harness") / "verify"
     previous = runs(base)
     rundir = _run_dir(base)
-    started, results = time.time(), []
-    for suite in expand(cfg):
-        if only and suite["name"].split(":")[0] not in only and suite["name"] not in only:
-            continue
-        log = rundir / f"{suite['name'].replace(':', '_')}.log"
-        if not suite["command"]:
-            log.write_text(f"no command configured for suite {suite['name']}\n")
-            results.append({"name": suite["name"], "outcome": "blocked", "rc": None, "log": log.name, "seconds": 0})
-            continue
-        t0 = time.time()
-        output, rc = _execute(suite["command"], repo, {**os.environ, **suite["env"]}, timeout)
-        log.write_text(f"$ {suite['command']}\n{output}")
-        results.append({"name": suite["name"], "outcome": _classify(rc, output, vcfg), "rc": rc,
-                        "log": log.name, "seconds": round(time.time() - t0, 1)})
+    started, results, interrupted = time.time(), [], False
+    main = threading.current_thread() is threading.main_thread()
+    previous_handler = signal.signal(signal.SIGTERM, _on_sigterm) if main else None
+    try:
+        for suite in expand(cfg):
+            if only and suite["name"].split(":")[0] not in only and suite["name"] not in only:
+                continue
+            log = rundir / f"{suite['name'].replace(':', '_')}.log"
+            if not suite["command"]:
+                log.write_text(f"no command configured for suite {suite['name']}\n")
+                results.append({"name": suite["name"], "outcome": "blocked", "rc": None, "log": log.name, "seconds": 0})
+                continue
+            if on_start:
+                on_start({"name": suite["name"], "command": suite["command"], "log": str(log)})
+            t0 = time.time()
+            try:
+                output, rc = _execute(suite["command"], repo, {**os.environ, **suite["env"]}, timeout, log)
+            except (Interrupted, KeyboardInterrupt):
+                interrupted = True
+                results.append({"name": suite["name"], "outcome": "blocked", "rc": None, "log": log.name,
+                                "seconds": round(time.time() - t0, 1), "interrupted": True})
+                break
+            results.append({"name": suite["name"], "outcome": _classify(rc, output, vcfg), "rc": rc,
+                            "log": log.name, "seconds": round(time.time() - t0, 1)})
+    finally:
+        if main:
+            signal.signal(signal.SIGTERM, previous_handler)
     outcomes = {r["outcome"] for r in results}
     outcome = "fail" if "fail" in outcomes else ("blocked" if "blocked" in outcomes or not results else "pass")
     result = {"outcome": outcome, "suites": results, "started": now_iso(),
               "seconds": round(time.time() - started, 1), "head": git(repo, "rev-parse", "HEAD"),
               "dirty": bool(git(repo, "status", "--porcelain")), "profile": cfg.get("profile"),
-              "partial": bool(only), "worktree": worktree_digest(repo)}
+              "partial": bool(only) or interrupted, "interrupted": interrupted,
+              "worktree": worktree_digest(repo)}
     write_json(rundir / "result.json", result)
     events.emit(repo, f"verify_{outcome if outcome != 'fail' else 'failed'}", feature=fid,
                 suites=[r["name"] for r in results if r["outcome"] != "pass"])
