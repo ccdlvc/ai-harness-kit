@@ -11,7 +11,7 @@ import tomllib
 from pathlib import Path
 
 from . import (config, context, doctor, egress, evals, experience, feature, feedback, hooks, init, install,
-               intake, mcp_server, notify, plan, review, stack, verify)
+               guardrails, intake, mcp_server, notify, plan, review, stack, verify)
 from . import judge as judge_mod
 from .judge import ledger
 from .knowledge.redact import sensitive_fields
@@ -19,6 +19,7 @@ from .knowledge import harvest, publish, scopes, search as ksearch
 from .util import harness_home, load_toml, repo_root, safe_id
 
 KNOWN_ERRORS = (feature.FeatureError, intake.IntakeError, config.ConfigError, experience.ExperienceError,
+                guardrails.GuardrailError,
                 init.InitError, install.InstallError, publish.PublishError, KeyError, ValueError, FileNotFoundError,
                 subprocess.CalledProcessError, tomllib.TOMLDecodeError, stack.StackError)
 
@@ -319,6 +320,9 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("notify"); s.add_argument("action", choices=["flush", "test"])
     s = sub.add_parser("eval"); s.add_argument("action", choices=["report", "run", "baseline"])
     s = sub.add_parser("judge"); s.add_argument("action", choices=["gate", "rank"]); s.add_argument("args", nargs="+")
+    s = sub.add_parser("guardrail"); s.add_argument("action", choices=["check", "new", "adopt", "retire", "report"])
+    s.add_argument("id", nargs="?"); s.add_argument("--from", dest="source"); s.add_argument("--baseline", action="store_true")
+    s.add_argument("--reason", default="")
     s = sub.add_parser("review"); s.add_argument("action", choices=["status", "decide"]); s.add_argument("id", nargs="?")
     s.add_argument("role", nargs="?"); s.add_argument("choice", nargs="?", choices=["accept", "rework"])
     s.add_argument("--reason", default="")
@@ -386,6 +390,28 @@ def dispatch(a, repo) -> int:
     elif a.cmd == "judge":
         _print(mcp_server.call(f"judge_{a.action}", {"action": a.args[0], "intent": " ".join(a.args[1:])}
                                if a.action == "gate" else {"task": a.args[0], "candidates": a.args[1:]}, repo=repo))
+    elif a.cmd == "guardrail":
+        if a.action in ("new", "adopt", "retire") and not a.id:
+            raise ValueError(f"usage: ahk guardrail {a.action} <id>")
+        if a.action == "new":
+            print(f"draft: {guardrails.new(repo, a.id, a.source).relative_to(repo)} — fill pattern, paths and fixtures, "
+                  f"then: ahk guardrail adopt {a.id}")
+        elif a.action == "adopt":
+            print(f"adopted: {guardrails.adopt(repo, a.id, baseline=a.baseline).relative_to(repo)}")
+        elif a.action == "retire":
+            print(f"retired: {guardrails.retire(repo, a.id, a.reason).relative_to(repo)}")
+        elif a.action == "report":
+            for r in guardrails.report(repo) or [{"id": "-", "runs": 0, "fires": 0, "suppressed": 0, "flag": "no active guardrails"}]:
+                print(f"{r['id']}: {r['runs']} runs, {r['fires']} fires, {r['suppressed']} suppressed {('— ' + r['flag']) if r['flag'] else ''}")
+        else:
+            results = guardrails.check(repo, a.id)
+            for r in results:
+                print(f"{r['id']}: {r['outcome']}")
+                for line in r["fixtures"] + [f"  {v['path']}:{v['line']}: {v['excerpt']}" for v in r["violations"]]:
+                    print(f"  {line.strip()}")
+                if r["blocked"]:
+                    print(f"  blocked: {r['blocked']}")
+            return 1 if any(r["outcome"] == "fail" for r in results) else 0
     elif a.cmd == "review":
         fid = _fid(repo, a.id)
         if a.action == "decide":

@@ -230,6 +230,13 @@ dropped. Events of the same class and similar content are clustered and counted.
 | L1 → L3 rule | same correction ≥ 3 times, or in ≥ 2 projects | diff to project invariants / stack conventions / org pack | user, via PR |
 | L3 → L4 guardrail | the rule is machine-checkable | ast-grep / Semgrep / ArchUnit rule with passing and failing fixtures, run in verify | user, via PR |
 
+Implementation: rules live in `.harness/guardrails/<id>.toml` (adopted ones are protected; drafts in
+`_proposed/`): a built-in `regex` engine with required good/bad fixtures, or a `command` engine (exit 1 =
+violations) for ast-grep, Semgrep or ArchUnit. `ahk verify` runs them as a `guardrails` suite; `harness-ignore:
+<id>` suppresses a line and is counted; `ahk guardrail adopt` (gated) refuses broken fixtures and existing
+violations unless `--baseline` accepts them; `ahk guardrail report` flags rules that never fire or keep being
+suppressed, and `retire` (gated) needs a reason.
+
 Example: three corrections from field injection to constructor injection →
 L3 rule in the `spring-gradle` conventions → L4 architecture test that fails on
 field injection, with fixtures. Enforcement no longer depends on the model

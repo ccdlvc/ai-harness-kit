@@ -109,6 +109,7 @@ ahk knowledge search "<q>" [--scope …] | link | harvest [ID] | publish [ID]
 ahk memory capture|promote|recall|mark|decay|propose …     # promote: several --name at once
 ahk ledger label <entry> good|bad --evidence … | export [--out F] | index
 ahk review status [ID] | decide <ID> <role> accept|rework --reason …   # required reviewers, rounds, doc drift
+ahk guardrail check [ID] | new <id> [--from PID] | adopt <id> [--baseline] | retire <id> --reason … | report
 ahk feedback review [--scope …] | decide <pid> accept|reject | scan-rework
 ahk verify [ID] [--suite …]      # exit 0 pass · 1 fail · 2 blocked
 ahk install rag|kev|graph [--dry-run]    ahk jev up|down|status    ahk org add <src> --name N

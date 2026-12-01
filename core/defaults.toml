@@ -106,7 +106,8 @@ secret = []
 [protected]
 paths = [".harness/invariants.md", ".harness/policy/**", ".harness/harness.toml", ".claude/settings.json",
          # harness-managed state: written by the ahk CLI only (feature base, review rounds, decisions)
-         ".harness/features/*/state.json", ".harness/features/*/review/history/**", ".harness/ledger.jsonl"]
+         ".harness/features/*/state.json", ".harness/features/*/review/history/**", ".harness/ledger.jsonl",
+         ".harness/guardrails/[!_]*.toml"]    # adopted guardrails; drafts in _proposed/ stay writable
 
 [review.triggers]                    # trigger name → diff paths that fire it (case-insensitive globs)
 contract = ["**/contracts/**", "**/*.proto", "**/openapi*.y*ml", "**/swagger*.y*ml", "**/asyncapi*.y*ml", "**/*.graphql", "**/*.avsc"]
@@ -134,6 +135,9 @@ pattern = 'git\s+(reset\s+--hard|clean\s+-\w*f|push|checkout\s+--\s|restore\s+--
 [[gate_actions]]
 name = "file-destructive"
 pattern = 'rm\s+-\w*r\w*f|rm\s+-\w*f\w*r|find\s.*-delete'
+[[gate_actions]]
+name = "guardrail"                  # adopting or retiring a guardrail changes what verify enforces
+pattern = '\bahk\s+guardrail\s+(adopt|retire)\b'
 [[gate_actions]]
 name = "bootstrap"                  # project generators: they write many files and fetch dependencies
 pattern = '\b(npm|pnpm|yarn|bun)\s+(create|init)\b|\bnpx\s+(-y\s+|--yes\s+)?(create-[\w.-]+|@react-native-community/cli\S*\s+init)\b|\bgradle\s+init\b|\bspring\s+init\b|start\.spring\.io|\bcomposer\s+create-project\b|\brails\s+new\b|django-admin\s+startproject|\bflutter\s+create\b|\bcargo\s+(new|init)\b|\bdotnet\s+new\s+(?!(list|search|install|uninstall|update|details)\b|-)|\buv\s+init\b|\bgo\s+mod\s+init\b'

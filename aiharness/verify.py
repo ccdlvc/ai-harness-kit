@@ -13,7 +13,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import config, events, experience, feature
+from . import config, events, experience, feature, guardrails
 from .knowledge.redact import redact, sensitive_fields
 from .util import git, git_out, now_iso, read_json, worktree_digest, write_json
 
@@ -173,6 +173,10 @@ def run(repo: Path, fid: str | None = None, only: list[str] | None = None, timeo
     finally:
         if main:
             signal.signal(signal.SIGTERM, previous_handler)
+    if not interrupted and (not only or "guardrails" in only):
+        rules = guardrails.run_suite(repo, rundir)  # design §4.3 L4: adopted rules run with every verify
+        if rules:
+            results.append(rules)
     outcomes = {r["outcome"] for r in results}
     outcome = "fail" if "fail" in outcomes else ("blocked" if "blocked" in outcomes or not results else "pass")
     result = {"outcome": outcome, "suites": results, "started": now_iso(),

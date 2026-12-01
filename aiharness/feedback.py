@@ -94,7 +94,7 @@ def digest(scope: str | None = None) -> str:
         return "No open proposals."
     lines = ["Open proposals (accept: ahk feedback decide <id> accept | reject):"]
     for p in sorted(props, key=lambda p: -p["count"]):
-        guard = " → L4 guardrail candidate" if p.get("guardrail_candidate") else ""
+        guard = f" → L4 guardrail: ahk guardrail new <id> --from {p['id']}" if p.get("guardrail_candidate") else ""
         lines.append(f"- {p['id']} [{p['level']} {p['kind']}, {p['scope']}, ×{p['count']}]{guard}: {p['summary']}")
     return "\n".join(lines)
 
@@ -114,8 +114,9 @@ def decide(repo: Path, pid: str, decision: str) -> Path | None:
              f"Rule / procedure: {hit['summary']}", "", "Evidence:", *[f"- {e}" for e in hit["evidence"]]]
     if hit.get("guardrail_candidate"):
         lines += ["", "## L4 guardrail", "Encode the rule as a machine check run by `ahk verify`:",
-                  "- ast-grep / Semgrep rule, or an architecture test (e.g. ArchUnit) for JVM stacks",
-                  "- add one passing and one failing fixture so the check itself is tested"]
+                  f"- `ahk guardrail new <id> --from {pid}` drafts it; fill a regex with good and bad fixtures, or",
+                  "  `engine = \"command\"` for an ast-grep / Semgrep / ArchUnit check (exit 1 = violations)",
+                  "- `ahk guardrail adopt <id>` (the user approves; `--baseline` accepts legacy violations)"]
     path = repo / ".harness" / "proposals" / f"{pid}.md"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(lines) + "\n")
