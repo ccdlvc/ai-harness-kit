@@ -49,7 +49,7 @@ def planning(repo: Path, mode: str, spec: str | None = None) -> list[Path]:
     if mode == "indie":
         start = _dt.date.today()
         files["idea.md"] = (kit_root() / "core" / "templates" / "idea.md").read_text()
-        files["goal.toml"] = (kit_root() / "core" / "templates" / "goal.toml").read_text().format(
+        files["goal.toml"] = (kit_root() / "core" / "templates" / "goal.toml.tmpl").read_text().format(
             start=start.isoformat(), deadline=(start + _dt.timedelta(weeks=GREENFIELD_WEEKS)).isoformat())
     written = []
     for name, text in files.items():

@@ -22,7 +22,7 @@ Run tests: `PYTHONPATH=.:tests python3.12 -m unittest discover -s tests`.
 - [x] **T2 lean review** — `review.stack_reviewers = false` → `init.render` skips stack reviewer agents and
   `agents_block` lists code-reviewer + the security-reviewer reminder. Test: indie + spring-gradle renders no
   `java-reviewer.md`.
-- [x] **T3 greenfield indie init** — templates `core/templates/idea.md`, `core/templates/goal.toml`;
+- [x] **T3 greenfield indie init** — templates `core/templates/idea.md`, `core/templates/goal.toml.tmpl`;
   `ahk init --mode indie` with no detected profile writes `.harness/harness.toml`, `idea.md`, `goal.toml` without
   overwriting. Test.
 - [x] **T4 plan module** — `aiharness/plan.py`: `check(repo) -> (errors, warnings)`, `progress(repo, today)`,
