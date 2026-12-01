@@ -28,12 +28,14 @@ def _adr_path(repo: Path, fid: str, title: str) -> Path:
 
 def _write_adr(repo: Path, fid: str, text: str) -> Path:
     secs = checks.sections(text)
-    title = next(iter(secs), "decision") if secs else "decision"
     decision = secs.get("decision", "").strip()
-    path = _adr_path(repo, fid, decision.splitlines()[0] if decision else title)
+    first = re.sub(r"^\s*(?:[-*+]|\d+\.)\s+", "", decision.splitlines()[0]).rstrip(".") if decision else ""
+    feature_title = feature.load(repo, fid).get("title", fid)
+    title = feature_title if feature_title != fid else (first or fid)  # one ADR per feature, not per bullet
+    path = _adr_path(repo, fid, title)
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(f"# ADR: {decision.splitlines()[0] if decision else fid}\n\n"
+        path.write_text(f"# ADR: {title}\n\n"
                         f"- Status: proposed\n- Source: feature {fid}\n\n"
                         f"## Context and options\n\n{secs.get('options', '').strip()}\n\n"
                         f"## Decision\n\n{decision}\n")

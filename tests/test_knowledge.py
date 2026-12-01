@@ -119,6 +119,18 @@ class HarvestTest(TempRepoCase):
         harvest.harvest(self.repo, "PROJ-1")
         self.assertEqual(len(list((self.repo / "docs" / "adr").glob("*.md"))), 1)
 
+    def test_adr_is_named_after_the_feature_not_its_first_decision_bullet(self):
+        feature.init_feature(self.repo, "PROJ-2", title="Receipt refunds")
+        fdir = feature.feature_dir(self.repo, "PROJ-2")
+        (fdir / "technical-solution.md").write_text("# TS\n## Decision\n- Ship R1 and R2 together.\n- Rule table.\n")
+        state = feature.load(self.repo, "PROJ-2")
+        state["stages"]["technical-solution"]["status"] = "recorded"
+        feature.save(self.repo, state)
+        harvest.harvest(self.repo, "PROJ-2")
+        [adr] = (self.repo / "docs" / "adr").glob("*-proj-2-*.md")
+        self.assertTrue(adr.name.endswith("-proj-2-receipt-refunds.md"), adr.name)
+        self.assertTrue(adr.read_text().startswith("# ADR: Receipt refunds\n"))
+
 
 class PublishTest(TempRepoCase):
     def test_publish_creates_then_updates_child_page(self):
