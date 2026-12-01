@@ -11,7 +11,7 @@ import tomllib
 from pathlib import Path
 
 from . import (config, context, doctor, egress, evals, experience, feature, feedback, hooks, init, install,
-               guardrails, intake, mcp_server, notify, plan, review, stack, verify)
+               components, guardrails, intake, mcp_server, notify, plan, review, stack, update, verify)
 from . import judge as judge_mod
 from .judge import ledger
 from .knowledge.redact import sensitive_fields
@@ -19,7 +19,7 @@ from .knowledge import cross, harvest, publish, scopes, search as ksearch, wiki
 from .util import harness_home, load_toml, repo_root, safe_id
 
 KNOWN_ERRORS = (feature.FeatureError, intake.IntakeError, config.ConfigError, experience.ExperienceError,
-                guardrails.GuardrailError,
+                guardrails.GuardrailError, update.UpdateError,
                 init.InitError, install.InstallError, publish.PublishError, KeyError, ValueError, FileNotFoundError,
                 subprocess.CalledProcessError, tomllib.TOMLDecodeError, stack.StackError)
 
@@ -280,7 +280,12 @@ def cmd_org(a, repo):
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="ahk", description="Spec-driven, test-driven AI harness for any repo.")
+    p.add_argument("--version", action="version", version=f"ahk {update.version()}")
     sub = p.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("update"); s.add_argument("--check", action="store_true")
+    s.add_argument("--refresh-cache", action="store_true", help=argparse.SUPPRESS)
+    s = sub.add_parser("versions"); s.add_argument("action", choices=["check"]); s.add_argument("--write", action="store_true")
+    s.add_argument("--min-age-days", type=int, default=components.MIN_AGE_DAYS)
     s = sub.add_parser("init"); s.add_argument("--profile"); s.add_argument("--yes", action="store_true")
     s.add_argument("--mode", choices=list(config.MODES)); s.add_argument("--spec")
     once = s.add_mutually_exclusive_group()
@@ -401,6 +406,31 @@ def dispatch(a, repo) -> int:
     elif a.cmd == "judge":
         _print(mcp_server.call(f"judge_{a.action}", {"action": a.args[0], "intent": " ".join(a.args[1:])}
                                if a.action == "gate" else {"task": a.args[0], "candidates": a.args[1:]}, repo=repo))
+    elif a.cmd == "update":
+        if a.refresh_cache:  # the detached daily check started by the session-start hook
+            update.refresh_cache()
+            return 0
+        if a.check:
+            st = update.status()
+            print(st["error"] if st.get("error") else
+                  f"ahk {update.version()}: {st['behind']} new commit(s) on {st['upstream']}"
+                  + ("; local changes present" if st["dirty"] else "") + (f"; {st['ahead']} local commit(s)" if st["ahead"] else ""))
+            return 1 if st.get("error") else 0
+        result = update.apply()
+        if not result["updated"]:
+            print(f"ahk is up to date ({result['head']} = {result['upstream']})")
+            return 0
+        print(f"updated {result['from']} → {result['to']}:")
+        print("\n".join(f"  {line}" for line in result["log"]))
+        print("\n".join(result["plugin"]))
+        print("In each initialized repository run `ahk render` so generated agents pick up new templates.")
+    elif a.cmd == "versions":
+        rows = components.check(min_age_days=a.min_age_days)
+        print(components.report(rows, a.min_age_days))
+        if a.write:
+            for line in components.write(None, rows):
+                print(f"bumped {line}")
+        return 1 if any(r["status"].startswith("error") for r in rows) else 0
     elif a.cmd == "guardrail":
         if a.action in ("new", "adopt", "retire") and not a.id:
             raise ValueError(f"usage: ahk guardrail {a.action} <id>")

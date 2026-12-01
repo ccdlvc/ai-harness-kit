@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from . import config, egress, experience, feature, graph, plan, runtime
+from . import config, egress, experience, feature, graph, plan, runtime, update
 from .knowledge import cross
 from . import stages as stages_mod
 from .knowledge import search as ksearch
@@ -242,6 +242,9 @@ def l0(repo: Path) -> str:
             parts.append("Next: " + feature.next_action(repo, fid))
         except (feature.FeatureError, ValueError, KeyError):
             pass
+    news = update.notice()
+    if news:
+        parts.append(news)
     parts.append("Tools: ahk context prepare|expand · ahk status · graphify query")
     return egress.text(cfg, "\n".join(parts))[:limit]
 

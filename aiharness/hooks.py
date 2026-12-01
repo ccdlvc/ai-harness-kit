@@ -12,7 +12,7 @@ import time
 import traceback
 from pathlib import Path
 
-from . import config, context, events, feature, feedback, graph, notify
+from . import config, context, events, feature, feedback, graph, notify, update
 from . import judge as judge_mod
 from .judge import ledger
 from .judge.kev import JudgeUnavailable  # noqa: F401
@@ -138,6 +138,10 @@ def post_tool(repo: Path, cfg: dict, payload: dict) -> dict | None:
 
 
 def session_start(repo: Path, cfg: dict, payload: dict) -> dict | None:
+    try:
+        update.maybe_check_in_background()  # detached, at most daily; the digest shows the cached result
+    except OSError:
+        pass
     return _context("SessionStart", context.l0(repo))
 
 

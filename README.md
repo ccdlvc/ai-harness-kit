@@ -118,6 +118,27 @@ ahk notify flush|test    ahk eval report|run|baseline    ahk judge gate|rank …
 ahk hook <event>    ahk mcp
 ```
 
+## Updating
+
+```bash
+ahk update --check      # how far the kit's checkout is behind its remote
+ahk update              # fast-forward, refresh the Claude Code plugin, then `ahk render` in your repos
+ahk --version
+```
+
+The session-start hook checks in the background at most once a day and the session digest says when an
+update is available. User config (`~/.ai-harness/config.toml`):
+
+```toml
+[update]
+check = true    # false: never contact the remote
+auto = false    # true: apply fast-forward updates in the background
+```
+
+Maintainers: Dependabot proposes GitHub Actions updates; the weekly `components` workflow proposes bumps
+of the pinned optional components (`ahk versions check`, releases at least 7 days old); CI fails when
+`plugin/` changes without a new version in `plugin/.claude-plugin/plugin.json`.
+
 ## Optional components
 
 | Component | Needs | Gives |

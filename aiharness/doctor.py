@@ -6,10 +6,10 @@ import shutil
 import sys
 from pathlib import Path
 
-from . import config
+from . import config, update
 from . import judge as judge_mod
 from .judge import _kev_alive
-from .util import harness_home
+from .util import harness_home, read_json
 
 
 def _check(name: str, ok: bool, detail: str, tier: str) -> dict:
@@ -30,6 +30,7 @@ def run(repo: Path) -> dict:
         _check("python ≥ 3.11", sys.version_info >= (3, 11), sys.version.split()[0], "core"),
         _check("claude", bool(shutil.which("claude")), shutil.which("claude") or "Claude Code CLI not on PATH", "core"),
         _check("config", cfg_error is None, cfg_error or "ok", "core"),
+        _check("kit up to date", not (read_json(update.cache_path(), {}) or {}).get("behind"), _kit_detail(), "core"),
         _check("project initialized", (repo / ".harness" / "harness.toml").is_file(),
                "ok" if (repo / ".harness" / "harness.toml").is_file() else "run: ahk init", "core"),
         _check("graphify", bool(shutil.which("graphify")), shutil.which("graphify") or "run: ahk install graph", "knowledge"),
@@ -57,6 +58,17 @@ def run(repo: Path) -> dict:
             tier += "+integrations"
     backend = judge_mod.get(cfg).name if cfg else "none"
     return {"checks": checks, "tier": tier, "judge_backend": backend}
+
+
+def _kit_detail() -> str:
+    """From the cached daily check only: doctor never touches the network."""
+    cached = read_json(update.cache_path(), {}) or {}
+    base = f"version {update.version()}"
+    if cached.get("behind"):
+        return f"{base}; {cached['behind']} new commit(s) on {cached.get('upstream')}: run ahk update"
+    if cached.get("error"):
+        return f"{base}; last check: {cached['error']}"
+    return f"{base}; " + ("up to date at the last check" if cached else "not checked yet: ahk update --check")
 
 
 def format_report(report: dict) -> str:

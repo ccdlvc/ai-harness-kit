@@ -25,6 +25,18 @@ jobs:
               json.loads(p.read_text())
           print("ok")
           PY
+  plugin-version:
+    # A plugin change must come with a new plugin version, or `claude plugin update` cannot deliver it.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Plugin changes come with a version bump
+        run: python -m aiharness.release "${{ github.event.pull_request.base.sha || github.event.before }}" "${{ github.sha }}"
   secrets:
     runs-on: ubuntu-latest
     steps:
