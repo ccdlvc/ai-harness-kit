@@ -28,8 +28,8 @@ Sections 1 and 2 below do not apply.
   milestone). Start features in that order.
 - When `ahk plan status` says a milestone is at risk, show the user the suggested scope cut and let them
   decide; then move the feature ids in `.harness/goal.toml`.
-- Review: code-reviewer only. Also run security-reviewer when the diff touches authentication,
-  payments or personal data.
+- Review: code-reviewer; security-reviewer joins automatically when the diff touches authentication,
+  payments or personal data (`ahk review status <ID>`).
 - A feature counts as shipped when `ahk record <ID> --stage release` is accepted; record it right after
   the release goes live.
 
@@ -61,11 +61,14 @@ and tags tests with AC ids. Record `implementation` when evidence exists.
 
 ## 4. Review — in parallel
 
-Always `code-reviewer`; add `architecture-reviewer` when the diff touches contracts, boundaries,
-migrations or dependencies; add `security-reviewer` when it touches auth, input boundaries, sensitive
-data/logs, secrets, queries, external calls or dependencies (always, if the org marks the domain sensitive).
-Each writes `review/<role>.json` with `"verdict": "approve" | "changes_requested"`. Route findings to the
-owning engineer; at most two rounds, then the user decides.
+`ahk review status <ID>` lists the reviewers this diff requires and why: `code-reviewer` always, stack
+reviewers, `architecture-reviewer` and `security-reviewer` when the diff fires their triggers (contracts,
+migrations, dependencies, auth, secrets, payments, org sensitive fields; security always when the org marks
+the domain sensitive). Dispatch exactly those, in parallel. Each writes `review/<role>.json` with
+`"verdict": "approve" | "changes_requested"`. Route findings to the owning engineer and run the reviewer
+again. After two rounds of changes the harness opens a question for the user: present the findings and let
+them decide with `ahk review decide <ID> <role> accept|rework --reason "<why>"`. Resolved findings become
+experience candidates and feedback automatically. Pass the "possible doc drift" list to code-reviewer.
 
 ## 5. Verification and release
 

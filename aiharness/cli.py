@@ -11,7 +11,7 @@ import tomllib
 from pathlib import Path
 
 from . import (config, context, doctor, egress, evals, experience, feature, feedback, hooks, init, install,
-               intake, mcp_server, notify, plan, stack, verify)
+               intake, mcp_server, notify, plan, review, stack, verify)
 from . import judge as judge_mod
 from .judge import ledger
 from .knowledge.redact import sensitive_fields
@@ -319,6 +319,9 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("notify"); s.add_argument("action", choices=["flush", "test"])
     s = sub.add_parser("eval"); s.add_argument("action", choices=["report", "run", "baseline"])
     s = sub.add_parser("judge"); s.add_argument("action", choices=["gate", "rank"]); s.add_argument("args", nargs="+")
+    s = sub.add_parser("review"); s.add_argument("action", choices=["status", "decide"]); s.add_argument("id", nargs="?")
+    s.add_argument("role", nargs="?"); s.add_argument("choice", nargs="?", choices=["accept", "rework"])
+    s.add_argument("--reason", default="")
     s = sub.add_parser("ledger"); s.add_argument("action", choices=["label", "export", "index"])
     s.add_argument("entry", nargs="?"); s.add_argument("label", nargs="?", choices=["good", "bad", "unknown"])
     s.add_argument("--evidence", default=""); s.add_argument("--out")
@@ -383,6 +386,22 @@ def dispatch(a, repo) -> int:
     elif a.cmd == "judge":
         _print(mcp_server.call(f"judge_{a.action}", {"action": a.args[0], "intent": " ".join(a.args[1:])}
                                if a.action == "gate" else {"task": a.args[0], "candidates": a.args[1:]}, repo=repo))
+    elif a.cmd == "review":
+        fid = _fid(repo, a.id)
+        if a.action == "decide":
+            if not (a.role and a.choice):
+                raise ValueError("usage: ahk review decide <ID> <role> accept|rework --reason <why>")
+            review.decide(repo, fid, a.role, a.choice, a.reason)
+            print(f"{a.role}: {a.choice} recorded")
+            return 0
+        st = review.status(repo, fid)
+        marks = {"approve": "✔", "missing": "·"}
+        print(f"Review {fid}:")
+        for r in st["required"] + st["extra"]:
+            rounds = f", {r['rounds']} round(s) of changes" if r.get("rounds") else ""
+            print(f"  {marks.get(r['verdict'], '✖')} {r['role']} — {r.get('why', 'extra verdict')} — {r['verdict']}{rounds}")
+        for d in st["drift"]:
+            print(f"Possible doc drift: {d['doc']} mentions {', '.join(d['mentions'])} (changed); check it")
     elif a.cmd == "ledger":
         if a.action == "label":
             if not (a.entry and a.label):

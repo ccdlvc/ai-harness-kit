@@ -91,7 +91,7 @@ skill_threshold = 3
 
 [notify]
 type = "none"                        # none | slack | telegram
-events = ["gate_ask", "verify_failed", "verify_blocked", "review_changes_requested", "feature_done", "proposal_ready"]
+events = ["gate_ask", "verify_failed", "verify_blocked", "review_changes_requested", "review_escalated", "feature_done", "proposal_ready"]
 webhook_env = "AHK_SLACK_WEBHOOK"
 telegram_token_env = "AHK_TELEGRAM_TOKEN"
 telegram_chat_env = "AHK_TELEGRAM_CHAT"
@@ -105,6 +105,23 @@ secret = []
 
 [protected]
 paths = [".harness/invariants.md", ".harness/policy/**", ".harness/harness.toml", ".claude/settings.json"]
+
+[review.triggers]                    # trigger name → diff paths that fire it (case-insensitive globs)
+contract = ["**/contracts/**", "**/*.proto", "**/openapi*.y*ml", "**/swagger*.y*ml", "**/asyncapi*.y*ml", "**/*.graphql", "**/*.avsc"]
+migration = ["**/migration/**", "**/migrations/**", "**/db/changelog/**", "**/alembic/**", "**/*.sql"]
+dependency = ["**/build.gradle", "**/build.gradle.kts", "**/settings.gradle*", "**/libs.versions.toml", "**/gradle.lockfile",
+              "**/pom.xml", "**/package.json", "**/package-lock.json", "**/pnpm-lock.yaml", "**/yarn.lock", "**/go.mod", "**/go.sum",
+              "**/cargo.toml", "**/cargo.lock", "**/requirements*.txt", "**/pyproject.toml", "**/uv.lock", "**/poetry.lock",
+              "**/gemfile", "**/gemfile.lock", "**/composer.json", "**/composer.lock", "**/*.csproj", "**/directory.packages.props",
+              "**/pubspec.yaml", "**/podfile", "**/podfile.lock", "**/package.swift"]
+auth = ["**/auth/**", "**/security/**", "**/*auth*", "**/*login*", "**/*password*", "**/*jwt*", "**/*oauth*", "**/*session*", "**/*permission*"]
+secrets = ["**/.env", "**/.env.*", "**/*secret*", "**/*credential*", "**/*.pem", "**/*.key"]
+payment = ["**/*payment*", "**/*billing*", "**/checkout/**", "**/*card*"]
+
+[roles.architecture-reviewer]        # runs when the diff fires one of these triggers (design §6)
+trigger = ["contract", "migration", "dependency"]
+[roles.security-reviewer]            # also: always when compliance.sensitive_domain; any org sensitive field in the diff
+trigger = ["auth", "secrets", "payment", "dependency", "contract"]
 
 [[gate_actions]]
 name = "dependency-change"

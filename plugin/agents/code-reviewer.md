@@ -15,6 +15,8 @@ Check:
 - Errors handled explicitly; no secrets or sensitive values in code or logs; invariants in
   `.harness/invariants.md` hold.
 - Experience: `ahk memory recall "<area>"` — repeat of a known failure?
+- Doc drift: `ahk review status <ID>` lists docs that mention changed code but were not updated. Read each;
+  a doc that is now wrong is a major finding (owner: the engineer who changed the code).
 
 Write `.harness/features/<ID>/review/code-reviewer.json`:
 

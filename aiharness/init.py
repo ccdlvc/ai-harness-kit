@@ -341,9 +341,11 @@ def agents_block(cfg: dict, layers: dict | None = None) -> str:
         stack_lines += f"\n- Stack reviewers (always, next to code-reviewer): {reviewers}."
     if kinds:
         stack_lines += f"\n- Tests: qa-engineer designs them per AC; kinds: {kinds}."
-    review = ("code-reviewer; run security-reviewer when the diff touches auth, payment or personal data; "
-              "all must approve" if not cfg.get("review", {}).get("stack_reviewers", True) else
-              "code-reviewer, plus architecture-reviewer / security-reviewer when triggered; all must approve")
+    review = ("code-reviewer; security-reviewer when the diff touches auth, payment or personal data (automatic, "
+              "see `ahk review status <id>`); all must approve" if not cfg.get("review", {}).get("stack_reviewers", True)
+              else "`ahk review status <id>` lists the required reviewers (code-reviewer always, stack reviewers, "
+              "architecture-/security-reviewer when the diff triggers them) and possible doc drift; all must approve; "
+              "after two rounds of changes the user decides (`ahk review decide`)")
     if cfg.get("mode") == "indie":
         stack_lines += "\n- Goal and milestones: `.harness/goal.toml`; next feature = first unshipped one of the earliest open milestone (`ahk plan status`)."
     gates = ", ".join(g["name"] for g in cfg.get("gate_actions", []))

@@ -8,7 +8,7 @@ from . import checks, config, events, stages as stages_mod
 from . import judge as judge_mod
 from .judge import ledger
 from .judge.kev import JudgeUnavailable
-from .util import kit_root, now_iso, read_json, safe_id, sha256_file, sha256_text, write_json
+from .util import git, kit_root, now_iso, read_json, safe_id, sha256_file, sha256_text, write_json
 
 OK_VERDICTS = {"approve", "auto-approve"}
 
@@ -85,7 +85,7 @@ def init_feature(repo: Path, fid: str, title: str | None = None, size: str | Non
         (fdir / "feature.md").write_text(_small_template(fid, title or fid, stage_list))
     state = {
         "id": fid, "title": title or fid, "size": size, "created": now_iso(),
-        "head": None, "stage": stage_list[0]["id"],
+        "head": None, "base": git(repo, "rev-parse", "HEAD"), "stage": stage_list[0]["id"],
         "stages": {s["id"]: {"status": "pending"} for s in stage_list},
         "questions": [], "intake": list(sources),
     }

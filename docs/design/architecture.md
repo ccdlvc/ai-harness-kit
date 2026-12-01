@@ -416,6 +416,15 @@ Reviewers run in parallel on the same diff. Verification starts only when all
 active reviewers approve. `changes_requested` routes findings to the owning
 engineer; after two rounds the user decides.
 
+Implementation: the diff is everything changed since the feature's base commit (recorded at
+`feature-init`), new files included. `[review.triggers]` names path globs (contract, migration, dependency,
+auth, secrets, payment) and `[roles.<reviewer>] trigger` picks them; the security reviewer's triggers are
+trusted-only, and org sensitive fields in the added text or `compliance.sensitive_domain` call it too.
+`ahk review status` shows who is required and why, rounds and possible doc drift (docs that mention a changed
+file but were not changed). Every verdict change is snapshotted under `review/history/`; the second round of
+`changes_requested` opens a question for the user, answered with `ahk review decide` (a ledger decision).
+A finding fixed between `changes_requested` and `approve` becomes an experience candidate and feedback events.
+
 ### 6.1 Intake: upstream stages are owned outside the developer
 
 The kit serves developers. Business spec, epic and story are written by product

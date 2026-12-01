@@ -77,6 +77,12 @@ def git(repo: Path, *args: str) -> str | None:
     return result.stdout.strip() if result.returncode == 0 else None
 
 
+def git_out(repo: Path, *args: str, codes: tuple = (0,)) -> str | None:
+    """git stdout as is (git() strips it, which corrupts patches); None unless the exit code is in `codes`."""
+    result = subprocess.run(["git", "-C", str(repo), *args], text=True, capture_output=True, check=False)
+    return result.stdout if result.returncode in codes else None
+
+
 def repo_root(start: Path) -> Path:
     top = git(start, "rev-parse", "--show-toplevel")
     return Path(top) if top else start.resolve()

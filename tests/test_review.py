@@ -1,0 +1,123 @@
+import json
+import os
+import subprocess
+import unittest
+
+from helpers import TempRepoCase
+from aiharness import checks, events, feature, review
+from aiharness.judge import ledger
+
+
+class ReviewCase(TempRepoCase):
+    def setUp(self):
+        super().setUp()
+        self.write("README.md", "# service\n")
+        self._git("add", "-A")
+        self._git("commit", "-qm", "base")
+        feature.init_feature(self.repo, "PROJ-1")
+        self.fdir = feature.feature_dir(self.repo, "PROJ-1")
+
+    def _git(self, *args):
+        subprocess.run(["git", "-C", str(self.repo), *args], check=True, capture_output=True)
+
+    def roles(self):
+        return {r["role"]: r["why"] for r in review.required(self.repo, "PROJ-1")}
+
+    def verdict(self, role, verdict, findings=()):
+        path = self.fdir / "review" / f"{role}.json"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps({"verdict": verdict, "findings": list(findings)}))
+
+
+class RequiredReviewersTest(ReviewCase):
+    def test_code_reviewer_always_and_triggers_by_path(self):
+        self.assertEqual(set(self.roles()), {"code-reviewer"})
+        self.write("db/migration/V2__add_column.sql", "alter table t add c int;\n")   # untracked counts
+        self.write("src/auth/LoginController.java", "class LoginController {}\n")
+        roles = self.roles()
+        self.assertIn("migration", roles["architecture-reviewer"])
+        self.assertIn("auth", roles["security-reviewer"])
+
+    def test_sensitive_field_in_the_diff_and_sensitive_domain_call_security(self):
+        (self.home / "config.toml").write_text('[override.compliance]\nsensitive_fields = ["nationalId"]\n')
+        self.write("src/Customer.java", "class Customer { String nationalId; }\n")
+        self.assertIn("nationalId", self.roles()["security-reviewer"])
+        (self.home / "config.toml").write_text('[override.compliance]\nsensitive_domain = true\n')
+        self.write("src/Customer.java", "class Customer {}\n")
+        self.assertIn("sensitive", self.roles()["security-reviewer"])
+
+    def test_stack_reviewers_follow_the_mode(self):
+        self.write(".harness/harness.toml", 'version = 1\nprofile = "spring-gradle"\n')
+        self.assertIn("java-reviewer", self.roles())
+        self.write(".harness/harness.toml", 'version = 1\nprofile = "spring-gradle"\nmode = "indie"\n')
+        self.assertNotIn("java-reviewer", self.roles())
+
+    def test_features_without_a_base_fall_back(self):
+        state = feature.load(self.repo, "PROJ-1")
+        state.pop("base", None)
+        feature.save(self.repo, state)
+        self.write("db/migration/V3__x.sql", "select 1;\n")
+        self.assertIn("architecture-reviewer", self.roles())
+
+    def test_exit_check_names_missing_reviewers(self):
+        self.write("db/migration/V2__add_column.sql", "alter table t add c int;\n")
+        self.verdict("code-reviewer", "approve")
+        ok, msg = checks.run("all_active_reviewers_approve", {"feature_dir": self.fdir, "repo": self.repo})
+        self.assertFalse(ok)
+        self.assertIn("architecture-reviewer", msg)
+        self.verdict("architecture-reviewer", "approve")
+        self.assertTrue(checks.run("all_active_reviewers_approve", {"feature_dir": self.fdir, "repo": self.repo})[0])
+
+
+class RoundsTest(ReviewCase):
+    FINDING = {"severity": "major", "file": "src/A.java", "line": 3, "problem": "field injection instead of constructor injection",
+               "fix": "inject through the constructor", "owner": "domain-engineer"}
+
+    def test_rounds_are_kept_and_a_resolved_finding_is_learned(self):
+        self.verdict("code-reviewer", "changes_requested", [self.FINDING])
+        review.sync(self.repo, "PROJ-1")
+        self.assertTrue(any(e["type"] == "review_changes_requested" for e in events.read(self.repo)))
+        self.verdict("code-reviewer", "approve")
+        review.sync(self.repo, "PROJ-1")
+        self.assertEqual(len(list((self.fdir / "review" / "history").glob("code-reviewer-*.json"))), 2)
+        [cand] = (self.fdir / "experience").glob("*.md")
+        self.assertIn("field injection", cand.read_text())
+        from aiharness import feedback
+        recorded = (feedback._dir() / "events.jsonl").read_text()
+        self.assertIn("review_finding", recorded)
+
+    def test_two_rounds_escalate_and_the_user_decides(self):
+        for _ in range(2):
+            self.verdict("code-reviewer", "changes_requested", [self.FINDING])
+            review.sync(self.repo, "PROJ-1")
+            self.verdict("code-reviewer", "changes_requested", [{**self.FINDING, "line": 4}])
+            review.sync(self.repo, "PROJ-1")
+        open_q = [q for q in feature.load(self.repo, "PROJ-1")["questions"] if q["status"] == "open"]
+        self.assertEqual(len(open_q), 1)
+        self.assertIn("code-reviewer", open_q[0]["text"])
+        review.decide(self.repo, "PROJ-1", "code-reviewer", "accept", "risk accepted for the release")
+        verdict = json.loads((self.fdir / "review" / "code-reviewer.json").read_text())
+        self.assertEqual((verdict["verdict"], verdict["decided_by"]), ("approve", "user"))
+        self.assertEqual(ledger.read(self.repo)[-1]["kind"], "decision")
+        self.assertFalse([q for q in feature.load(self.repo, "PROJ-1")["questions"] if q["status"] == "open"])
+
+
+class DocDriftTest(ReviewCase):
+    def test_docs_that_mention_a_changed_file_are_flagged_until_updated(self):
+        self.write("docs/orders.md", "# Orders\nOrderService charges the card.\n")
+        self.write("src/OrderService.java", "class OrderService {}\n")
+        self._git("add", "-A")
+        self._git("commit", "-qm", "docs")
+        state = feature.load(self.repo, "PROJ-1")
+        state["base"] = subprocess.run(["git", "-C", str(self.repo), "rev-parse", "HEAD"], capture_output=True,
+                                       text=True).stdout.strip()
+        feature.save(self.repo, state)
+        self.write("src/OrderService.java", "class OrderService { void refund() {} }\n")
+        drift = review.status(self.repo, "PROJ-1")["drift"]
+        self.assertEqual([d["doc"] for d in drift], ["docs/orders.md"])
+        self.write("docs/orders.md", "# Orders\nOrderService charges and refunds the card.\n")
+        self.assertEqual(review.status(self.repo, "PROJ-1")["drift"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()

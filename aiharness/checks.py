@@ -82,13 +82,14 @@ def _tests_added_for_each_ac(ctx: dict) -> tuple[bool, str]:
 
 
 def _all_active_reviewers_approve(ctx: dict) -> tuple[bool, str]:
-    import json
-    review = Path(ctx["feature_dir"]) / "review"
-    files = sorted(review.glob("*.json")) if review.is_dir() else []
-    if not files:
-        return False, f"no reviewer verdicts in {review}"
-    pending = [f.stem for f in files if json.loads(f.read_text()).get("verdict") != "approve"]
-    return (not pending, f"not approved: {', '.join(pending)}" if pending else f"{len(files)} reviewers approve")
+    """Every required reviewer (design §6 triggers) approves, and so does any other verdict present."""
+    from . import review  # review imports feature, which imports this module
+    st = review.status(Path(ctx["repo"]), Path(ctx["feature_dir"]).name)
+    missing = [f"{r['role']} ({r['why']})" for r in st["required"] if r["verdict"] == "missing"]
+    pending = [r["role"] for r in st["required"] + st["extra"] if r["verdict"] not in ("approve", "missing")]
+    problems = ([f"missing verdicts: {', '.join(missing)} — run them (ahk review status)"] if missing else []) + \
+               ([f"not approved: {', '.join(pending)}"] if pending else [])
+    return (not problems, "; ".join(problems) or f"{len(st['required'])} required reviewers approve")
 
 
 def _verification_passed(ctx: dict) -> tuple[bool, str]:

@@ -15,7 +15,7 @@ from pathlib import Path
 
 from . import config, events, experience, feature
 from .knowledge.redact import redact, sensitive_fields
-from .util import git, now_iso, read_json, worktree_digest, write_json
+from .util import git, git_out, now_iso, read_json, worktree_digest, write_json
 
 MATRIX_SUITE = re.compile(r"^([\w-]+):\$\{matrix\.(\w+)\}$")
 
@@ -50,21 +50,15 @@ def _classify(rc: int, output: str, vcfg: dict) -> str:
 FIX_PATCH_MAX = 200_000  # characters kept from the fix diff, cut at a file boundary
 
 
-def _raw_git(repo: Path, *args: str) -> str:
-    """git output as is (util.git strips it, which would corrupt a patch's trailing context line)."""
-    result = subprocess.run(["git", "-C", str(repo), *args], text=True, capture_output=True, check=False)
-    return result.stdout if result.returncode in (0, 1) else ""  # diff --no-index exits 1 when files differ
-
-
 def _fix_patch(repo: Path, head: str | None, rundir: Path, fields: list[str]) -> Path | None:
     """What changed between the failing run's commit and this passing run (design §4.2): tracked changes plus
     new files, redacted, outside .harness/. Unrelated edits made in between are included too."""
     if not head:
         return None
-    diff = _raw_git(repo, "diff", head, "--", ".", ":(exclude).harness")
-    for name in _raw_git(repo, "ls-files", "--others", "--exclude-standard").splitlines():
-        if name and not name.startswith(".harness/"):
-            diff += _raw_git(repo, "diff", "--no-index", "--", "/dev/null", name)
+    diff = git_out(repo, "diff", head, "--", ".", ":(exclude).harness") or ""
+    for name in (git_out(repo, "ls-files", "--others", "--exclude-standard") or "").splitlines():
+        if name and not name.startswith(".harness/"):  # diff --no-index exits 1 when the files differ
+            diff += git_out(repo, "diff", "--no-index", "--", "/dev/null", name, codes=(0, 1)) or ""
     if not diff.strip():
         return None
     diff = redact(diff, fields)
