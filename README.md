@@ -125,6 +125,9 @@ Production tools are read-only by default.
 PYTHONPATH=.:tests python3 -m unittest discover -s tests     # unit, integration and golden replay
 ```
 
+Needs Python ≥ 3.11 (`tomllib`). If `python3` is older (macOS ships 3.9), call a newer one
+explicitly, e.g. `python3.12`. `bin/ahk` already picks the newest suitable interpreter.
+
 `examples/sample-service` is a synthetic repository; `tests/test_golden.py` drives it through every stage
 with the real CLI. Design notes: `docs/design/architecture.md`.
 
