@@ -39,32 +39,41 @@ def _spec(repo: Path, source: str) -> str:
     return f"<!-- {meta} -->\n# {data['title']}\n\n{data['text']}\n"
 
 
-def greenfield(repo: Path, mode: str, spec: str | None = None) -> list[Path]:
-    """Start a project that has no code yet. Never overwrites. Indie: idea (lean canvas) and goal templates;
-    company: the business spec it starts from (also kept for indie when given)."""
-    if mode == "company" and not spec:
-        raise InitError("a company project starts from its business spec: ahk init --mode company --spec <link|file>")
+def planning(repo: Path, mode: str, spec: str | None = None) -> list[Path]:
+    """Planning inputs, never overwritten: the indie idea and goal templates, and the business spec when given
+    (fetched first, so a failed fetch writes nothing)."""
     harness = repo / ".harness"
-    harness.mkdir(parents=True, exist_ok=True)
-    start = _dt.date.today()
-    files = {
-        "harness.toml": f"# New project: no stack yet. Plan first, then choose the stack (harness-init skill).\n"
-                        f"# Placeholder: `ahk init --accept` replaces it with the stack's proposal.\n"
-                        f'version = 1\nmode = "{mode}"\ngreenfield = true\n',
-    }
+    files = {}
+    if spec and not (harness / "spec" / "biz-spec.md").exists():
+        files["spec/biz-spec.md"] = _spec(repo, spec)
     if mode == "indie":
+        start = _dt.date.today()
         files["idea.md"] = (kit_root() / "core" / "templates" / "idea.md").read_text()
         files["goal.toml"] = (kit_root() / "core" / "templates" / "goal.toml").read_text().format(
             start=start.isoformat(), deadline=(start + _dt.timedelta(weeks=GREENFIELD_WEEKS)).isoformat())
-    if spec:
-        (harness / "spec").mkdir(exist_ok=True)
-        files["spec/biz-spec.md"] = _spec(repo, spec)
     written = []
     for name, text in files.items():
         path = harness / name
         if not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text)
             written.append(path)
+    return written
+
+
+def greenfield(repo: Path, mode: str, spec: str | None = None, org: str | None = None) -> list[Path]:
+    """Start a project that has no code yet: a placeholder harness.toml (mode, org) plus the planning inputs."""
+    if mode == "company" and not spec:
+        raise InitError("a company project starts from its business spec: ahk init --mode company --spec <link|file>")
+    if org:
+        config.org_pack_path(org, config.load_user())  # unknown org: ConfigError with the fix
+    written = planning(repo, mode, spec)
+    path = repo / ".harness" / "harness.toml"
+    if not path.exists():
+        path.write_text("# New project: no stack yet. Plan first, then choose the stack (harness-init skill).\n"
+                        "# Placeholder: `ahk init --accept` replaces it with the stack's proposal.\n"
+                        f'version = 1\nmode = "{mode}"\norg = "{org or "none"}"\ngreenfield = true\n')
+        written.insert(0, path)
     return written
 
 
@@ -152,16 +161,21 @@ def propose(repo: Path, profile: str | list[str] | None = None, mode: str | None
     so every profile layer is proposed with its default paths (re-run init after bootstrapping to fit them)."""
     names = [profile] if isinstance(profile, str) else list(profile or detect_profiles(repo))
     profs = {}
+    user = config.load_user()
     for name in names:
-        prof = load_toml(kit_root() / "profiles" / name / "profile.toml")
-        if not prof:
-            raise InitError(f"unknown profile {name!r}; known: {', '.join(profile_names())}")
-        profs[name] = prof
+        try:  # kit profiles first, then org-pack profiles, exactly like config.load resolves `profile`
+            profs[name] = load_toml(config.resolve_extends(f"stack/{name}", user))
+        except config.ConfigError:
+            raise InitError(f"unknown profile {name!r}; known: {', '.join(profile_names())}") from None
     primary = names[0]
+    current = load_toml(repo / ".harness" / "harness.toml")  # a greenfield placeholder: keep its mode and org
+    mode = mode or current.get("mode")
     out = repo / ".harness" / "_proposal"
     out.mkdir(parents=True, exist_ok=True)
     lines = ["# Proposed by `ahk init` — review, edit, then: ahk init --accept", "version = 1",
-             f'profile = "{primary}"', 'org = "none"'] + ([f'mode = "{mode}"'] if mode else [])
+             f'profile = "{primary}"', f'org = "{current.get("org", "none")}"'] + ([f'mode = "{mode}"'] if mode else [])
+    if current.get("extends"):
+        lines.append(f"extends = {_toml_list(current['extends'])}")
     if len(names) > 1:
         lines.append(f"stacks = {_toml_list(names)}")
     lines += ["", "[matrix]", "# tenant = [\"tenant-a\", \"tenant-b\"]", ""]
@@ -219,14 +233,16 @@ def accept(repo: Path, force: bool = False) -> list[Path]:
     src = repo / ".harness" / "_proposal"
     if not src.is_dir():
         raise InitError("no proposal; run: ahk init")
+    names = ("harness.toml", "invariants.md")
+    kept = [n for n in names if (repo / ".harness" / n).exists() and not force
+            and not (n == "harness.toml" and load_toml(repo / ".harness" / n).get("greenfield") is True)]
+    if kept:  # never drop a proposal silently: it may hold a stack the user just chose
+        raise InitError(f"{', '.join(kept)} already exist in .harness/; review .harness/_proposal, then "
+                        "`ahk init --accept --force` replaces them (the proposal is kept until then)")
     done = []
-    for name in ("harness.toml", "invariants.md"):
-        target = repo / ".harness" / name
-        placeholder = name == "harness.toml" and load_toml(target).get("greenfield") is True
-        if target.exists() and not force and not placeholder:
-            continue
-        shutil.copyfile(src / name, target)
-        done.append(target)
+    for name in names:
+        shutil.copyfile(src / name, repo / ".harness" / name)
+        done.append(repo / ".harness" / name)
     shutil.rmtree(src)
     return done
 

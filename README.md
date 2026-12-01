@@ -37,7 +37,7 @@ New project, no code yet:
 
 ```bash
 ahk init --mode indie                          # idea (lean canvas) → goal + milestones → stack → lean harness
-ahk init --mode company --spec <link|file>     # business spec → stack inside the org tech radar → full harness
+ahk init --mode company --org <pack> --spec <link|file>   # business spec → stack inside the org tech radar
 ahk plan check · ahk plan status                # indie: plan validation, progress toward the goal
 ahk stack catalog · ahk stack check · ahk init --accept-stack   # choose the stack, ADR, proposal, bootstrap
 ```
@@ -98,7 +98,7 @@ entries then go to `.git/info/exclude` instead of `.gitignore`.
 ## Commands
 
 ```
-ahk init [--profile P] [--mode indie|company] [--spec SRC] [--yes] | --accept | --accept-stack
+ahk init [--profile P] [--mode indie|company] [--org N] [--spec SRC] [--yes] | --accept [--force] | --accept-stack
 ahk render [--dry-run]     ahk doctor     ahk plan check|status     ahk stack catalog [--json] | check
 ahk feature-init <ID> [--size small] [--from URL]…    ahk status|resume [ID]    ahk use <ID>
 ahk intake [ID] --from URL | --paste STAGE [--source URL --revision R] | --refresh

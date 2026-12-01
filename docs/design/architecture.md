@@ -37,6 +37,11 @@ Rules:
 - `.mcp.json` and agent files are **rendered** from config, never hand-edited.
 - Without an org pack the kit runs on generic defaults (`org: none`).
 
+Tables merge key by key and lists are replaced, with one exception: `[[stage_overrides]]` accumulate
+across every layer (kit, mode preset, stack profiles, org pack, project, user), and overrides of the same
+stage merge, later layers winning per key. An org pack can therefore disable a stage while a project
+retitles another; a project re-enables a stage with `enabled = true`.
+
 ### 2.1 Why an org pack
 
 Some knowledge is true for every repo in an organization but must not be public.

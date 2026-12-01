@@ -65,16 +65,35 @@ def check(repo: Path) -> tuple[list[str], list[str], dict]:
         return [f"stack.toml: {exc}"], [], {}
     if not d:
         return ["missing .harness/stack.toml (the harness-init skill writes it with you)"], [], {}
+    shape = _shape_errors(d)
+    if shape:
+        return shape, [], d
     known = _profiles(config.load(repo))
-    profiles = d.get("profiles", [])
+    profiles = d["profiles"]
     errors = [] if profiles else ["stack: list at least one profile (ahk stack catalog)"]
     errors += [f"stack: unknown profile {p!r} (ahk stack catalog)" for p in profiles if p not in known]
-    if not d.get("rationale", {}).get("drivers"):
+    if not d["rationale"]["drivers"]:
         errors.append("stack: rationale.drivers must say what drove the choice")
     warnings = [] if any(o.get("verdict") == "rejected" for o in d.get("options", [])) else \
         ["stack: no rejected alternative recorded; say what else was considered"]
     radar_errors, radar_warnings = _radar(config.load(repo).get("stack_radar", {}), d)
     return errors + radar_errors, warnings + radar_warnings, d
+
+
+def _strings(value: object) -> bool:
+    return isinstance(value, list) and all(isinstance(v, str) for v in value)
+
+
+def _shape_errors(d: dict) -> list[str]:
+    errors = [] if _strings(d.get("profiles")) else ["stack: profiles must be a list of profile names"]
+    if not isinstance(d.get("choices", {}), dict):
+        errors.append("stack: [choices] must be a table (area = choice)")
+    if not (isinstance(d.get("options", []), list) and all(isinstance(o, dict) for o in d.get("options", []))):
+        errors.append("stack: options must be [[options]] tables (name, verdict, reason)")
+    rationale = d.get("rationale")
+    if not (isinstance(rationale, dict) and _strings(rationale.get("drivers"))):
+        errors.append("stack: rationale.drivers must be a list of what drove the choice")
+    return errors
 
 
 def _on(entry: str, terms: list[str]) -> bool:
@@ -135,10 +154,10 @@ def accept(repo: Path) -> dict:
     known = _profiles(cfg)
     bootstrap = [(p, known[p].get("choose", {}).get("bootstrap", "")) for p in d["profiles"]]
     bootstrap = [(p, cmd) for p, cmd in bootstrap if cmd]
+    proposal = init.propose(repo, d["profiles"], mode=mode, greenfield=True)  # first: it can still fail
     adr = _adr_path(repo)
     adr.parent.mkdir(parents=True, exist_ok=True)
     adr.write_text(_adr(d, mode, bootstrap))
-    proposal = init.propose(repo, d["profiles"], mode=mode, greenfield=True)
     choice = " + ".join(d["profiles"])
     ledger.record(repo, feature=None, stage="stack", kind="decision", task=f"tech stack for {repo.name} ({mode})",
                   candidates=[choice] + [o.get("name", "") for o in d.get("options", [])],

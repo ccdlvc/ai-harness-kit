@@ -10,7 +10,9 @@ description: "Sets up the harness in a repository: runs `ahk init`, then refines
 `ahk init` says "No stack detected" on an empty repository. Ask which kind of project this is:
 
 - **indie** — one person shipping fast toward a goal: `ahk init --mode indie`.
-- **company** — a team building from a business spec: `ahk init --mode company --spec <tracker-or-wiki-link|file>`.
+- **company** — a team building from a business spec:
+  `ahk init --mode company --org <org-pack> --spec <tracker-or-wiki-link|file>` (`--org` makes the org's
+  tech radar, gates and stages apply from the start; register it first with `ahk org add`).
 
 **Indie: plan the idea.** Brainstorm `.harness/idea.md` with the user, one question at a time, in this
 order: Problem → Target User → Alternatives → Unique Value → MVP Scope (at most 5 must-have features) →

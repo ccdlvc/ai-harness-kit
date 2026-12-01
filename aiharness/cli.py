@@ -14,7 +14,7 @@ from . import (config, context, doctor, egress, evals, experience, feature, feed
                intake, mcp_server, notify, plan, stack, verify)
 from . import judge as judge_mod
 from .knowledge import harvest, publish, scopes, search as ksearch
-from .util import harness_home, repo_root, safe_id
+from .util import harness_home, load_toml, repo_root, safe_id
 
 KNOWN_ERRORS = (feature.FeatureError, intake.IntakeError, config.ConfigError, experience.ExperienceError,
                 init.InitError, install.InstallError, publish.PublishError, KeyError, ValueError, FileNotFoundError,
@@ -48,15 +48,22 @@ def cmd_init(a, repo):
         print("Next: bootstrap the code, review .harness/_proposal, then: ahk init --accept. If the generated layout "
               "differs, adjust [layers.*].paths in .harness/harness.toml, then: ahk render")
         return 0
+    current = load_toml(repo / ".harness" / "harness.toml")
+    if a.mode and current and a.mode != current.get("mode", "company"):
+        raise init.InitError(f"this project is already mode {current.get('mode', 'company')!r}; "
+                             "change `mode` in .harness/harness.toml to switch")
     if a.accept:
         _print([str(p) for p in init.accept(repo, force=a.force)])
-    elif not (repo / ".harness" / "harness.toml").exists():
+    elif current and a.spec:
+        for path in init.planning(repo, current.get("mode", "company"), a.spec):
+            print(f"created   {path.relative_to(repo)}")
+    elif not current:
         if not a.profile and init.detect_profiles(repo) == ["generic"]:
             if not a.mode:
                 print("No stack detected. A new project? Start with: ahk init --mode indie   (idea → goal → stack)\n"
                       "  or: ahk init --mode company --spec <link|file>   (business spec → stack)")
             else:
-                for path in init.greenfield(repo, a.mode, spec=a.spec):
+                for path in init.greenfield(repo, a.mode, spec=a.spec, org=a.org):
                     print(f"created   {path.relative_to(repo)}")
                 if a.mode == "indie":
                     print("Next: fill .harness/idea.md and .harness/goal.toml (the harness-init skill brainstorms them "
@@ -67,6 +74,8 @@ def cmd_init(a, repo):
                 return 0
         paths = init.propose(repo, a.profile, mode=a.mode)
         print("Proposal written:\n  " + "\n  ".join(str(p.relative_to(repo)) for p in paths))
+        for path in init.planning(repo, a.mode or "company", a.spec):  # indie plan / spec for existing code too
+            print(f"created   {path.relative_to(repo)}")
         if not a.yes:
             print("Review it (or let an agent refine it with the harness-init skill), then: ahk init --accept")
             return 0
@@ -255,8 +264,9 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("init"); s.add_argument("--profile"); s.add_argument("--yes", action="store_true")
     s.add_argument("--mode", choices=list(config.MODES)); s.add_argument("--spec")
-    s.add_argument("--accept-stack", action="store_true")
-    s.add_argument("--accept", action="store_true"); s.add_argument("--force", action="store_true")
+    once = s.add_mutually_exclusive_group()
+    once.add_argument("--accept", action="store_true"); once.add_argument("--accept-stack", action="store_true")
+    s.add_argument("--force", action="store_true"); s.add_argument("--org")
     s.add_argument("--dry-run", action="store_true")
     s = sub.add_parser("render"); s.add_argument("--dry-run", action="store_true")
     sub.add_parser("doctor")
@@ -337,7 +347,8 @@ def dispatch(a, repo) -> int:
         if a.action == "status":
             goal = plan.progress(repo)
             print(plan.progress_text(goal) if goal else
-                  "No goal set yet: fill .harness/goal.toml (or start with: ahk init --mode indie), then: ahk plan check")
+                  "No goal to track yet: fill .harness/goal.toml (ahk init --mode indie creates it) and fix what "
+                  "`ahk plan check` reports")
             return 0
         errors, warnings = plan.check(repo)
         for line in [*(f"error: {e}" for e in errors), *(f"warning: {w}" for w in warnings)] or ["plan ok"]:

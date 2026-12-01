@@ -42,7 +42,7 @@ Run tests: `PYTHONPATH=.:tests python3.12 -m unittest discover -s tests`.
 
 ## Phase 3 — company
 
-- [x] **T8 company spec intake** — `ahk init --mode company --spec <src>` → `.harness/_proposal/biz-spec.md` with
+- [x] **T8 company spec intake** — `ahk init --mode company [--org NAME] --spec <src>` → `.harness/spec/biz-spec.md` with
   provenance; without `--spec`, an explanation. Test with a file spec.
 - [x] **T9 tech radar** — `stack_radar` trusted-only; `stack.check` hold without `override_reason` → error, trial →
   warning; catalog shows the radar; example org pack. Tests incl. project cannot set it.

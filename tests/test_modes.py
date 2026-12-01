@@ -2,6 +2,7 @@ import contextlib
 import io
 import os
 import unittest
+from pathlib import Path
 
 from helpers import TempRepoCase
 from aiharness import cli, config, init
@@ -42,6 +43,25 @@ class ModeLayerTest(TempRepoCase):
         self.write(".harness/harness.toml", 'version = 1\nmode = "solo"\n')
         with self.assertRaises(config.ConfigError):
             config.load(self.repo)
+
+
+class OrgPackCase(TempRepoCase):
+    def org_pack(self, org_toml: str = "") -> Path:
+        pack = self.tmp / "orgpack"
+        pack.mkdir()
+        (pack / "org.toml").write_text('name = "acme"\n' + org_toml)
+        (self.home / "config.toml").write_text(f'[orgs]\nacme = "{pack}"\n')
+        return pack
+
+
+class LayeredOverridesTest(OrgPackCase):
+    def test_org_overrides_and_project_overrides_both_apply(self):
+        self.org_pack('[[stage_overrides]]\nid = "release"\nenabled = false\n')
+        self.write(".harness/harness.toml",
+                   'version = 1\norg = "acme"\n[[stage_overrides]]\nid = "story"\ntitle = "Team story"\n')
+        stages = stages_mod.load(config.load(self.repo))
+        self.assertNotIn("release", [s["id"] for s in stages])          # the org's override survives
+        self.assertEqual(stages_mod.get(stages, "story")["title"], "Team story")
 
 
 class LeanReviewTest(TempRepoCase):
@@ -102,6 +122,47 @@ class GreenfieldIndieTest(TempRepoCase):
         self.assertFalse((self.repo / ".harness/idea.md").exists())
         self.assertIn("ahk init --accept-stack", out)
         self.assertIn(".harness/spec/", init.GITIGNORE)
+
+
+class InitFlagsTest(OrgPackCase):
+    def _cli(self, *args):
+        cwd = os.getcwd()
+        os.chdir(self.repo)
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                code = cli.main(list(args))
+        finally:
+            os.chdir(cwd)
+        return code, out.getvalue()
+
+    def test_company_greenfield_keeps_the_org_through_the_stack_decision(self):
+        from aiharness import stack
+        from test_stack import DECISION
+        self.org_pack()
+        self.write("spec.md", "# Card controls\nFreeze a lost card.\n")
+        self.assertEqual(self._cli("init", "--mode", "company", "--org", "acme", "--spec", "spec.md")[0], 0)
+        self.assertEqual(config.load(self.repo)["org"], "acme")   # the radar check sees the org pack
+        (self.repo / ".harness/stack.toml").write_text(DECISION)
+        stack.accept(self.repo)
+        self.assertIn('org = "acme"', (self.repo / ".harness/_proposal/harness.toml").read_text())
+
+    def test_mode_on_existing_code_still_starts_the_plan(self):
+        self.write("build.gradle", "plugins {}\n")
+        self.assertEqual(self._cli("init", "--mode", "indie")[0], 0)
+        self.assertIn('mode = "indie"', (self.repo / ".harness/_proposal/harness.toml").read_text())
+        self.assertTrue((self.repo / ".harness/idea.md").is_file())
+        self.assertTrue((self.repo / ".harness/goal.toml").is_file())
+
+    def test_changing_the_mode_of_an_initialised_repo_is_an_error(self):
+        self._cli("init", "--mode", "indie")
+        code, out = self._cli("init", "--mode", "company", "--spec", "x.md")
+        self.assertEqual(code, 1)
+        self.assertIn("already", out)
+
+    def test_accept_and_accept_stack_are_exclusive(self):
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            cli.main(["init", "--accept", "--accept-stack"])
 
 
 if __name__ == "__main__":

@@ -132,6 +132,35 @@ class ProgressTest(TempRepoCase):
         text = plan.progress_text(plan.progress(self.repo, today=dt.date(2026, 12, 5)))
         self.assertIn("M2 Growth (due 2027-02-20): no features listed", text)
 
+    def test_progress_never_crashes_on_a_malformed_goal(self):
+        broken = [GOAL.replace("due = 2027-01-10", "due = 2027-01-10T10:00:00"),       # datetime, not date
+                  'goal = "x"\n',
+                  GOAL.replace("[[milestones]]", "[milestones]", 1).split("[[milestones]]")[0],
+                  GOAL.replace('"invoice-create"', '"../../x"')]
+        self._ship("invoice-create", "2026-12-10")
+        state = feature.load(self.repo, "invoice-create")
+        state["stages"]["release"]["recorded_at"] = "garbage"
+        feature.save(self.repo, state)
+        for text in broken:
+            with self.subTest(goal=text[:40]):
+                (self.repo / ".harness/goal.toml").write_text(text)
+                plan.progress(self.repo, today=dt.date(2026, 12, 21))  # must not raise
+                context.l0(self.repo)                                  # the session-start hook neither
+
+    def test_check_rejects_datetimes_where_dates_are_expected(self):
+        (self.repo / ".harness/goal.toml").write_text(GOAL.replace("deadline = 2027-02-28", "deadline = 2027-02-28T09:00:00"))
+        self.assertTrue(any("deadline" in e for e in plan.check(self.repo)[0]))
+
+    def test_velocity_counts_features_shipped_outside_the_milestones(self):
+        self._ship("hotfix-login", "2026-12-11")
+        self.assertIsNotNone(plan.progress(self.repo, today=dt.date(2026, 12, 21))["velocity"])
+
+    def test_an_overdue_milestone_is_reported_not_emptied(self):
+        self._ship("invoice-create", "2026-12-21")
+        p = plan.progress(self.repo, today=dt.date(2027, 1, 20))  # M1 was due 2027-01-10
+        self.assertIsNone(p["advice"])
+        self.assertIn("Overdue: M1 was due 2027-01-10", plan.progress_text(p))
+
     def test_goal_is_pinned_in_the_session_digest(self):
         self.assertIn("Goal: Freelancers send an invoice in under two minutes", context.l0(self.repo))
 

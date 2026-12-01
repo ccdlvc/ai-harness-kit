@@ -4,6 +4,8 @@ import os
 import unittest
 
 from helpers import TempRepoCase
+from unittest import mock
+
 from aiharness import cli, config, init, stack
 from aiharness.judge import ledger
 from aiharness.util import kit_root, load_toml
@@ -102,6 +104,40 @@ class DecisionTest(TempRepoCase):
         self.assertEqual((cfg["mode"], cfg["profile"]), ("indie", "web-frontend"))
         self.assertTrue((self.repo / ".harness/stack.toml").is_file())  # the decision record survives
 
+    def test_org_pack_profiles_work_from_check_to_proposal(self):
+        pack = self.tmp / "orgpack"
+        (pack / "profiles" / "acme-java").mkdir(parents=True)
+        (pack / "org.toml").write_text('name = "acme"\n')
+        spring = (kit_root() / "profiles/spring-gradle/profile.toml").read_text()
+        (pack / "profiles/acme-java/profile.toml").write_text(spring.replace('name = "spring-gradle"', 'name = "acme-java"'))
+        (self.home / "config.toml").write_text(f'[orgs]\nacme = "{pack}"\n')
+        self._decide(DECISION.replace('["web-frontend", "node-ts"]', '["acme-java"]'))
+        self.assertEqual(stack.check(self.repo)[0], [])
+        stack.accept(self.repo)
+        self.assertIn('profile = "acme-java"', (self.repo / ".harness/_proposal/harness.toml").read_text())
+
+    def test_a_failed_accept_writes_nothing(self):
+        self._decide()
+        with mock.patch.object(init, "propose", side_effect=init.InitError("boom")):
+            with self.assertRaises(init.InitError):
+                stack.accept(self.repo)
+        self.assertFalse((self.repo / "docs/adr").exists())
+        self.assertEqual(ledger.read(self.repo), [])
+
+    def test_wrong_types_are_reported_not_crashed_on(self):
+        self._decide('profiles = "web-frontend"\nchoices = ["a"]\noptions = ["x"]\n[rationale]\ndrivers = "speed"\n')
+        errors = "\n".join(stack.check(self.repo)[0])
+        for key in ("profiles", "choices", "options", "drivers"):
+            self.assertIn(key, errors)
+
+    def test_accept_keeps_the_proposal_when_it_would_not_be_applied(self):
+        self._decide()
+        stack.accept(self.repo)
+        (self.repo / ".harness/harness.toml").write_text('version = 1\nprofile = "generic"\n')  # a real config
+        with self.assertRaises(init.InitError):
+            init.accept(self.repo)
+        self.assertTrue((self.repo / ".harness/_proposal/harness.toml").is_file())
+
     def test_cli_reports_a_missing_decision_without_a_traceback(self):
         code, out = self._cli("init", "--accept-stack")
         self.assertEqual(code, 1)
@@ -157,9 +193,11 @@ class BootstrapGateTest(TempRepoCase):
                   "composer create-project laravel/laravel app", "rails new app",
                   "uvx --from django django-admin startproject config .", "flutter create app", "cargo init",
                   "cargo new cli", "dotnet new webapi -o src/Api", "uv init", "go mod init example.com/app",
-                  "npx @react-native-community/cli init App"]
+                  "npx @react-native-community/cli init App", "npx --yes create-vite@latest app",
+                  "cd web && npx -y create-next-app@latest ."]
     ORDINARY = ["npm test", "npm run build", "cargo build", "go test ./...", "uv run pytest", "dotnet build",
-                "flutter test", "rails server", "gradle build", "git status", "npx vitest run"]
+                "flutter test", "rails server", "gradle build", "git status", "npx vitest run",
+                "dotnet new --list", "dotnet new list", "dotnet new search react"]
 
     def test_project_generators_are_gated_and_ordinary_commands_are_not(self):
         import re
