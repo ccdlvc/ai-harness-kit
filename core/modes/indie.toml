@@ -1,0 +1,45 @@
+# Indie mode: one person shipping fast toward a goal (.harness/goal.toml). Lean SDD per feature:
+# story + acceptance criteria + approach → TDD on the core logic → code review → verify → ship.
+# Loaded right after the kit defaults when harness.toml says mode = "indie"; every later layer overrides it.
+
+[features]
+size = "small"                      # one feature.md per feature
+
+[review]
+stack_reviewers = false             # code-reviewer only; security-reviewer when auth, payment or personal data is touched
+
+[[stage_overrides]]
+id = "biz-spec"
+enabled = false
+
+[[stage_overrides]]
+id = "epic"
+enabled = false
+
+[[stage_overrides]]
+id = "impact"
+enabled = false
+
+[[stage_overrides]]
+id = "hld"
+enabled = false
+
+[[stage_overrides]]
+id = "technical-solution"
+enabled = false
+
+[[stage_overrides]]
+id = "contract"
+enabled = false
+
+[[stage_overrides]]
+id = "story"
+intake = false
+title = "Story, acceptance criteria and approach"
+required_sections = ["Stories", "Acceptance Criteria", "Examples", "Approach", "Open Questions"]
+
+[[stage_overrides]]
+id = "release"
+title = "Ship"
+required_sections = ["Shipped"]
+exit.checks = []

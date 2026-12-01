@@ -9,10 +9,11 @@ def _base() -> list[dict]:
 
 
 def load(cfg: dict) -> list[dict]:
-    overrides = {o["id"]: o for o in cfg.get("stage_overrides", [])}
+    overrides: dict[str, dict] = {}
+    for o in cfg.get("stage_overrides", []):  # later layers refine earlier ones (mode preset → project)
+        overrides[o["id"]] = deep_merge(overrides.get(o["id"], {}), o)
     merged = [deep_merge(s, overrides.get(s["id"], {})) for s in _base()]
-    extra = [o for o in cfg.get("stage_overrides", []) if o["id"] not in {s["id"] for s in merged}]
-    merged.extend(deep_merge(o) for o in extra)
+    merged.extend(o for sid, o in overrides.items() if sid not in {s["id"] for s in merged})
     enabled = [s for s in merged if s.get("enabled", True)]
     ids = {s["id"] for s in enabled}
     # A disabled stage disappears from dependency lists; its own prerequisites are inherited.

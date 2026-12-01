@@ -84,18 +84,30 @@ def _set(d: dict, path: tuple, value: object) -> None:
         d[path[-1]] = value
 
 
+MODES = ("company", "indie")
+
+
 def load(repo: Path) -> dict:
     """Return the merged configuration for a repo (never mutates inputs)."""
     user = load_user()
     project = load_toml(project_file(repo))
+    mode = project.get("mode", "company")
+    if mode not in MODES:
+        raise ConfigError(f"mode must be one of {', '.join(MODES)}, not {mode!r}")
     chain = extends_chain(project)
     layers = [load_toml(kit_root() / "core" / "defaults.toml")]
+    if mode != "company":  # the mode preset sits right above the kit defaults; every other layer overrides it
+        layers.append(load_toml(kit_root() / "core" / "modes" / f"{mode}.toml"))
     for entry in chain:
         layers.append(load_toml(resolve_extends(entry, user)))
     trusted = deep_merge(*layers, user.get("override", {}))
     merged = deep_merge(*layers, project, user.get("override", {}))
     for path in TRUSTED_ONLY:
         _set(merged, path, _get(trusted, path))
+    # Lists are replaced when layers merge; stage overrides accumulate instead (stages.load merges them by id).
+    merged["stage_overrides"] = [o for layer in (*layers, project, user.get("override", {}))
+                                 for o in layer.get("stage_overrides", [])]
+    merged["mode"] = mode
     merged["_extends"] = chain
     merged["_user"] = user
     merged["_repo"] = str(repo)
