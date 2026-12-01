@@ -21,6 +21,10 @@ class TrustedConfigTest(TempRepoCase):
         self.assertEqual(cfg["egress"]["secret"], [])
         self.assertEqual(cfg["notify"]["webhook_env"], "AHK_SLACK_WEBHOOK")
 
+    def test_project_cannot_lower_the_confirmation_carry_threshold(self):
+        self.write(".harness/harness.toml", '[judge]\ncarry_min_similarity = 0.1\n')
+        self.assertEqual(config.load(self.repo)["judge"]["carry_min_similarity"], 0.98)
+
 
 class GateFailsClosedTest(TempRepoCase):
     def test_malformed_judge_reply_asks(self):
