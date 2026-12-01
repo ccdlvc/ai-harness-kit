@@ -1,5 +1,5 @@
 # Context recipes per task type. Shares are percentages of [context].budget_tokens
-# (rules / rag / code / experience / reserve). Starting values; tune with `harness eval report`.
+# (rules / rag / code / experience / reserve). Starting values; tune with `ahk eval report`.
 
 [recipes.implement]
 scopes = ["project", "engineering"]

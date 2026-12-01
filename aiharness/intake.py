@@ -141,7 +141,7 @@ def fetch(source: str, repo: Path, cfg: dict) -> dict:
     except (urllib.error.URLError, http.client.HTTPException, OSError, KeyError, ValueError,
             IndexError, TypeError) as exc:
         raise IntakeError(f"could not fetch {source} via {adapter} ({exc}). "
-                          "Check the token env vars, or use: harness intake <id> --paste <stage> < file") from exc
+                          "Check the token env vars, or use: ahk intake <id> --paste <stage> < file") from exc
     return {"adapter": adapter, "url": source, **data}
 
 

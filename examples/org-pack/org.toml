@@ -1,5 +1,5 @@
 # Example org pack (keep the real one in a PRIVATE repository).
-# Register it on each machine: harness org add <git-url-or-path> --name example-org
+# Register it on each machine: ahk org add <git-url-or-path> --name example-org
 version = 1
 name = "example-org"
 model_provider = "anthropic"

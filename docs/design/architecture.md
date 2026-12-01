@@ -53,7 +53,7 @@ hard-coded into the kit (which then cannot be open-sourced).
 | Notify | team channel | notifier |
 | Extra agents/skills | domain expert agents, vendor checklists | roles |
 
-`harness org add <git-url>` registers a pack. A single-repo user can skip it.
+`ahk org add <git-url>` registers a pack. A single-repo user can skip it.
 
 ## 3. Capability tiers
 
@@ -66,7 +66,7 @@ Missing components reduce features. They never break the workflow.
 | +Judge | a judge backend | ranking, relevance verification, automatic action gating |
 | +Integrations | personal tokens | ticket/wiki sync, APM MCP, notifications |
 
-`harness doctor` reports the active tier and the judge backend in use.
+`ahk doctor` reports the active tier and the judge backend in use.
 
 ## 4. Judge
 
@@ -79,7 +79,7 @@ rank(task, candidates) · verify(task, chunks) · evaluate(task, checks) · gate
 
 | Backend | When | Notes |
 |---|---|---|
-| `kev` | local scoring service reachable (`harness jev up`) | highest quality |
+| `kev` | local scoring service reachable (`ahk jev up`) | highest quality |
 | `llm` | no local service | small LLM as judge, fixed prompt, JSON probabilities |
 | `none` | nothing available | gate → ask user · verify → mark `unverified` · rank → user picks |
 
@@ -232,7 +232,7 @@ remembering.
 
 **Review cadence:** project-scope proposals are reviewed in the release-stage
 harvest of the feature; stack- and org-scope proposals are collected into a
-weekly digest (`harness feedback review`), which gives time to observe repeats
+weekly digest (`ahk feedback review`), which gives time to observe repeats
 across projects without slowing features down.
 
 ## 5. Knowledge
@@ -315,7 +315,7 @@ Signals by stage:
 | post-release | an incident linked to the feature | experience + project runbook |
 
 ```
-harness knowledge harvest PROJ-123
+ahk knowledge harvest PROJ-123
  → knowledge-delta.md (each item: scope, target, source)
  → project items: written to the working tree, shipped with the PR
  → company items: redacted per org compliance, then published as a child page of
@@ -417,7 +417,7 @@ them instead of authoring them.
 | `paste` | fallback | no adapter or token: content comes from stdin/clipboard/file |
 
 ```
-harness feature-init PROJ-123 \
+ahk feature-init PROJ-123 \
   --from https://example.atlassian.net/browse/PROJ-123 \
   --from https://example.atlassian.net/wiki/spaces/ENG/pages/1001
 ```
@@ -428,13 +428,13 @@ harness feature-init PROJ-123 \
 4. **Intake checks** from the developer's view: acceptance criteria present, IDs assigned, each one testable, scope stated.
 5. Findings become **questions for the owner** (`owner: product`), not edits by the developer. A question blocks only the stages it `affects`; the developer may continue with an explicit, recorded assumption.
 
-`harness intake refresh <id>` re-fetches. A changed revision marks the intake
+`ahk intake refresh <id>` re-fetches. A changed revision marks the intake
 stages and every downstream stage `stale`.
 
-## 7. `harness init`
+## 7. `ahk init`
 
 ```
-harness init [--profile auto] [--dry-run]
+ahk init [--profile auto] [--dry-run]
  1. detect    build files → profile; no match → ask
  2. scaffold  profile skeleton: harness.toml with TODOs, agent templates
  3. propose   Claude scans the repo (code graph if present) and drafts layers,
@@ -524,15 +524,15 @@ reproducibility.
 git clone https://github.com/<owner>/ai-harness-kit ~/ai-harness-kit
 ~/ai-harness-kit/install.sh                 # CLI + Claude Code plugin + graphify + user config + doctor
 ~/ai-harness-kit/install.sh --with rag,kev  # same, plus optional components
-harness install rag | kev | graph           # add a component later
-harness doctor
+ahk install rag | kev | graph           # add a component later
+ahk doctor
 ```
 
-| Component | Requires | `harness install <x>` does | Runtime |
+| Component | Requires | `ahk install <x>` does | Runtime |
 |---|---|---|---|
 | `rag` ([mcp-local-rag](https://www.npmjs.com/package/mcp-local-rag)) | Node ≥ 18 | install a pinned version, pre-fetch the embedding model to `~/.ai-harness/cache/models`, create `~/.ai-harness/rag/`, render `.mcp.json` entries | stdio MCP, started by the agent |
-| `kev` ([jaredpalmer/kev](https://github.com/jaredpalmer/kev), Apache-2.0) | uv, Python 3.12–3.13; Apple Silicon (MLX) or CUDA GPU | clone at a pinned tag into `~/.ai-harness/kev`, `uv sync --extra serve`, pick model size from RAM/GPU, verify weight checksums | `harness jev up\|down\|status` → HTTP `127.0.0.1:8009` |
-| `graph` ([graphify](https://github.com/Graphify-Labs/graphify), PyPI `graphifyy`) — **installed by default** | Python, uv | `uv tool install graphifyy==<pinned>`, `graphify install --platform claude` (or the user's agent), build the first index of the repo on `harness init` | CLI (`query`, `explain`, `path`, `section`, `merge-graphs`) + post-edit `graphify update .` hook |
+| `kev` ([jaredpalmer/kev](https://github.com/jaredpalmer/kev), Apache-2.0) | uv, Python 3.12–3.13; Apple Silicon (MLX) or CUDA GPU | clone at a pinned tag into `~/.ai-harness/kev`, `uv sync --extra serve`, pick model size from RAM/GPU, verify weight checksums | `ahk jev up\|down\|status` → HTTP `127.0.0.1:8009` |
+| `graph` ([graphify](https://github.com/Graphify-Labs/graphify), PyPI `graphifyy`) — **installed by default** | Python, uv | `uv tool install graphifyy==<pinned>`, `graphify install --platform claude` (or the user's agent), build the first index of the repo on `ahk init` | CLI (`query`, `explain`, `path`, `section`, `merge-graphs`) + post-edit `graphify update .` hook |
 
 Graphify is the default index and search tool for code **and** documents: it
 builds an AST graph of the code, links Markdown sections, and `merge-graphs`
@@ -603,7 +603,7 @@ question add|resolve <id> …
 ### 9.1 Adopting the kit in a repo that already has a hand-made harness
 
 1. Move organization-wide content into a private org pack.
-2. Run `harness init --dry-run`; compare the rendered agents and invariants with the existing harness files.
+2. Run `ahk init --dry-run`; compare the rendered agents and invariants with the existing harness files.
 3. Import an in-flight feature checkpoint into `.harness/features/`.
 4. Keep the old harness until a replay of a completed feature through the kit gives equivalent results, then remove it (through the action gate).
 

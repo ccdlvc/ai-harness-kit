@@ -14,7 +14,7 @@ Check:
 - Superseded code, tests, fixtures and config were removed — no parallel "old" versions kept.
 - Errors handled explicitly; no secrets or sensitive values in code or logs; invariants in
   `.harness/invariants.md` hold.
-- Experience: `harness memory recall "<area>"` — repeat of a known failure?
+- Experience: `ahk memory recall "<area>"` — repeat of a known failure?
 
 Write `.harness/features/<ID>/review/code-reviewer.json`:
 

@@ -113,7 +113,7 @@ def prepare(repo: Path, query: str, stage: str | None = None, task_type_: str | 
     rag_items = _rag(repo, cfg, query, scopes, cap["rag"], light) if recipe["shares"]["rag"] else []
     items = (_rules(repo, cfg)[: cap["rules"]] + rag_items + ([] if light else _code(repo, query, cap["code"]))
              + (_experience(repo, query, cap["experience"]) if recipe["shares"]["experience"] else []))
-    lines, used, kept = [f"Context ({ttype}) — expand with: harness context expand <id>"], 0, []
+    lines, used, kept = [f"Context ({ttype}) — expand with: ahk context expand <id>"], 0, []
     used = estimate_tokens(lines[0])
     for item in items:
         note = f" [{item['note']}]" if item.get("note") else ""
@@ -135,7 +135,7 @@ def prepare(repo: Path, query: str, stage: str | None = None, task_type_: str | 
 def expand(repo: Path, item_id: str) -> str:
     pack = {**read_json(_store(repo) / "pack-signal.json", {}), **read_json(_store(repo) / "pack.json", {})}
     if item_id not in pack:
-        raise KeyError(f"{item_id} is not in the last context pack; run: harness context prepare")
+        raise KeyError(f"{item_id} is not in the last context pack; run: ahk context prepare")
     _log(repo, kind="expand", id=item_id)
     return pack[item_id]["full"]
 
@@ -165,7 +165,7 @@ def l0(repo: Path) -> str:
             parts.append("Next: " + feature.next_action(repo, fid))
         except (feature.FeatureError, ValueError, KeyError):
             pass
-    parts.append("Tools: harness context prepare|expand · harness status · graphify query")
+    parts.append("Tools: ahk context prepare|expand · ahk status · graphify query")
     return "\n".join(parts)[:limit]
 
 

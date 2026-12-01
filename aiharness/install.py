@@ -92,7 +92,7 @@ def _pidfile() -> Path:
 def jev_up(size: str | None = None) -> str:
     kev = harness_home() / "kev"
     if not kev.exists():
-        raise InstallError("kev is not installed; run: harness install kev")
+        raise InstallError("kev is not installed; run: ahk install kev")
     if jev_status().startswith("running"):
         return jev_status()
     log = harness_home() / "logs" / "kev.log"

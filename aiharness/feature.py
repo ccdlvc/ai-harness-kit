@@ -39,7 +39,7 @@ def state_path(repo: Path, fid: str) -> Path:
 def load(repo: Path, fid: str) -> dict:
     state = read_json(state_path(repo, fid))
     if state is None:
-        raise FeatureError(f"feature {fid} not found; run: harness feature-init {fid}")
+        raise FeatureError(f"feature {fid} not found; run: ahk feature-init {fid}")
     for stage in stages_mod.load(config.load(repo)):  # stages added by overrides after feature-init
         state["stages"].setdefault(stage["id"], {"status": "pending"})
     return state
@@ -74,7 +74,7 @@ def init_feature(repo: Path, fid: str, title: str | None = None, size: str | Non
     except ValueError as exc:
         raise FeatureError(str(exc)) from exc
     if state_path(repo, fid).exists():
-        raise FeatureError(f"feature {fid} already exists; use: harness resume {fid}")
+        raise FeatureError(f"feature {fid} already exists; use: ahk resume {fid}")
     cfg = config.load(repo)
     size = size or cfg.get("features", {}).get("size", "standard")
     if size not in ("small", "standard"):
@@ -219,7 +219,7 @@ def record(repo: Path, fid: str, sid: str, artifacts: list[str] | None = None,
     fdir = feature_dir(repo, fid)
     main = artifact_path(repo, state, stage)
     if not main.is_file():
-        raise FeatureError(f"artifact missing: {main} (create it with: harness artifact {fid} {sid})")
+        raise FeatureError(f"artifact missing: {main} (create it with: ahk artifact {fid} {sid})")
     if state["size"] == "small":
         text = small_section(main.read_text(), sid) or ""
         if not _content(text):
@@ -302,7 +302,7 @@ def next_action(repo: Path, fid: str) -> str:
             verb = "re-check" if status == "stale" else ("import" if stage.get("intake") else "produce")
             path = artifact_path(repo, state, stage)
             return (f"{stage['id']} ({stage['title']}): {verb} {path.relative_to(repo)} — roles: {roles}; "
-                    f"then: harness record {fid} --stage {stage['id']}")
+                    f"then: ahk record {fid} --stage {stage['id']}")
     return "all stages recorded — feature done"
 
 

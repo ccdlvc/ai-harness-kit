@@ -97,10 +97,10 @@ def _verification_passed(ctx: dict) -> tuple[bool, str]:
     from .verify import runs
     found = runs(Path(ctx["feature_dir"]) / "verify")
     if not found:
-        return False, "no verification run; use: harness verify <id>"
+        return False, "no verification run; use: ahk verify <id>"
     result = json.loads(found[-1].read_text())
     if result.get("partial"):
-        return False, "latest verification ran only some suites; run the full gate: harness verify <id>"
+        return False, "latest verification ran only some suites; run the full gate: ahk verify <id>"
     if result.get("worktree") and result["worktree"] != worktree_digest(Path(ctx["repo"])):
         return False, "code changed since the latest verification; run it again"
     return result.get("outcome") == "pass", f"latest verification: {result.get('outcome')}"
@@ -109,7 +109,7 @@ def _verification_passed(ctx: dict) -> tuple[bool, str]:
 def _harvest_done(ctx: dict) -> tuple[bool, str]:
     delta = Path(ctx["feature_dir"]) / "knowledge-delta.md"
     if not delta.is_file():
-        return False, "run: harness knowledge harvest <id>"
+        return False, "run: ahk knowledge harvest <id>"
     open_items = re.findall(r"^- \[ \] .*$", delta.read_text(), re.M)
     return (not open_items, f"{len(open_items)} harvest items still open" if open_items else "harvest complete")
 

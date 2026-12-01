@@ -16,4 +16,4 @@ AC-1: <!-- concrete input → expected output -->
 
 ## Open Questions
 
-<!-- harness question add {{id}} "..." --owner product --affects impact -->
+<!-- ahk question add {{id}} "..." --owner product --affects impact -->

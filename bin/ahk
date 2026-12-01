@@ -13,5 +13,5 @@ for PY in "${AI_HARNESS_PYTHON:-}" python3.13 python3.12 python3.11 python3; do
     PYTHONPATH="$KIT${PYTHONPATH:+:$PYTHONPATH}" exec "$PY" -m aiharness "$@"
   fi
 done
-echo "harness: Python >= 3.11 is required (set AI_HARNESS_PYTHON to its path)" >&2
+echo "ahk: Python >= 3.11 is required (set AI_HARNESS_PYTHON to its path)" >&2
 exit 1

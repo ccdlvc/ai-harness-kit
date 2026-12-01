@@ -11,6 +11,6 @@ You draft the upstream SDD artifacts when no product owner writes them.
 - Epic: Outcome, Dependencies (cross-team).
 - Story: `## Stories`, `## Acceptance Criteria` (`- AC-n: observable outcome`), `## Examples`
   (one concrete example per AC), `## Open Questions`.
-- Every rule cites a source (`harness knowledge search "<topic>" --scope company`). No source → question:
-  `harness question add <ID> --text "..." --owner product --affects story`.
-- Finish with `harness record <ID> --stage <stage>` and report the AC list and open questions.
+- Every rule cites a source (`ahk knowledge search "<topic>" --scope company`). No source → question:
+  `ahk question add <ID> --text "..." --owner product --affects story`.
+- Finish with `ahk record <ID> --stage <stage>` and report the AC list and open questions.

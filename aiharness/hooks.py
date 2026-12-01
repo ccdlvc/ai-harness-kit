@@ -1,4 +1,4 @@
-"""Claude Code hook entrypoints: `harness hook <event>` reads the hook JSON on stdin.
+"""Claude Code hook entrypoints: `ahk hook <event>` reads the hook JSON on stdin.
 
 Policy is enforced here, not left to the agent's memory. A hook must never break a session:
 any internal error is logged to .harness/hooks.log and the hook stays silent.
@@ -76,7 +76,7 @@ def _gate(repo: Path, cfg: dict, command: str, intent: str) -> dict | None:
 def _scope(repo: Path, cfg: dict, payload: dict, rel: str) -> dict | None:
     for pattern in cfg.get("protected", {}).get("paths", []):
         if _match(rel, pattern):
-            return _decision("deny", f"{rel} is protected: file a proposal (harness feedback) instead of editing it")
+            return _decision("deny", f"{rel} is protected: file a proposal (ahk feedback) instead of editing it")
     agent = payload.get("agent_type") or payload.get("subagent_type")
     layers = cfg.get("layers", {})
     mine = next((l for n, l in layers.items() if l.get("agent", f"{n}-engineer") == agent), None)
@@ -112,7 +112,7 @@ def _reminder(repo: Path, rel: str) -> str:
         return ""
     marker.parent.mkdir(parents=True, exist_ok=True)
     marker.write_text(now_iso())
-    return (f"Reminder: feature {fid} has not passed `harness check {fid} --before implementation`:\n- "
+    return (f"Reminder: feature {fid} has not passed `ahk check {fid} --before implementation`:\n- "
             + "\n- ".join(problems[:5]))
 
 

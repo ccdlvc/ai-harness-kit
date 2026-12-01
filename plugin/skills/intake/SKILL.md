@@ -9,8 +9,8 @@ Business spec, epic and story are owned by product. The developer imports them.
 
 1. Fetch and snapshot:
    ```bash
-   harness intake <ID> --from <link> [--from story=<link>]   # adapters: jira, confluence, github, url, file
-   harness intake <ID> --paste story < story.txt            # when no token/adapter is available
+   ahk intake <ID> --from <link> [--from story=<link>]   # adapters: jira, confluence, github, url, file
+   ahk intake <ID> --paste story < story.txt            # when no token/adapter is available
    ```
    Snapshots with their revision land in `<feature>/intake/`; the stage artifact gets a skeleton
    with a `normalize from:` marker.
@@ -19,8 +19,8 @@ Business spec, epic and story are owned by product. The developer imports them.
    - Story: give every acceptance criterion an id (`- AC-1: ...`) and one concrete example under
      `## Examples`. If the source has no example, write the question instead of inventing one.
    - Never fill gaps with assumptions. Record them:
-     `harness question add <ID> --text "..." --owner product --affects <stage>`.
-     The developer may continue with an explicit assumption: `harness question assume <ID> --qid Q1 --text "..."`.
-3. `harness record <ID> --stage biz-spec|epic|story`. The checks require unique AC ids and an example per AC.
-4. When the source changes later: `harness intake <ID> --refresh` re-fetches; changed revisions make the
+     `ahk question add <ID> --text "..." --owner product --affects <stage>`.
+     The developer may continue with an explicit assumption: `ahk question assume <ID> --qid Q1 --text "..."`.
+3. `ahk record <ID> --stage biz-spec|epic|story`. The checks require unique AC ids and an example per AC.
+4. When the source changes later: `ahk intake <ID> --refresh` re-fetches; changed revisions make the
    stage and everything after it stale.

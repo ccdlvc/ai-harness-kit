@@ -6,7 +6,7 @@ description: "Uses the judge to choose between genuinely different approaches an
 # Decision gate
 
 The judge is pluggable: **kev** (local calibrated model), **llm** (small model as judge) or **none**
-(the user decides). `harness doctor` shows which one is active. Every call is written to the decision
+(the user decides). `ahk doctor` shows which one is active. Every call is written to the decision
 ledger (`.harness/ledger.jsonl`), including human overrides.
 
 ## Choosing an approach
@@ -14,7 +14,7 @@ ledger (`.harness/ledger.jsonl`), including human overrides.
 Candidates must be concrete paths of action, not slogans:
 
 ```bash
-harness judge rank "<task>" "patch OrderService.charge" "add PricingStrategy bean" "new pricing module"
+ahk judge rank "<task>" "patch OrderService.charge" "add PricingStrategy bean" "new pricing module"
 ```
 
 Record the chosen option and the reason in the technical-solution artifact. If you pick a different

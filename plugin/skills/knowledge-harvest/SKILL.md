@@ -7,18 +7,18 @@ description: "Release-stage knowledge harvest: routes what a feature taught (ADR
 
 RAG is an index; knowledge is written to its source, then re-indexed.
 
-1. `harness knowledge harvest <ID>` writes `<feature>/knowledge-delta.md` and drafts project files
+1. `ahk knowledge harvest <ID>` writes `<feature>/knowledge-delta.md` and drafts project files
    (`docs/adr/NNNN-*.md` from the technical solution, `docs/contracts/<ID>.md` from the contract).
 2. For each item decide with the user:
    - **[project]** — review the generated doc; it ships in the same PR as the code.
    - **[company]** knowledge gap — write `harvest/company-<topic>.md` (business rule or cross-team fact,
-     with sources), then `harness knowledge publish <ID>`: it is redacted and published under the
+     with sources), then `ahk knowledge publish <ID>`: it is redacted and published under the
      user's own proposal page for the owner to promote. Never write into team spaces directly.
    - **[question]** — still open: leave it with its owner.
-   - **[experience]** — `harness memory promote --id <ID> --name <candidate>`; evidence is mandatory
+   - **[experience]** — `ahk memory promote --id <ID> --name <candidate>`; evidence is mandatory
      (passing test result, commit, incident link). Without evidence it is dropped, by design.
-   - **[feedback]** — `harness feedback decide <pid> accept|reject`.
-3. Mark each line `[x]` or `[skip: reason]`. `harness record <ID> --stage release` succeeds only when no
+   - **[feedback]** — `ahk feedback decide <pid> accept|reject`.
+3. Mark each line `[x]` or `[skip: reason]`. `ahk record <ID> --stage release` succeeds only when no
    `[ ]` remains.
-4. Weekly: `harness feedback review --scope stack` for proposals that affect several repos, and
-   `harness memory propose` to share proven experience with the team via PR.
+4. Weekly: `ahk feedback review --scope stack` for proposals that affect several repos, and
+   `ahk memory propose` to share proven experience with the team via PR.

@@ -62,9 +62,9 @@ def _items(repo: Path, fid: str) -> list[str]:
     for entry in read_jsonl(repo / ".harness" / "context" / "log.jsonl"):
         if entry.get("feature") == fid and entry.get("kind") == "gap":
             items.append(f"[company] draft: knowledge gap — {entry.get('query')} "
-                         f"(write harvest/company-{_slug(entry.get('query', ''))}.md, then: harness knowledge publish {fid})")
+                         f"(write harvest/company-{_slug(entry.get('query', ''))}.md, then: ahk knowledge publish {fid})")
     for cand in sorted((fdir / "experience").glob("*.md")) if (fdir / "experience").is_dir() else []:
-        items.append(f"[experience] review candidate {cand.name} (harness memory promote {fid} {cand.stem})")
+        items.append(f"[experience] review candidate {cand.name} (ahk memory promote {fid} {cand.stem})")
     proposals = read_json(harness_home() / "feedback" / "proposals.json", [])
     for p in proposals:
         if p.get("scope") == "project" and p.get("repo") == repo.name and p.get("status") == "open":

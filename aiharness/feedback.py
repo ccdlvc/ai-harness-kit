@@ -92,7 +92,7 @@ def digest(scope: str | None = None) -> str:
              and (scope is None or p["scope"] == scope or (scope == "stack" and p["scope"] == "org"))]
     if not props:
         return "No open proposals."
-    lines = ["Open proposals (accept: harness feedback decide <id> accept | reject):"]
+    lines = ["Open proposals (accept: ahk feedback decide <id> accept | reject):"]
     for p in sorted(props, key=lambda p: -p["count"]):
         guard = " → L4 guardrail candidate" if p.get("guardrail_candidate") else ""
         lines.append(f"- {p['id']} [{p['level']} {p['kind']}, {p['scope']}, ×{p['count']}]{guard}: {p['summary']}")
@@ -113,7 +113,7 @@ def decide(repo: Path, pid: str, decision: str) -> Path | None:
     lines = [f"# Proposal {pid} — {hit['kind']} ({hit['scope']})", "", f"Apply to: {target}", "",
              f"Rule / procedure: {hit['summary']}", "", "Evidence:", *[f"- {e}" for e in hit["evidence"]]]
     if hit.get("guardrail_candidate"):
-        lines += ["", "## L4 guardrail", "Encode the rule as a machine check run by `harness verify`:",
+        lines += ["", "## L4 guardrail", "Encode the rule as a machine check run by `ahk verify`:",
                   "- ast-grep / Semgrep rule, or an architecture test (e.g. ArchUnit) for JVM stacks",
                   "- add one passing and one failing fixture so the check itself is tested"]
     path = repo / ".harness" / "proposals" / f"{pid}.md"

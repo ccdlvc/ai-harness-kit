@@ -51,7 +51,7 @@ class InitRenderTest(TempRepoCase):
         agents_md = (self.repo / "AGENTS.md").read_text()
         self.assertIn("harness:begin", agents_md)
         mcp = json.loads((self.repo / ".mcp.json").read_text())
-        self.assertIn("harness", mcp["mcpServers"])
+        self.assertIn("ahk", mcp["mcpServers"])
         self.assertIn(".harness/features/", (self.repo / ".gitignore").read_text())
         second = init.render(self.repo)
         self.assertTrue(all(action == "unchanged" for _, action in second))

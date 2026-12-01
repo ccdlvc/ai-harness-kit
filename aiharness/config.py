@@ -25,7 +25,7 @@ def project_file(repo: Path) -> Path:
 def org_pack_path(name: str, user: dict) -> Path:
     raw = user.get("orgs", {}).get(name)
     if not raw:
-        raise ConfigError(f"org pack {name!r} is not registered; run: harness org add <git-url|path> --name {name}")
+        raise ConfigError(f"org pack {name!r} is not registered; run: ahk org add <git-url|path> --name {name}")
     path = Path(raw).expanduser()
     if not (path / "org.toml").is_file():
         raise ConfigError(f"org pack {name!r} at {path} has no org.toml")

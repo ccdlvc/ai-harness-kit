@@ -1,4 +1,4 @@
-"""`harness doctor`: what is installed, what is missing, which capability tier is active."""
+"""`ahk doctor`: what is installed, what is missing, which capability tier is active."""
 from __future__ import annotations
 
 import os
@@ -31,15 +31,15 @@ def run(repo: Path) -> dict:
         _check("claude", bool(shutil.which("claude")), shutil.which("claude") or "Claude Code CLI not on PATH", "core"),
         _check("config", cfg_error is None, cfg_error or "ok", "core"),
         _check("project initialized", (repo / ".harness" / "harness.toml").is_file(),
-               "ok" if (repo / ".harness" / "harness.toml").is_file() else "run: harness init", "core"),
-        _check("graphify", bool(shutil.which("graphify")), shutil.which("graphify") or "run: harness install graph", "knowledge"),
+               "ok" if (repo / ".harness" / "harness.toml").is_file() else "run: ahk init", "core"),
+        _check("graphify", bool(shutil.which("graphify")), shutil.which("graphify") or "run: ahk install graph", "knowledge"),
         _check("code graph built", (repo / "graphify-out" / "graph.json").is_file(),
                "ok" if (repo / "graphify-out" / "graph.json").is_file() else "build it with the /graphify skill", "knowledge"),
         _check("local RAG", (harness_home() / "rag" / ".installed").exists() and bool(shutil.which("npx")),
-               "ok" if (harness_home() / "rag" / ".installed").exists() else "optional: harness install rag", "knowledge"),
+               "ok" if (harness_home() / "rag" / ".installed").exists() else "optional: ahk install rag", "knowledge"),
         _check("kev judge", _kev_alive(jcfg.get("kev", {}).get("url", "http://127.0.0.1:8009")),
                "reachable" if _kev_alive(jcfg.get("kev", {}).get("url", "http://127.0.0.1:8009"))
-               else "optional: harness install kev && harness jev up", "judge"),
+               else "optional: ahk install kev && ahk jev up", "judge"),
         _check("llm judge key", bool(os.environ.get(jcfg.get("llm", {}).get("api_key_env", "ANTHROPIC_API_KEY"))),
                "set" if os.environ.get(jcfg.get("llm", {}).get("api_key_env", "ANTHROPIC_API_KEY")) else "optional", "judge"),
         _check("tracker token", bool(os.environ.get(intake.get("jira_token_env", ""))), "optional", "integrations"),

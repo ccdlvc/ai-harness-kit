@@ -28,7 +28,7 @@ def _repo() -> Path:
 def _fid(repo: Path, given: str | None) -> str:
     fid = given or feature.active(repo)
     if not fid:
-        raise feature.FeatureError("no feature given and none active; run: harness feature-init <id>")
+        raise feature.FeatureError("no feature given and none active; run: ahk feature-init <id>")
     return fid
 
 
@@ -43,7 +43,7 @@ def cmd_init(a, repo):
         paths = init.propose(repo, a.profile)
         print("Proposal written:\n  " + "\n  ".join(str(p.relative_to(repo)) for p in paths))
         if not a.yes:
-            print("Review it (or let an agent refine it with the harness-init skill), then: harness init --accept")
+            print("Review it (or let an agent refine it with the harness-init skill), then: ahk init --accept")
             return 0
         init.accept(repo)
     for path, action in init.render(repo, dry_run=a.dry_run):
@@ -213,7 +213,7 @@ def cmd_org(a, repo):
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="harness", description="Spec-driven, test-driven AI harness for any repo.")
+    p = argparse.ArgumentParser(prog="ahk", description="Spec-driven, test-driven AI harness for any repo.")
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("init"); s.add_argument("--profile"); s.add_argument("--yes", action="store_true")
     s.add_argument("--accept", action="store_true"); s.add_argument("--force", action="store_true")
