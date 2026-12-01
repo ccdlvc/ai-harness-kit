@@ -6,7 +6,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import config, context, experience
+from . import config, context, egress, experience
 from . import judge as judge_mod
 from .judge.kev import JudgeUnavailable
 from .knowledge import search as ksearch
@@ -43,11 +43,14 @@ def call(name: str, args: dict) -> object:
     if name == "context_expand":
         return context.expand(repo, args["id"])
     if name == "knowledge_search":
-        hits = ksearch.search(repo, cfg, args["query"], args.get("scopes") or ["company", "project", "cross", "engineering"])
+        kept, withheld = ksearch.search_guarded(repo, cfg, args["query"],
+                                                args.get("scopes") or ["company", "project", "cross", "engineering"])
         return [{k: h.get(k) for k in ("id", "scope", "title", "ref", "verdict", "relevance", "stale_source", "unverified_source")}
-                | {"text": h["text"][:1200]} for h in ksearch.verify(cfg, args["query"], hits)]
+                | {"text": h["text"][:1200]} for h in ksearch.verify(cfg, args["query"], kept)] \
+            + [{k: w[k] for k in ("id", "title", "withheld")} for w in withheld]
     if name == "memory_recall":
-        return [{k: h[k] for k in ("id", "score", "summary", "full")} for h in experience.recall(repo, args["query"])]
+        hits = egress.guard(repo, cfg, [{**h, "source": "experience"} for h in experience.recall(repo, args["query"])])
+        return [{k: h.get(k) for k in ("id", "score", "summary", "full", "withheld")} for h in hits]
     judge = judge_mod.get(cfg)
     try:
         if name == "judge_rank":

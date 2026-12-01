@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from . import config, experience, feature, graph
+from . import config, egress, experience, feature, graph
 from . import stages as stages_mod
 from .knowledge import search as ksearch
 from .knowledge.redact import redact
@@ -68,12 +68,15 @@ def _rules(repo: Path, cfg: dict) -> list[dict]:
 
 
 def _rag(repo: Path, cfg: dict, query: str, scopes: list[str], n: int, light: bool = False) -> list[dict]:
-    found = ksearch.search(repo, cfg, query, scopes, top=n, engine="builtin" if light else "auto")
-    hits = ksearch.verify(cfg, query, found, use_judge=not light)
-    return [{"id": f"rag:{h['id']}", "source": "rag", "title": h.get("title", ""),
-             "summary": " ".join(h["text"].split())[:160], "score": h.get("relevance") or h.get("score", 0),
-             "full": h["text"], "ref": h["ref"], "note": "unverified" if h["verdict"] == "unverified" else ""}
-            for h in hits][:n]
+    kept, withheld = ksearch.search_guarded(repo, cfg, query, scopes, top=n, engine="builtin" if light else "auto")
+    hits = ksearch.verify(cfg, query, kept, use_judge=not light)
+    items = [{"id": f"rag:{h['id']}", "source": "rag", "title": h.get("title", ""), "meta": h.get("meta", {}),
+              "summary": " ".join(h["text"].split())[:160], "score": h.get("relevance") or h.get("score", 0),
+              "full": h["text"], "ref": h["ref"], "note": "unverified" if h["verdict"] == "unverified" else ""}
+             for h in hits]
+    items += [{"id": f"rag:{w['id']}", "source": "rag", "title": w["title"], "summary": "", "full": "",
+               "score": 0, "withheld": w["withheld"]} for w in withheld]
+    return items[:n]
 
 
 def _code(repo: Path, query: str, n: int) -> list[dict]:
@@ -91,7 +94,7 @@ def _code(repo: Path, query: str, n: int) -> list[dict]:
 
 
 def _experience(repo: Path, query: str, n: int) -> list[dict]:
-    return [{"id": f"exp:{h['id']}", "source": "experience", "title": h["meta"].get("type", ""),
+    return [{"id": f"exp:{h['id']}", "source": "experience", "title": h["meta"].get("type", ""), "meta": h["meta"],
              "summary": h["summary"][:160], "score": h["score"], "full": h["full"],
              "note": h["meta"].get("confidence", "")} for h in experience.recall(repo, query, top=n)]
 
@@ -113,6 +116,7 @@ def prepare(repo: Path, query: str, stage: str | None = None, task_type_: str | 
     rag_items = _rag(repo, cfg, query, scopes, cap["rag"], light) if recipe["shares"]["rag"] else []
     items = (_rules(repo, cfg)[: cap["rules"]] + rag_items + ([] if light else _code(repo, query, cap["code"]))
              + (_experience(repo, query, cap["experience"]) if recipe["shares"]["experience"] else []))
+    items = egress.guard(repo, cfg, items)
     lines, used, kept = [f"Context ({ttype}) — expand with: ahk context expand <id>"], 0, []
     used = estimate_tokens(lines[0])
     for item in items:
@@ -124,7 +128,8 @@ def prepare(repo: Path, query: str, stage: str | None = None, task_type_: str | 
         used += estimate_tokens(line)
         kept.append(item)
     store = _store(repo) / ("pack-signal.json" if light else "pack.json")
-    write_json(store, {i["id"]: {"source": i["source"], "full": i["full"], "ref": i.get("ref")} for i in kept})
+    write_json(store, {i["id"]: {"source": i["source"], "full": i["full"], "ref": i.get("ref"),
+                                 "withheld": i.get("withheld")} for i in kept})
     _log(repo, kind="pack", feature=fid, stage=stage, task_type=ttype, query=redact(query)[:200],
          injected=[i["id"] for i in kept], tokens=used)
     if recipe["shares"]["rag"] and not rag_items and ttype in ("discovery", "docs"):
@@ -137,6 +142,10 @@ def expand(repo: Path, item_id: str) -> str:
     if item_id not in pack:
         raise KeyError(f"{item_id} is not in the last context pack; run: ahk context prepare")
     _log(repo, kind="expand", id=item_id)
+    cls = pack[item_id].get("withheld")
+    if cls:
+        provider = egress.provider(config.load(repo))
+        return f"withheld: classification {cls} is not allowed for provider {provider}; ask the user for this source"
     return pack[item_id]["full"]
 
 
@@ -166,7 +175,7 @@ def l0(repo: Path) -> str:
         except (feature.FeatureError, ValueError, KeyError):
             pass
     parts.append("Tools: ahk context prepare|expand · ahk status · graphify query")
-    return "\n".join(parts)[:limit]
+    return egress.text(cfg, "\n".join(parts))[:limit]
 
 
 def precision(repo: Path) -> float | None:

@@ -126,7 +126,10 @@ def cmd_context(a, repo):
 def cmd_knowledge(a, repo):
     cfg = config.load(repo)
     if a.action == "search":
-        hits = ksearch.verify(cfg, a.arg, ksearch.search(repo, cfg, a.arg, a.scope or list(scopes.SCOPES[:4])))
+        kept, withheld = ksearch.search_guarded(repo, cfg, a.arg, a.scope or list(scopes.SCOPES[:4]))
+        hits = ksearch.verify(cfg, a.arg, kept)
+        for w in withheld:
+            print(f"- {w['id']} [withheld: {w['withheld']}] — ask the user for this source")
         for h in hits:
             flags = " ".join(f for f, on in (("unverified", h["verdict"] == "unverified"),
                                              ("stale-source", h["stale_source"]), ("proposed", h["unverified_source"])) if on)

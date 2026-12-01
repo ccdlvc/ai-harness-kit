@@ -81,13 +81,6 @@ def _rag_cli(query: str, dirs: list[Path], top: int, cfg: dict) -> list[dict] | 
     return hits
 
 
-def _allowed(meta: dict, cfg: dict) -> bool:
-    cls = meta.get("classification", "internal")
-    provider = cfg.get("model_provider", "anthropic")
-    allowed = cfg.get("egress", {}).get(cls, [])
-    return "*" in allowed or provider in allowed
-
-
 def _scope_of(path: str, repo: Path) -> str:
     try:
         rel = Path(path).resolve().relative_to(scopes.rag_root().resolve())
@@ -117,9 +110,16 @@ def search(repo: Path, cfg: dict, query: str, scope_list: list[str], top: int = 
     hits = None if engine == "builtin" else _rag_cli(query, dirs, top * 2, cfg)
     if hits is None:
         hits = _builtin(query, dirs, top * 2)
-    kept = [h for h in hits if h.get("meta", {}).get("status", "active") not in DROP_STATUS
-            and _allowed(h.get("meta", {}), cfg)]
+    kept = [h for h in hits if h.get("meta", {}).get("status", "active") not in DROP_STATUS]
     return [_annotate(h, repo, cfg) for h in kept][:top]
+
+
+def search_guarded(repo: Path, cfg: dict, query: str, scope_list: list[str], top: int = 8,
+                   engine: str = "auto") -> tuple[list[dict], list[dict]]:
+    """Search, then the egress guard: run it before verify, because the llm judge is an egress too."""
+    from .. import egress  # local import: egress imports knowledge.redact
+    found = egress.guard(repo, cfg, [{**h, "source": "rag"} for h in search(repo, cfg, query, scope_list, top, engine)])
+    return [h for h in found if not h.get("withheld")], [h for h in found if h.get("withheld")]
 
 
 def verify(cfg: dict, task: str, hits: list[dict], use_judge: bool = True) -> list[dict]:
