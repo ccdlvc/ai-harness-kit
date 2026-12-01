@@ -25,6 +25,11 @@ sensitive_domain = true             # security-reviewer always runs
 sensitive_fields_file = "compliance/sensitive-fields.md"
 external_notify = "metadata-only"
 
+[stack_radar]                       # new projects choose inside this (ahk stack check); hold needs override_reason
+adopt = ["spring-gradle", "web-frontend", "PostgreSQL"]
+trial = ["react-native"]
+hold = ["MongoDB"]
+
 [knowledge.classification]          # floor per scope or source; documents can raise it, never lower it
 company = "internal"
 

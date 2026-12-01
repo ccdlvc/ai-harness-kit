@@ -100,7 +100,7 @@ already changed without losing the preset's change.
   Criteria differ by mode: indie weighs time to ship, cost (free tiers), managed services and what one
   person can run; company weighs the radar, scale, compliance and the team's skills.
 - `ahk stack check`: errors for no profiles, an unknown profile, missing `rationale.drivers`, and (phase 3)
-  a radar `hold` item without `override_reason`; warnings for no rejected alternative and radar `trial` items.
+  a radar `hold` item without `rationale.override_reason`; warnings for no rejected alternative and radar `trial` items.
 - `ahk init --accept-stack`: runs the check; writes `docs/adr/NNNN-tech-stack.md` (next free number) from
   stack.toml; drafts `.harness/_proposal/` with the chosen profiles in greenfield form (every profile layer
   with its default paths, since no code exists yet) carrying the project's `mode`; records a ledger entry

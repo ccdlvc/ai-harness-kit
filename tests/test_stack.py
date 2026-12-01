@@ -111,6 +111,40 @@ class DecisionTest(TempRepoCase):
         self.assertEqual(self._cli("stack", "check")[0], 0)
 
 
+class RadarTest(TempRepoCase):
+    def setUp(self):
+        super().setUp()
+        init.greenfield(self.repo, "indie")
+        # the user config is a trusted layer, like the org pack
+        (self.home / "config.toml").write_text('[override.stack_radar]\nhold = ["MongoDB"]\ntrial = ["Vercel"]\n')
+
+    def _decide(self, extra=""):
+        text = DECISION.replace('database = "Postgres (managed)"', 'database = "MongoDB Atlas"') + extra
+        (self.repo / ".harness/stack.toml").write_text(text)
+
+    def test_hold_needs_an_override_reason_and_trial_warns(self):
+        self._decide()
+        errors, warnings, _ = stack.check(self.repo)
+        self.assertTrue(any("MongoDB" in e and "hold" in e for e in errors))
+        self.assertTrue(any("Vercel" in w and "trial" in w for w in warnings))
+        self._decide('override_reason = "document store needed for the import format"\n')
+        errors, warnings, _ = stack.check(self.repo)
+        self.assertEqual(errors, [])
+        self.assertTrue(any("MongoDB" in w for w in warnings))
+
+    def test_radar_matches_whole_words_only(self):
+        (self.home / "config.toml").write_text('[override.stack_radar]\nhold = ["Go"]\n')
+        self._decide()  # "Google" or "MongoDB" must not match "Go"
+        self.assertEqual(stack.check(self.repo)[0], [])
+
+    def test_a_project_cannot_set_the_radar(self):
+        with (self.repo / ".harness/harness.toml").open("a") as f:
+            f.write('[stack_radar]\nadopt = ["Anything"]\nhold = []\n')
+        radar = config.load(self.repo)["stack_radar"]
+        self.assertEqual(radar.get("hold"), ["MongoDB"])
+        self.assertNotIn("adopt", radar)
+
+
 class BootstrapGateTest(TempRepoCase):
     GENERATORS = ["npm create vite@latest app -- --template react-ts", "npx create-expo-app@latest app",
                   "npx create-next-app@latest web", "pnpm create astro", "npm init -y && npx -p typescript tsc --init",

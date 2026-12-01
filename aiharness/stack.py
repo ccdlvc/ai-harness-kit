@@ -73,7 +73,30 @@ def check(repo: Path) -> tuple[list[str], list[str], dict]:
         errors.append("stack: rationale.drivers must say what drove the choice")
     warnings = [] if any(o.get("verdict") == "rejected" for o in d.get("options", [])) else \
         ["stack: no rejected alternative recorded; say what else was considered"]
-    return errors, warnings, d
+    radar_errors, radar_warnings = _radar(config.load(repo).get("stack_radar", {}), d)
+    return errors + radar_errors, warnings + radar_warnings, d
+
+
+def _on(entry: str, terms: list[str]) -> bool:
+    """Whole-word, case-insensitive: 'Go' matches 'Go 1.23' but not 'Google' or 'MongoDB'."""
+    pattern = re.compile(rf"(?<!\w){re.escape(entry)}(?!\w)", re.I)
+    return any(pattern.search(t) for t in terms)
+
+
+def _radar(radar: dict, d: dict) -> tuple[list[str], list[str]]:
+    """The org tech radar (trusted-only): hold needs an override_reason, trial is a warning."""
+    terms = [*d.get("profiles", []), *(str(v) for v in d.get("choices", {}).values())]
+    reason = d.get("rationale", {}).get("override_reason")
+    errors, warnings = [], []
+    for entry in (e for e in radar.get("hold", []) if _on(e, terms)):
+        if reason:
+            warnings.append(f"stack: {entry} is on the org radar's hold list; override: {reason}")
+        else:
+            errors.append(f"stack: {entry} is on the org radar's hold list; choose another or set "
+                          "rationale.override_reason")
+    warnings += [f"stack: {e} is on trial in the org radar; expect extra review" for e in radar.get("trial", [])
+                 if _on(e, terms)]
+    return errors, warnings
 
 
 def _adr_path(repo: Path) -> Path:
@@ -92,7 +115,8 @@ def _adr(d: dict, mode: str, bootstrap: list[tuple[str, str]]) -> str:
     options = "\n".join(f"| {o.get('name', '')} | {o.get('verdict', '')} | {o.get('reason', '')} |"
                          for o in d.get("options", [])) or "| - | - | - |"
     boot = "\n".join(f"- {p}: `{cmd}`" for p, cmd in bootstrap) or "- none: create the project in the IDE"
-    override = f"\n- Radar override: {d['override_reason']}" if d.get("override_reason") else ""
+    reason = d["rationale"].get("override_reason")
+    override = f"\n- Radar override: {reason}" if reason else ""
     return (f"# ADR: Tech stack\n\n- Status: accepted\n- Date: {_dt.date.today()}\n- Mode: {mode}\n\n"
             "## Context\n\n" + "\n".join(f"- {x}" for x in d["rationale"]["drivers"]) + "\n\n"
             f"## Decision\n\nStack profiles: {', '.join(profiles)} (primary: {profiles[0]}).\n\n"
