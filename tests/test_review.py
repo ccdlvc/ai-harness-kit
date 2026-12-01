@@ -59,6 +59,46 @@ class RequiredReviewersTest(ReviewCase):
         self.write("db/migration/V3__x.sql", "select 1;\n")
         self.assertIn("architecture-reviewer", self.roles())
 
+    def test_a_project_can_add_triggers_but_never_remove_them(self):
+        self.write(".harness/harness.toml", 'version = 1\n[review]\nstack_reviewers = false\n'
+                   '[review.triggers]\nauth = []\ncontract = ["**/api/**"]\n[roles.security-reviewer]\ntrigger = []\n'
+                   'profile = "spring-gradle"\n')
+        self.write("src/auth/Login.java", "class Login {}\n")
+        self.write("src/api/Orders.java", "class Orders {}\n")
+        roles = self.roles()
+        self.assertIn("auth", roles["security-reviewer"])          # removal ignored
+        self.assertIn("contract: src/api/Orders.java", roles["architecture-reviewer"])  # addition kept
+
+    def test_a_tampered_or_unknown_base_fails_closed(self):
+        state = feature.load(self.repo, "PROJ-1")
+        state["base"] = "0" * 40                                      # not a commit
+        feature.save(self.repo, state)
+        self.write("src/Harmless.java", "class Harmless {}\n")
+        self._git("add", "-A")
+        self._git("commit", "-qm", "on main")
+        state["base"] = None                                          # main-branch fallback would equal HEAD
+        feature.save(self.repo, state)
+        roles = self.roles()
+        self.assertIn("security-reviewer", roles)
+        self.assertIn("diff base unknown", roles["security-reviewer"])
+
+    def test_renames_and_staged_files_in_a_fresh_repo_still_trigger(self):
+        self.write("src/auth/Login.java", "class Login {}\n")
+        self._git("add", "-A")
+        self._git("commit", "-qm", "auth")
+        state = feature.load(self.repo, "PROJ-1")
+        state["base"] = subprocess.run(["git", "-C", str(self.repo), "rev-parse", "HEAD"], capture_output=True,
+                                       text=True).stdout.strip()
+        feature.save(self.repo, state)
+        (self.repo / "src" / "util").mkdir()
+        self._git("mv", "src/auth/Login.java", "src/util/Helper.java")
+        self.assertIn("security-reviewer", self.roles())
+
+    def test_camel_case_sensitive_fields_are_found(self):
+        (self.home / "config.toml").write_text('[override.compliance]\nsensitive_fields = ["nationalId"]\n')
+        self.write("src/Customer.java", "class Customer { String customerNationalId; }\n")
+        self.assertIn("nationalId", self.roles()["security-reviewer"])
+
     def test_exit_check_names_missing_reviewers(self):
         self.write("db/migration/V2__add_column.sql", "alter table t add c int;\n")
         self.verdict("code-reviewer", "approve")
@@ -86,6 +126,21 @@ class RoundsTest(ReviewCase):
         recorded = (feedback._dir() / "events.jsonl").read_text()
         self.assertIn("review_finding", recorded)
 
+    def test_rewriting_the_same_findings_is_not_a_new_round(self):
+        self.verdict("code-reviewer", "changes_requested", [self.FINDING])
+        review.sync(self.repo, "PROJ-1")
+        path = self.fdir / "review" / "code-reviewer.json"
+        path.write_text(json.dumps({"verdict": "changes_requested", "findings": [self.FINDING], "at": "later"}))
+        review.sync(self.repo, "PROJ-1")
+        self.assertEqual(review.status(self.repo, "PROJ-1")["required"][0]["rounds"], 1)
+
+    def test_decide_validates_role_and_needs_something_to_decide(self):
+        with self.assertRaises(ValueError):
+            review.decide(self.repo, "PROJ-1", "../../x", "accept", "because")
+        self.verdict("code-reviewer", "approve")
+        with self.assertRaises(ValueError):
+            review.decide(self.repo, "PROJ-1", "code-reviewer", "accept", "because")
+
     def test_two_rounds_escalate_and_the_user_decides(self):
         for _ in range(2):
             self.verdict("code-reviewer", "changes_requested", [self.FINDING])
@@ -100,6 +155,20 @@ class RoundsTest(ReviewCase):
         self.assertEqual((verdict["verdict"], verdict["decided_by"]), ("approve", "user"))
         self.assertEqual(ledger.read(self.repo)[-1]["kind"], "decision")
         self.assertFalse([q for q in feature.load(self.repo, "PROJ-1")["questions"] if q["status"] == "open"])
+
+
+class DocDriftNoiseTest(ReviewCase):
+    def test_generic_file_names_do_not_flag_docs(self):
+        self.write("docs/guide.md", "# Guide\nSee the util helpers and the main entry.\n")
+        self._git("add", "-A")
+        self._git("commit", "-qm", "docs")
+        state = feature.load(self.repo, "PROJ-1")
+        state["base"] = subprocess.run(["git", "-C", str(self.repo), "rev-parse", "HEAD"], capture_output=True,
+                                       text=True).stdout.strip()
+        feature.save(self.repo, state)
+        self.write("src/util.py", "x = 1\n")
+        self.write("src/main.py", "x = 1\n")
+        self.assertEqual(review.status(self.repo, "PROJ-1")["drift"], [])
 
 
 class DocDriftTest(ReviewCase):

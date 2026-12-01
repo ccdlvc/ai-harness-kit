@@ -104,7 +104,9 @@ confidential = []
 secret = []
 
 [protected]
-paths = [".harness/invariants.md", ".harness/policy/**", ".harness/harness.toml", ".claude/settings.json"]
+paths = [".harness/invariants.md", ".harness/policy/**", ".harness/harness.toml", ".claude/settings.json",
+         # harness-managed state: written by the ahk CLI only (feature base, review rounds, decisions)
+         ".harness/features/*/state.json", ".harness/features/*/review/history/**", ".harness/ledger.jsonl"]
 
 [review.triggers]                    # trigger name → diff paths that fire it (case-insensitive globs)
 contract = ["**/contracts/**", "**/*.proto", "**/openapi*.y*ml", "**/swagger*.y*ml", "**/asyncapi*.y*ml", "**/*.graphql", "**/*.avsc"]

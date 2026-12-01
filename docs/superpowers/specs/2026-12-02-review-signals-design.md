@@ -51,6 +51,19 @@ Decisions taken without a brainstorm round at the user's request (2026-12-02), f
   whole word). Docs that mention a changed stem but are not part of the diff are listed by `ahk review status`
   as "possible doc drift"; the code-reviewer agent checks them and blocks when a doc is now wrong.
 
+## Addendum after code review
+
+- A project can add trigger globs and roles but never remove the trusted ones (lists are unioned);
+  `review.stack_reviewers` is trusted-only, so only the mode preset can turn stack reviewers off.
+- The feature base must be a commit that is an ancestor of HEAD; otherwise the merge-base with the main branch
+  is used when it differs from HEAD; otherwise the base is unknown and every role is required ("diff base
+  unknown: review everything"). Repositories without commits use staged and new files. Renames count as
+  delete + add. State, review history and ledger files are protected from agent edits.
+- A new round needs a new verdict or new findings (timestamps and rewording do not count); snapshots use
+  exclusive creation; roles must be safe ids; `decide` needs a pending `changes_requested`.
+- Doc drift skips generic file names (util, main, index…) and scans each doc once; sensitive fields also match
+  inside camelCase identifiers.
+
 ## Out of scope
 
 Raising a feature's size mid-way; blocking edits before `check --before implementation` (stays a reminder);

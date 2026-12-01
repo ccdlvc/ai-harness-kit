@@ -63,7 +63,7 @@ def extends_chain(project: dict) -> list[str]:
 # redirect a token or widen egress, so these come only from trusted layers (kit, stacks, org, user).
 TRUSTED_ONLY = [("judge", "kev", "url"), ("judge", "carry_min_similarity"), ("judge", "llm", "url"), ("judge", "llm", "api_key_env"),
                 ("judge", "kev", "provider"), ("judge", "llm", "provider"), ("knowledge", "classification"),
-                ("stack_radar",), ("roles", "security-reviewer"),
+                ("stack_radar",), ("review", "stack_reviewers"),
                 ("judge", "backend"), ("knowledge", "publish"), ("intake",), ("notify",), ("egress",),
                 ("model_provider",), ("protected",), ("gate_actions",), ("compliance",)]
 
@@ -88,6 +88,29 @@ def _set(d: dict, path: tuple, value: object) -> None:
 MODES = ("company", "indie")
 
 
+def _lists(trusted: object, project: object) -> dict[str, list]:
+    """name → list: the trusted lists plus anything the project adds; a project never removes an entry."""
+    trusted = trusted if isinstance(trusted, dict) else {}
+    project = project if isinstance(project, dict) else {}
+    return {name: list(dict.fromkeys([*(trusted.get(name) or []),
+                                      *(v for v in (project.get(name) or []) if isinstance(v, str))]))
+            for name in dict.fromkeys([*trusted, *project])}
+
+
+def _review_union(merged: dict, trusted: dict, project: dict) -> None:
+    """Review triggers decide when security and architecture reviews are required (design §6): a cloned repo
+    may add triggers and roles, never weaken the trusted ones."""
+    review = merged.setdefault("review", {})
+    review["triggers"] = _lists(_get(trusted, ("review", "triggers")), _get(project, ("review", "triggers")))
+    t_roles = trusted.get("roles") if isinstance(trusted.get("roles"), dict) else {}
+    p_roles = project.get("roles") if isinstance(project.get("roles"), dict) else {}
+    merged["roles"] = {
+        name: {**(t_roles.get(name) or {}), **(p_roles.get(name) or {}),
+               "trigger": _lists({"t": (t_roles.get(name) or {}).get("trigger") or []},
+                                 {"t": (p_roles.get(name) or {}).get("trigger") or []})["t"]}
+        for name in dict.fromkeys([*t_roles, *p_roles])}
+
+
 def load(repo: Path) -> dict:
     """Return the merged configuration for a repo (never mutates inputs)."""
     user = load_user()
@@ -108,6 +131,7 @@ def load(repo: Path) -> dict:
     # Lists are replaced when layers merge; stage overrides accumulate instead (stages.load merges them by id).
     merged["stage_overrides"] = [o for layer in (*layers, project, user.get("override", {}))
                                  for o in layer.get("stage_overrides", [])]
+    _review_union(merged, trusted, project)
     merged["mode"] = mode
     merged["_extends"] = chain
     merged["_user"] = user

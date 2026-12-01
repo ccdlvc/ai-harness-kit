@@ -228,6 +228,14 @@ class HooksTest(TempRepoCase):
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
         self.assertIn("domain-engineer", out["hookSpecificOutput"]["permissionDecisionReason"])
 
+    def test_harness_state_files_are_protected_but_verdicts_are_not(self):
+        deny = lambda rel: (self._call("pre-tool", {"tool_name": "Edit", "tool_input": {"file_path": str(self.repo / rel)}})
+                            or {}).get("hookSpecificOutput", {}).get("permissionDecision")
+        for rel in (".harness/features/PROJ-1/state.json", ".harness/features/PROJ-1/review/history/code-reviewer-001.json",
+                    ".harness/ledger.jsonl"):
+            self.assertEqual(deny(rel), "deny", rel)
+        self.assertIsNone(deny(".harness/features/PROJ-1/review/code-reviewer.json"))
+
     def test_session_start_and_prompt_signal(self):
         feature.init_feature(self.repo, "PROJ-1")
         out = self._call("session-start", {})

@@ -6,6 +6,7 @@ Reviewer agents write `review/<role>.json` ({"verdict": "approve|changes_request
 """
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -13,50 +14,80 @@ from . import config, events, experience, feature, feedback
 from .judge import ledger
 from .knowledge import scopes
 from .knowledge.redact import sensitive_fields
-from .util import git, git_out, glob_match, now_iso, read_json, write_json
+from .util import SAFE_ID, git, git_out, glob_match, now_iso, read_json, safe_id, write_json
 
 SERIOUS = ("blocker", "major")
-UNTRACKED_MAX = 200_000  # characters read from each new file when looking for sensitive fields
-ESCALATE_AFTER = 2       # rounds of changes_requested before the user decides
+UNTRACKED_MAX = 200_000    # bytes read from each new file when looking for sensitive fields
+ADDED_MAX = 2_000_000      # characters of added text scanned in total
+ESCALATE_AFTER = 2         # rounds of changes_requested before the user decides
+GENERIC_STEMS = {"index", "main", "util", "utils", "test", "tests", "init", "config", "readme", "base", "common",
+                 "helper", "helpers", "types", "constants", "model", "models", "app", "core", "setup"}
+PATHS = ("--", ".", ":(exclude).harness")
 
 
-def _base(repo: Path, state: dict) -> str:
+def _ancestor(repo: Path, commit: str) -> bool:
+    return git_out(repo, "merge-base", "--is-ancestor", commit, "HEAD") is not None
+
+
+def _base(repo: Path, state: dict) -> str | None:
+    """The commit the feature started from; None when it cannot be trusted (the review then fails closed)."""
     base = state.get("base")
-    if base and git(repo, "cat-file", "-e", f"{base}^{{commit}}") is not None:
+    if isinstance(base, str) and re.fullmatch(r"[0-9a-f]{7,40}", base) and _ancestor(repo, base):
         return base
+    head = git(repo, "rev-parse", "HEAD")
     for ref in ("main", "master", "origin/main", "origin/master"):  # features started before `base` existed
         found = git(repo, "merge-base", "HEAD", ref)
-        if found:
+        if found and found != head:  # on the main branch itself the merge-base says nothing
             return found
-    return "HEAD"
+    return None
 
 
-def _diff(repo: Path, state: dict) -> tuple[list[str], str]:
-    """Changed files since the feature's base (tracked and new, outside .harness/) and the added text."""
-    base = _base(repo, state)
-    tracked = (git_out(repo, "diff", "--name-only", base, "--", ".", ":(exclude).harness") or "").splitlines()
-    untracked = [f for f in (git_out(repo, "ls-files", "--others", "--exclude-standard") or "").splitlines()
-                 if f and not f.startswith(".harness/")]
-    patch = git_out(repo, "diff", base, "--", ".", ":(exclude).harness") or ""
+def _untracked(repo: Path) -> list[str]:
+    return [f for f in (git_out(repo, "ls-files", "--others", "--exclude-standard") or "").splitlines()
+            if f and not f.startswith(".harness/")]
+
+
+def _diff(repo: Path, state: dict) -> tuple[list[str], str, bool]:
+    """Files changed since the feature's base (renames as delete + add, new and staged files included, outside
+    .harness/), the added text, and whether the base was known."""
+    if git(repo, "rev-parse", "--verify", "HEAD") is None:  # no commit yet: everything staged or new is the diff
+        names = git_out(repo, "diff", "--cached", "--no-renames", "--name-only", *PATHS) or ""
+        patch, known = git_out(repo, "diff", "--cached", "--no-renames", *PATHS) or "", True
+    else:
+        base = _base(repo, state)
+        known = base is not None
+        names = git_out(repo, "diff", "--no-renames", "--name-only", base or "HEAD", *PATHS) or ""
+        patch = git_out(repo, "diff", "--no-renames", base or "HEAD", *PATHS) or ""
+    untracked = _untracked(repo)
     added = [line[1:] for line in patch.splitlines() if line.startswith("+") and not line.startswith("+++")]
     for name in untracked:
         try:
-            added.append((repo / name).read_text(errors="ignore")[:UNTRACKED_MAX])
+            with (repo / name).open("rb") as handle:
+                added.append(handle.read(UNTRACKED_MAX).decode(errors="ignore"))
         except OSError:
             continue
-    return sorted({f for f in tracked + untracked if f}), "\n".join(added)
+    return sorted({f for f in names.splitlines() + untracked if f}), "\n".join(added)[:ADDED_MAX], known
 
 
-def required(repo: Path, fid: str, cfg: dict | None = None) -> list[dict]:
-    """[{role, why}]: code-reviewer always, stack reviewers unless turned off, triggered roles with the reason."""
+def _mentions(field: str, text: str) -> bool:
+    """nationalId matches `nationalId`, `NATIONALID` and `customerNationalId`."""
+    camel = field[:1].upper() + field[1:]
+    return bool(re.search(rf"(?i)\b{re.escape(field)}\b", text) or re.search(rf"{re.escape(camel)}(?![a-z])", text))
+
+
+def required(repo: Path, fid: str, cfg: dict | None = None, diff: tuple | None = None) -> list[dict]:
+    """[{role, why}]: code-reviewer always, stack reviewers unless turned off, triggered roles with the reason.
+    When the feature's base cannot be trusted every role is required (fail closed)."""
     cfg = cfg or config.load(repo)
-    files, added = _diff(repo, feature.load(repo, fid))
+    files, added, known = diff or _diff(repo, feature.load(repo, fid))
     out = [{"role": "code-reviewer", "why": "always"}]
     if cfg.get("review", {}).get("stack_reviewers", True):
-        out += [{"role": name, "why": "stack reviewer"} for name in cfg.get("reviewers", {})]
+        out += [{"role": name, "why": "stack reviewer"} for name in cfg.get("reviewers", {}) if SAFE_ID.fullmatch(name)]
     triggers = cfg.get("review", {}).get("triggers", {})
     for role, spec in cfg.get("roles", {}).items():
-        why = []
+        if not SAFE_ID.fullmatch(role):
+            continue
+        why = [] if known else ["diff base unknown: review everything"]
         for name in spec.get("trigger", []):
             hit = next((f for f in files if any(glob_match(f.lower(), g.lower()) for g in triggers.get(name, []))), None)
             if hit:
@@ -64,7 +95,7 @@ def required(repo: Path, fid: str, cfg: dict | None = None) -> list[dict]:
         if role == "security-reviewer":
             if cfg.get("compliance", {}).get("sensitive_domain"):
                 why.insert(0, "the org marks the domain sensitive")
-            found = [f for f in sensitive_fields(cfg) if re.search(rf"\b{re.escape(f)}\b", added)]
+            found = [f for f in sensitive_fields(cfg) if _mentions(f, added)]
             if found:
                 why.append(f"sensitive data: {', '.join(found[:3])}")
         if why:
@@ -85,6 +116,25 @@ def _snapshots(fdir: Path, role: str) -> list[Path]:
 
 def _rounds(fdir: Path, role: str) -> int:
     return sum(1 for p in _snapshots(fdir, role) if (read_json(p) or {}).get("verdict") == "changes_requested")
+
+
+def _key(data: dict) -> str:
+    """What makes a new round: the verdict and the findings, not timestamps or rewording around them."""
+    return json.dumps({"verdict": data.get("verdict"), "findings": data.get("findings", [])}, sort_keys=True)
+
+
+def _snapshot(fdir: Path, role: str, data: dict) -> Path:
+    """Write the next numbered snapshot; exclusive create, so concurrent syncs never overwrite each other."""
+    _history(fdir).mkdir(parents=True, exist_ok=True)
+    n = len(_snapshots(fdir, role)) + 1
+    while True:
+        path = _history(fdir) / f"{role}-{n:03d}.json"
+        try:
+            with path.open("x") as handle:
+                handle.write(json.dumps(data, indent=2, ensure_ascii=False))
+            return path
+        except FileExistsError:
+            n += 1
 
 
 def _marker(role: str) -> str:
@@ -122,13 +172,14 @@ def sync(repo: Path, fid: str) -> None:
     fdir = feature.feature_dir(repo, fid)
     rdir = fdir / "review"
     for vfile in sorted(rdir.glob("*.json")) if rdir.is_dir() else []:
+        if not SAFE_ID.fullmatch(vfile.stem):
+            continue
         data = read_json(vfile)
         snaps = _snapshots(fdir, vfile.stem)
         last = read_json(snaps[-1]) if snaps else None
-        if not isinstance(data, dict) or data == last:
+        if not isinstance(data, dict) or (isinstance(last, dict) and _key(data) == _key(last)):
             continue
-        snap = _history(fdir) / f"{vfile.stem}-{len(snaps) + 1:03d}.json"
-        write_json(snap, data)
+        snap = _snapshot(fdir, vfile.stem, data)
         if data.get("verdict") == "changes_requested":
             rounds = _rounds(fdir, vfile.stem)
             events.emit(repo, "review_changes_requested", feature=fid, role=vfile.stem, round=rounds)
@@ -141,6 +192,7 @@ def sync(repo: Path, fid: str) -> None:
 
 def decide(repo: Path, fid: str, role: str, choice: str, reason: str) -> None:
     """After an escalation the user decides: accept the reviewer's open findings or send the work back."""
+    safe_id(role, "reviewer role")
     if choice not in ("accept", "rework"):
         raise ValueError("choice must be accept or rework")
     if not reason.strip():
@@ -150,6 +202,8 @@ def decide(repo: Path, fid: str, role: str, choice: str, reason: str) -> None:
     current = read_json(vfile)
     if not isinstance(current, dict):
         raise ValueError(f"no verdict from {role} in {vfile.parent}")
+    if current.get("verdict") != "changes_requested":
+        raise ValueError(f"nothing to decide: {role} says {current.get('verdict')!r}")
     if choice == "accept":
         write_json(vfile, {**current, "verdict": "approve", "decided_by": "user", "reason": reason, "decided_at": now_iso()})
     ledger.record(repo, feature=fid, stage="review", kind="decision", task=f"review escalation: {role}",
@@ -161,17 +215,21 @@ def decide(repo: Path, fid: str, role: str, choice: str, reason: str) -> None:
 
 
 def doc_drift(repo: Path, cfg: dict, files: list[str]) -> list[dict]:
-    """Docs that mention a changed file's name but were not changed with it (ADRs are history, skipped)."""
-    stems = {Path(f).stem for f in files if not f.endswith(".md") and len(Path(f).stem) >= 4}
+    """Docs that mention a changed file's name but were not changed with it. ADRs are history and generic
+    names (util, main, index…) say nothing, so both are skipped."""
+    stems = {Path(f).stem for f in files if not f.endswith(".md") and len(Path(f).stem) >= 4
+             and Path(f).stem.lower() not in GENERIC_STEMS}
+    if not stems:
+        return []
+    pattern = re.compile(r"\b(" + "|".join(sorted(map(re.escape, stems), key=len, reverse=True)) + r")\b")
     changed = set(files)
     out = []
     for base in scopes.project_sources(repo, cfg):
         for doc in sorted(base.rglob("*.md")):
             rel = doc.relative_to(repo).as_posix()
-            if rel in changed or "/adr/" in f"/{rel}":
+            if rel in changed or "/adr/" in f"/{rel}/":
                 continue
-            text = doc.read_text(errors="ignore")
-            hits = sorted(s for s in stems if re.search(rf"\b{re.escape(s)}\b", text))
+            hits = sorted(set(pattern.findall(doc.read_text(errors="ignore"))))
             if hits:
                 out.append({"doc": rel, "mentions": hits})
     return out
@@ -181,15 +239,16 @@ def status(repo: Path, fid: str) -> dict:
     sync(repo, fid)
     cfg = config.load(repo)
     fdir = feature.feature_dir(repo, fid)
-    need = required(repo, fid, cfg)
+    diff = _diff(repo, feature.load(repo, fid))
+    need = required(repo, fid, cfg, diff)
     names = {r["role"] for r in need}
 
     def verdict(role: str) -> str:
         data = read_json(fdir / "review" / f"{role}.json")
         return data.get("verdict", "missing") if isinstance(data, dict) else "missing"
 
-    extra = sorted(p.stem for p in (fdir / "review").glob("*.json")) if (fdir / "review").is_dir() else []
-    files, _ = _diff(repo, feature.load(repo, fid))
+    extra = sorted(p.stem for p in (fdir / "review").glob("*.json")
+                   if SAFE_ID.fullmatch(p.stem)) if (fdir / "review").is_dir() else []
     return {"required": [{**r, "verdict": verdict(r["role"]), "rounds": _rounds(fdir, r["role"])} for r in need],
             "extra": [{"role": e, "verdict": verdict(e)} for e in extra if e not in names],
-            "drift": doc_drift(repo, cfg, files)}
+            "drift": doc_drift(repo, cfg, diff[0])}
