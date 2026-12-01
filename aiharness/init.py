@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import fnmatch
 import json
+import os
 import shutil
 from pathlib import Path
 
@@ -333,6 +334,9 @@ def render(repo: Path, dry_run: bool = False) -> list[tuple[Path, str]]:
     generated += [(name, _reviewer_agent(cfg, name, spec)) for name, spec in cfg.get("reviewers", {}).items()]
     for agent, text in generated:
         path = repo / ".claude" / "agents" / f"{agent}.md"
+        if path.is_symlink() and not path.exists():  # e.g. target removed with an old harness
+            results.append((path, f"skipped (broken symlink → {os.readlink(path)}; remove or fix it)"))
+            continue
         if path.is_file() and GENERATED not in path.read_text():
             results.append((path, "kept (not generated)"))  # never clobber a hand-written agent
             continue

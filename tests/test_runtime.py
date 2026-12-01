@@ -137,6 +137,16 @@ class InitRenderTest(TempRepoCase):
         self.assertEqual(actions[self.repo / ".claude/agents/api-engineer.md"], "kept (not generated)")
         self.assertEqual((self.repo / ".claude/agents/api-engineer.md").read_text(), "hand written\n")
 
+    def test_render_skips_broken_agent_symlink_instead_of_crashing(self):
+        self.write("src/main/java/x/controller/A.java", "class A {}\n")
+        self.write(".harness/harness.toml", 'profile = "spring-gradle"\n')
+        link = self.repo / ".claude/agents/api-engineer.md"
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to("../../.agents/agents/api-engineer.md")  # target removed with an old harness
+        actions = dict(init.render(self.repo))
+        self.assertTrue(actions[link].startswith("skipped (broken symlink"))
+        self.assertTrue(link.is_symlink())  # left for the user to fix, not replaced
+
     def test_local_only_writes_git_exclude_not_gitignore(self):
         subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
         self.write(".gitignore", "build/\n")
