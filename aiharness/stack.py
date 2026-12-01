@@ -1,15 +1,28 @@
 """Stack decision for a new project (both modes): the profile catalog the harness-init skill reasons over, the
-decision file it writes (.harness/_proposal/stack.toml), its check, and acceptance into an ADR, a greenfield
+decision file it writes (.harness/stack.toml), its check, and acceptance into an ADR, a greenfield
 harness proposal and a ledger entry.
 """
 from __future__ import annotations
 
+import datetime as _dt
+import re
+import tomllib
 from pathlib import Path
 
 from . import config, init
+from .judge import ledger
 from .util import kit_root, load_toml
 
 PLATFORMS = ("backend", "web", "mobile", "desktop", "cli", "library", "data")
+
+
+class StackError(Exception):
+    pass
+
+
+def decision_path(repo: Path) -> Path:
+    """The decision record; outside _proposal so it survives `ahk init --accept`."""
+    return repo / ".harness" / "stack.toml"
 
 
 def _profiles(cfg: dict) -> dict[str, dict]:
@@ -43,3 +56,68 @@ def catalog_text(cat: dict) -> str:
         lines.append("Org tech radar: " + " · ".join(f"{ring}: {', '.join(radar.get(ring, [])) or '-'}"
                                                      for ring in ("adopt", "trial", "hold")))
     return "\n".join(lines)
+
+
+def check(repo: Path) -> tuple[list[str], list[str], dict]:
+    try:
+        d = load_toml(decision_path(repo))
+    except tomllib.TOMLDecodeError as exc:
+        return [f"stack.toml: {exc}"], [], {}
+    if not d:
+        return ["missing .harness/stack.toml (the harness-init skill writes it with you)"], [], {}
+    known = _profiles(config.load(repo))
+    profiles = d.get("profiles", [])
+    errors = [] if profiles else ["stack: list at least one profile (ahk stack catalog)"]
+    errors += [f"stack: unknown profile {p!r} (ahk stack catalog)" for p in profiles if p not in known]
+    if not d.get("rationale", {}).get("drivers"):
+        errors.append("stack: rationale.drivers must say what drove the choice")
+    warnings = [] if any(o.get("verdict") == "rejected" for o in d.get("options", [])) else \
+        ["stack: no rejected alternative recorded; say what else was considered"]
+    return errors, warnings, d
+
+
+def _adr_path(repo: Path) -> Path:
+    adr = repo / "docs" / "adr"
+    existing = sorted(adr.glob("*-tech-stack.md")) if adr.is_dir() else []
+    if existing:
+        return existing[0]  # re-accepting a revised decision rewrites the same record
+    numbers = [int(m.group(1)) for p in (adr.glob("*.md") if adr.is_dir() else [])
+               if (m := re.match(r"(\d{4})-", p.name))]
+    return adr / f"{(max(numbers) + 1) if numbers else 1:04d}-tech-stack.md"
+
+
+def _adr(d: dict, mode: str, bootstrap: list[tuple[str, str]]) -> str:
+    profiles = d["profiles"]
+    rows = "\n".join(f"| {k} | {v} |" for k, v in d.get("choices", {}).items()) or "| - | - |"
+    options = "\n".join(f"| {o.get('name', '')} | {o.get('verdict', '')} | {o.get('reason', '')} |"
+                         for o in d.get("options", [])) or "| - | - | - |"
+    boot = "\n".join(f"- {p}: `{cmd}`" for p, cmd in bootstrap) or "- none: create the project in the IDE"
+    override = f"\n- Radar override: {d['override_reason']}" if d.get("override_reason") else ""
+    return (f"# ADR: Tech stack\n\n- Status: accepted\n- Date: {_dt.date.today()}\n- Mode: {mode}\n\n"
+            "## Context\n\n" + "\n".join(f"- {x}" for x in d["rationale"]["drivers"]) + "\n\n"
+            f"## Decision\n\nStack profiles: {', '.join(profiles)} (primary: {profiles[0]}).\n\n"
+            f"| Area | Choice |\n|---|---|\n{rows}\n\n"
+            f"## Alternatives considered\n\n| Option | Verdict | Reason |\n|---|---|---|\n{options}\n\n"
+            f"## Consequences\n\n- Bootstrap:\n{boot}{override}\n")
+
+
+def accept(repo: Path) -> dict:
+    """ADR + greenfield harness proposal + ledger decision; returns the bootstrap commands to run (gated)."""
+    errors, warnings, d = check(repo)
+    if errors:
+        raise StackError("; ".join(errors))
+    cfg = config.load(repo)
+    mode = cfg.get("mode", "company")
+    known = _profiles(cfg)
+    bootstrap = [(p, known[p].get("choose", {}).get("bootstrap", "")) for p in d["profiles"]]
+    bootstrap = [(p, cmd) for p, cmd in bootstrap if cmd]
+    adr = _adr_path(repo)
+    adr.parent.mkdir(parents=True, exist_ok=True)
+    adr.write_text(_adr(d, mode, bootstrap))
+    proposal = init.propose(repo, d["profiles"], mode=mode, greenfield=True)
+    choice = " + ".join(d["profiles"])
+    ledger.record(repo, feature=None, stage="stack", kind="decision", task=f"tech stack for {repo.name} ({mode})",
+                  candidates=[choice] + [o.get("name", "") for o in d.get("options", [])],
+                  human={"choice": choice, "choices": d.get("choices", {}),
+                         "reason": "; ".join(d["rationale"]["drivers"])}, profile=d["profiles"][0])
+    return {"adr": adr, "proposal": proposal, "bootstrap": bootstrap, "warnings": warnings}

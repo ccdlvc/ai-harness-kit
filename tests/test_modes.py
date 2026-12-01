@@ -63,10 +63,12 @@ class GreenfieldIndieTest(TempRepoCase):
     def _cli(self, *args):
         cwd = os.getcwd()
         os.chdir(self.repo)
-        self.addCleanup(os.chdir, cwd)
         out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            code = cli.main(list(args))
+        try:
+            with contextlib.redirect_stdout(out):
+                code = cli.main(list(args))
+        finally:
+            os.chdir(cwd)
         return code, out.getvalue()
 
     def test_init_indie_on_an_empty_repo_starts_with_the_idea(self):

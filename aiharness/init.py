@@ -41,7 +41,8 @@ def greenfield(repo: Path, mode: str) -> list[Path]:
     start = _dt.date.today()
     files = {
         "harness.toml": f"# New project: no stack yet. Plan first, then choose the stack (harness-init skill).\n"
-                        f'version = 1\nmode = "{mode}"\n',
+                        f"# Placeholder: `ahk init --accept` replaces it with the stack's proposal.\n"
+                        f'version = 1\nmode = "{mode}"\ngreenfield = true\n',
         "idea.md": (kit_root() / "core" / "templates" / "idea.md").read_text(),
         "goal.toml": (kit_root() / "core" / "templates" / "goal.toml").read_text().format(
             start=start.isoformat(), deadline=(start + _dt.timedelta(weeks=GREENFIELD_WEEKS)).isoformat()),
@@ -133,8 +134,10 @@ def _layer_lines(name: str, layer: dict, paths: list[str], stack: str | None, ex
     return lines + [""]
 
 
-def propose(repo: Path, profile: str | list[str] | None = None) -> list[Path]:
-    """Draft .harness/_proposal/ from one or more stack profiles (the first is primary)."""
+def propose(repo: Path, profile: str | list[str] | None = None, mode: str | None = None,
+            greenfield: bool = False) -> list[Path]:
+    """Draft .harness/_proposal/ from one or more stack profiles (the first is primary). Greenfield: no code yet,
+    so every profile layer is proposed with its default paths (re-run init after bootstrapping to fit them)."""
     names = [profile] if isinstance(profile, str) else list(profile or detect_profiles(repo))
     profs = {}
     for name in names:
@@ -146,7 +149,7 @@ def propose(repo: Path, profile: str | list[str] | None = None) -> list[Path]:
     out = repo / ".harness" / "_proposal"
     out.mkdir(parents=True, exist_ok=True)
     lines = ["# Proposed by `ahk init` — review, edit, then: ahk init --accept", "version = 1",
-             f'profile = "{primary}"', 'org = "none"']
+             f'profile = "{primary}"', 'org = "none"'] + ([f'mode = "{mode}"'] if mode else [])
     if len(names) > 1:
         lines.append(f"stacks = {_toml_list(names)}")
     lines += ["", "[matrix]", "# tenant = [\"tenant-a\", \"tenant-b\"]", ""]
@@ -166,7 +169,7 @@ def propose(repo: Path, profile: str | list[str] | None = None) -> list[Path]:
         for key, cmd in prof.get("verify", {}).get("commands", {}).items():
             commands[prefix + key] = cmd
         for lname, layer in prof.get("layers", {}).items():
-            present = [p for p in layer["paths"] if _matches(files, p)]
+            present = list(layer["paths"]) if greenfield else [p for p in layer["paths"] if _matches(files, p)]
             if not present:
                 continue
             key = f"{name}-{lname}" if secondary else lname  # secondary stacks always prefixed
@@ -207,7 +210,8 @@ def accept(repo: Path, force: bool = False) -> list[Path]:
     done = []
     for name in ("harness.toml", "invariants.md"):
         target = repo / ".harness" / name
-        if target.exists() and not force:
+        placeholder = name == "harness.toml" and load_toml(target).get("greenfield") is True
+        if target.exists() and not force and not placeholder:
             continue
         shutil.copyfile(src / name, target)
         done.append(target)

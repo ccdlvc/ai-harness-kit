@@ -37,6 +37,17 @@ def _print(obj) -> None:
 
 
 def cmd_init(a, repo):
+    if a.accept_stack:
+        result = stack.accept(repo)
+        for w in result["warnings"]:
+            print(f"warning: {w}")
+        print(f"created   {result['adr'].relative_to(repo)}")
+        print("Proposal written:\n  " + "\n  ".join(str(p.relative_to(repo)) for p in result["proposal"]))
+        for profile, cmd in result["bootstrap"]:
+            print(f"Bootstrap {profile} (the agent asks before running it): {cmd}")
+        print("Next: bootstrap the code, review .harness/_proposal, then: ahk init --accept "
+              "(re-run `ahk init --profile <name>` later to fit layers to the real paths)")
+        return 0
     if a.accept:
         _print([str(p) for p in init.accept(repo, force=a.force)])
     elif not (repo / ".harness" / "harness.toml").exists():
@@ -50,7 +61,7 @@ def cmd_init(a, repo):
                 print("Next: fill .harness/idea.md and .harness/goal.toml (the harness-init skill brainstorms them with you), "
                       "then: ahk plan check")
                 return 0
-        paths = init.propose(repo, a.profile)
+        paths = init.propose(repo, a.profile, mode=a.mode)
         print("Proposal written:\n  " + "\n  ".join(str(p.relative_to(repo)) for p in paths))
         if not a.yes:
             print("Review it (or let an agent refine it with the harness-init skill), then: ahk init --accept")
@@ -240,6 +251,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("init"); s.add_argument("--profile"); s.add_argument("--yes", action="store_true")
     s.add_argument("--mode", choices=list(config.MODES)); s.add_argument("--spec")
+    s.add_argument("--accept-stack", action="store_true")
     s.add_argument("--accept", action="store_true"); s.add_argument("--force", action="store_true")
     s.add_argument("--dry-run", action="store_true")
     s = sub.add_parser("render"); s.add_argument("--dry-run", action="store_true")
@@ -312,6 +324,11 @@ def dispatch(a, repo) -> int:
     elif a.cmd == "stack" and a.action == "catalog":
         cat = stack.catalog(repo)
         _print(cat) if a.json else print(stack.catalog_text(cat))
+    elif a.cmd == "stack":
+        errors, warnings, _ = stack.check(repo)
+        for line in [*(f"error: {e}" for e in errors), *(f"warning: {w}" for w in warnings)] or ["stack ok"]:
+            print(line)
+        return 1 if errors else 0
     elif a.cmd == "plan":
         if a.action == "status":
             goal = plan.progress(repo)

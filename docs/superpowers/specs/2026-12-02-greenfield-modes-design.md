@@ -79,7 +79,8 @@ already changed without losing the preset's change.
 - `ahk stack catalog` prints the mode, every profile's name, description, languages and `[choose]`, and the
   org radar when one is set — the input the skill reasons over.
 - The skill asks what the spec or idea leaves open (platforms, team skills, scale, hosting, compliance,
-  time to market) and writes `.harness/_proposal/stack.toml`:
+  time to market) and writes `.harness/stack.toml` (the decision record; outside `_proposal` so it survives
+  `ahk init --accept`):
 
   ```toml
   profiles = ["web-frontend", "node-ts"]     # kit or org-pack profiles; the first is primary
@@ -114,8 +115,9 @@ already changed without losing the preset's change.
 ## Company specifics (phase 3)
 
 - `ahk init --mode company --spec <link|file>` on a greenfield repository fetches the spec through the
-  intake adapters into `.harness/_proposal/biz-spec.md` with the usual provenance comment, writes
-  `.harness/harness.toml` with `mode = "company"`, and prints the next steps. Without `--spec` it explains
+  intake adapters into `.harness/spec/biz-spec.md` (local only, like feature intake snapshots) with the usual
+  provenance comment, writes the placeholder `.harness/harness.toml` with `mode = "company"`, and prints the
+  next steps. The greenfield placeholder carries `greenfield = true`, which lets `ahk init --accept` replace it. Without `--spec` it explains
   that the company path starts from a business spec.
 - Org packs may declare `[stack_radar]` with `adopt`, `trial` and `hold` lists (trusted-only key). Entries
   match profile names and `[choices]` values case-insensitively on word boundaries.

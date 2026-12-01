@@ -1,8 +1,25 @@
+import contextlib
+import io
+import os
 import unittest
 
 from helpers import TempRepoCase
-from aiharness import init, stack
+from aiharness import cli, config, init, stack
+from aiharness.judge import ledger
 from aiharness.util import kit_root, load_toml
+
+DECISION = """profiles = ["web-frontend", "node-ts"]
+[choices]
+framework = "Next.js"
+database = "Postgres (managed)"
+deploy = "Vercel"
+[[options]]
+name = "spring-gradle + React"
+verdict = "rejected"
+reason = "slower to ship alone"
+[rationale]
+drivers = ["Solo developer, MVP in six weeks", "Web first, mobile later"]
+"""
 
 
 class ProfileChooseTest(unittest.TestCase):
@@ -27,6 +44,71 @@ class CatalogTest(TempRepoCase):
         text = stack.catalog_text(cat)
         self.assertIn("web-frontend", text)
         self.assertIn("good for:", text)
+
+
+class DecisionTest(TempRepoCase):
+    def setUp(self):
+        super().setUp()
+        init.greenfield(self.repo, "indie")
+
+    def _decide(self, text=DECISION):
+        (self.repo / ".harness" / "stack.toml").write_text(text)
+
+    def _cli(self, *args):
+        cwd = os.getcwd()
+        os.chdir(self.repo)
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                code = cli.main(list(args))
+        finally:
+            os.chdir(cwd)
+        return code, out.getvalue()
+
+    def test_check_rejects_unknown_profiles_and_missing_drivers(self):
+        self.assertTrue(stack.check(self.repo)[0])  # no decision yet
+        self._decide(DECISION.replace('"node-ts"', '"cobol-mainframe"').replace(
+            'drivers = ["Solo developer, MVP in six weeks", "Web first, mobile later"]', "drivers = []"))
+        errors = "\n".join(stack.check(self.repo)[0])
+        self.assertIn("cobol-mainframe", errors)
+        self.assertIn("drivers", errors)
+
+    def test_check_warns_when_no_alternative_was_rejected(self):
+        self._decide(DECISION.split("[[options]]")[0] + "[rationale]\ndrivers = [\"speed\"]\n")
+        errors, warnings, _ = stack.check(self.repo)
+        self.assertEqual(errors, [])
+        self.assertTrue(any("alternative" in w for w in warnings))
+
+    def test_accept_writes_adr_greenfield_proposal_and_ledger(self):
+        self._decide()
+        result = stack.accept(self.repo)
+        adr = (self.repo / "docs/adr/0001-tech-stack.md").read_text()
+        for text in ("web-frontend", "Next.js", "spring-gradle + React", "Solo developer, MVP in six weeks"):
+            self.assertIn(text, adr)
+        proposal = (self.repo / ".harness/_proposal/harness.toml").read_text()
+        self.assertIn('mode = "indie"', proposal)
+        self.assertIn('profile = "web-frontend"', proposal)
+        self.assertIn("[layers.", proposal)  # greenfield: profile layers even though no code exists yet
+        entry = ledger.read(self.repo)[-1]
+        self.assertEqual((entry["kind"], entry["stage"]), ("decision", "stack"))
+        self.assertEqual(entry["human"]["choice"], "web-frontend + node-ts")
+        self.assertIn(("web-frontend", "npm create vite@latest app -- --template react-ts"), result["bootstrap"])
+
+    def test_accepting_the_proposal_replaces_the_greenfield_placeholder(self):
+        self._decide()
+        stack.accept(self.repo)
+        init.accept(self.repo)
+        cfg = config.load(self.repo)
+        self.assertEqual((cfg["mode"], cfg["profile"]), ("indie", "web-frontend"))
+        self.assertTrue((self.repo / ".harness/stack.toml").is_file())  # the decision record survives
+
+    def test_cli_accept_stack_prints_bootstrap_and_next_steps(self):
+        self._decide()
+        code, out = self._cli("init", "--accept-stack")
+        self.assertEqual(code, 0)
+        self.assertIn("npm create vite@latest", out)
+        self.assertIn("ahk init --accept", out)
+        self.assertEqual(self._cli("stack", "check")[0], 0)
 
 
 if __name__ == "__main__":
