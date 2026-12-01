@@ -17,9 +17,15 @@ import urllib.request
 from pathlib import Path
 
 from . import config, events, feature
+from . import stages as stages_mod
 from .util import credential_host_ok, http_open, now_iso, sha256_file, sha256_text
 
-INTAKE_STAGES = ("biz-spec", "epic", "story")
+INTAKE_STAGES = ("biz-spec", "epic", "story")  # stages a link's type can be inferred for
+
+
+def _stage_ids(cfg: dict) -> list[str]:
+    """Any configured stage can take an explicit import, e.g. a design the team already wrote."""
+    return [s["id"] for s in stages_mod.load(cfg)]
 
 
 class IntakeError(Exception):
@@ -183,7 +189,7 @@ def add_sources(repo: Path, fid: str, sources: list[str]) -> list[dict]:
     out = []
     for raw in sources:
         stage, sep, src = raw.partition("=")
-        if not sep or stage not in INTAKE_STAGES:
+        if not sep or stage not in _stage_ids(cfg):
             stage, src = "", raw
         data = fetch(src, repo, cfg)
         out.append(_store(repo, fid, stage or data["stage"], data))
@@ -196,8 +202,9 @@ def add_paste(repo: Path, fid: str, stage: str, text: str, source: str | None = 
 
     Re-pasting the same source with a new revision updates that entry in place and marks the stage stale.
     """
-    if stage not in INTAKE_STAGES:
-        raise IntakeError(f"paste stage must be one of {', '.join(INTAKE_STAGES)}")
+    known = _stage_ids(config.load(repo))
+    if stage not in known:
+        raise IntakeError(f"paste stage must be one of {', '.join(known)}")
     data = {"adapter": "mcp" if source else "paste", "url": source or "paste",
             "title": f"{stage} ({'via MCP' if source else 'pasted'})", "text": text,
             "revision": revision or sha256_text(text)[:12]}

@@ -75,6 +75,15 @@ class IntakeFlowTest(TempRepoCase):
         with self.assertRaises(intake.IntakeError):
             intake.add_sources(self.repo, "PROJ-1", ["../outside.md"])
 
+    def test_existing_design_doc_imported_into_developer_stage(self):
+        self.write("docs/design.md", "# Design\nOrder service calls payment.\n")
+        feature.init_feature(self.repo, "PROJ-1")
+        entry = intake.add_sources(self.repo, "PROJ-1", ["hld=docs/design.md"])[0]
+        self.assertEqual(entry["stage"], "hld")
+        self.assertEqual(intake.add_paste(self.repo, "PROJ-1", "contract", "POST /x")["stage"], "contract")
+        with self.assertRaises(intake.IntakeError):
+            intake.add_paste(self.repo, "PROJ-1", "no-such-stage", "x")
+
     def test_paste(self):
         feature.init_feature(self.repo, "PROJ-1")
         entry = intake.add_paste(self.repo, "PROJ-1", "story", "- AC-1: pasted")
