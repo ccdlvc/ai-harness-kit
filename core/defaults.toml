@@ -63,6 +63,7 @@ engineering = "internal"
 experience = "internal"
 code = "internal"
 rules = "internal"
+runtime = "internal"                 # APM logs for debug context (raise to confidential if logs may hold customer data)
 [knowledge.freshness_days]
 company = 120
 cross = 120

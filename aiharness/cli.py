@@ -15,7 +15,7 @@ from . import (config, context, doctor, egress, evals, experience, feature, feed
 from . import judge as judge_mod
 from .judge import ledger
 from .knowledge.redact import sensitive_fields
-from .knowledge import harvest, publish, scopes, search as ksearch
+from .knowledge import cross, harvest, publish, scopes, search as ksearch, wiki
 from .util import harness_home, load_toml, repo_root, safe_id
 
 KNOWN_ERRORS = (feature.FeatureError, intake.IntakeError, config.ConfigError, experience.ExperienceError,
@@ -152,7 +152,7 @@ def cmd_question(a, repo):
 
 def cmd_context(a, repo):
     if a.action == "prepare":
-        print(context.prepare(repo, a.text, stage=a.stage, task_type_=a.task_type, budget=a.budget)["text"])
+        print(context.prepare(repo, a.text, stage=a.stage, task_type_=a.task_type, budget=a.budget, live=a.live)["text"])
     elif a.action == "expand":
         print(context.expand(repo, a.text))
     elif a.action == "l0":
@@ -171,6 +171,13 @@ def cmd_knowledge(a, repo):
             flags = " ".join(f for f, on in (("unverified", h["verdict"] == "unverified"),
                                              ("stale-source", h["stale_source"]), ("proposed", h["unverified_source"])) if on)
             print(f"- {h['id']} [{h['scope']}] {h['ref']} {flags}\n  {' '.join(h['text'].split())[:240]}")
+    elif a.action == "add":  # a page the agent fetched through MCP, text on stdin
+        path = wiki.add(repo, cfg, sys.stdin.read(), a.source or "", a.revision or "", a.title, a.classification)
+        print(f"written {path}" if path else "unchanged: the stored revision is the same or newer")
+    elif a.action == "sync":
+        print(wiki.sync(repo, cfg))
+    elif a.action == "cross":
+        print(cross.gather(repo, cfg))
     elif a.action == "link":
         _print([str(p) for p in scopes.link_project(repo, cfg)])
     elif a.action == "harvest":
@@ -299,9 +306,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--owner", default="product"); s.add_argument("--affects", default="")
     s = sub.add_parser("context"); s.add_argument("action", choices=["prepare", "expand", "l0"])
     s.add_argument("text", nargs="?", default=""); s.add_argument("--stage"); s.add_argument("--task-type")
-    s.add_argument("--budget", type=int)
-    s = sub.add_parser("knowledge"); s.add_argument("action", choices=["search", "link", "harvest", "publish"])
+    s.add_argument("--budget", type=int); s.add_argument("--live", action="store_true")
+    s = sub.add_parser("knowledge")
+    s.add_argument("action", choices=["search", "link", "harvest", "publish", "add", "sync", "cross"])
     s.add_argument("arg", nargs="?"); s.add_argument("--scope", action="append")
+    s.add_argument("--source"); s.add_argument("--revision"); s.add_argument("--title"); s.add_argument("--classification")
     s = sub.add_parser("memory"); s.add_argument("action", choices=["capture", "promote", "recall", "mark", "decay", "propose"])
     s.add_argument("--id"); s.add_argument("--name", action="append"); s.add_argument("--query", default="")
     s.add_argument("--outcome", choices=["used_ok", "wrong"]); s.add_argument("--approve", action="store_true")

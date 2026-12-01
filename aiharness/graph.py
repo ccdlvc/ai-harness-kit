@@ -45,8 +45,18 @@ def _run(repo: Path, *args: str, timeout: int = 60) -> str | None:
     return res.stdout.strip() if res.returncode == 0 else None
 
 
-def query(repo: Path, question: str, budget: int = 650) -> str | None:
-    return _run(repo, "query", question, "--budget", str(budget))
+def query(repo: Path, question: str, budget: int = 650, graph: Path | None = None) -> str | None:
+    """Ask the repo's code graph, or another graph (the merged cross-repository one)."""
+    if graph is None:
+        return _run(repo, "query", question, "--budget", str(budget))
+    if not available() or not graph.is_file():
+        return None
+    try:
+        res = subprocess.run(["graphify", "query", question, "--budget", str(budget), "--graph", str(graph)],
+                             cwd=repo, capture_output=True, text=True, timeout=60)
+    except (subprocess.SubprocessError, OSError):
+        return None
+    return res.stdout.strip() if res.returncode == 0 else None
 
 
 def explain(repo: Path, symbol: str) -> str | None:
@@ -67,13 +77,12 @@ def update_background(repo: Path) -> bool:
 
 
 def co_change(repo: Path, path: str, limit: int = 5, commits: int = 200) -> list[tuple[str, int]]:
-    """Files that most often change in the same commits as `path`."""
-    log = git(repo, "log", f"-{commits}", "--name-only", "--format=%x00", "--", path)
-    if not log:
+    """Files that most often change in the same commits as `path` (two git calls, whatever the history)."""
+    shas = (git(repo, "log", f"-{commits}", "--format=%H", "--", path) or "").split()
+    if not shas:
         return []
-    shas = git(repo, "log", f"-{commits}", "--format=%H", "--", path) or ""
+    shown = git(repo, "show", "--name-only", "--format=%x00", *shas) or ""
     counter: Counter = Counter()
-    for sha in shas.split():
-        files = (git(repo, "show", "--name-only", "--format=", sha) or "").split()
-        counter.update(f for f in files if f != path)
+    for chunk in shown.split("\x00"):
+        counter.update({f for f in chunk.split() if f and f != path})
     return counter.most_common(limit)

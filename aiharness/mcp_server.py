@@ -17,7 +17,7 @@ S = {"type": "string"}
 ARR = {"type": "array", "items": {"type": "string"}}
 TOOLS = {
     "context_prepare": ("Assemble a budgeted context pack (pointers) for a task; expand items on demand.",
-                        {"query": S, "stage": S, "task_type": S}, ["query"]),
+                        {"query": S, "stage": S, "task_type": S, "live": {"type": "boolean"}}, ["query"]),
     "context_expand": ("Return the full body of one item from the last context pack.", {"id": S}, ["id"]),
     "knowledge_search": ("Search knowledge scopes (company, project, cross, engineering) and verify relevance.",
                          {"query": S, "scopes": ARR}, ["query"]),
@@ -42,7 +42,7 @@ def call(name: str, args: dict, repo: Path | None = None) -> object:
     repo = repo or _repo()
     cfg = config.load(repo)
     if name == "context_prepare":
-        pack = context.prepare(repo, args["query"], stage=args.get("stage"), task_type_=args.get("task_type"))
+        pack = context.prepare(repo, args["query"], stage=args.get("stage"), live=bool(args.get("live")), task_type_=args.get("task_type"))
         return pack["text"]
     if name == "context_expand":
         return context.expand(repo, args["id"])

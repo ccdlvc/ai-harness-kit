@@ -15,6 +15,8 @@ Business spec, epic and story are owned by product. The developer imports them.
    ahk intake <ID> --from <link> [--from story=<link>]   # no MCP: CLI adapters, need AHK_TRACKER_* / AHK_WIKI_* env
    ahk intake <ID> --paste story < story.txt            # plain paste, no source
    ```
+   Company knowledge that is not this feature's spec (a business rule page, a cross-team contract) goes to
+   the shared index instead: `ahk knowledge add --source <link> --revision <rev> --title "…" < page.md`.
    A design the developer already wrote elsewhere (impact analysis, technical approach, implementation
    plan, contract) is imported the same way into its stage: `--from hld=docs/approach.md`, or
    `--paste technical-solution --source <link> --revision <rev>`. The stage is still normalized into its

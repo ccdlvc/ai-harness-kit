@@ -104,8 +104,9 @@ ahk feature-init <ID> [--size small] [--from URL]…    ahk status|resume [ID]  
 ahk intake [ID] --from URL | --paste STAGE [--source URL --revision R] | --refresh
 ahk artifact <ID> <stage>    ahk record [ID] --stage S [--confirm]    ahk check [ID] --before S
 ahk question add|resolve|assume [ID] --text … [--owner …] [--affects a,b] [--qid Q1]
-ahk context prepare "<task>" [--stage S] [--task-type T] | expand <item> | l0
+ahk context prepare "<task>" [--stage S] [--task-type T] [--live] | expand <item> | l0
 ahk knowledge search "<q>" [--scope …] | link | harvest [ID] | publish [ID]
+ahk knowledge add --source URL --revision R [--title T] < page.md | sync | cross   # company wiki, sibling repos
 ahk memory capture|promote|recall|mark|decay|propose …     # promote: several --name at once
 ahk ledger label <entry> good|bad --evidence … | export [--out F] | index
 ahk review status [ID] | decide <ID> <role> accept|rework --reason …   # required reviewers, rounds, doc drift

@@ -298,6 +298,15 @@ AST graph, Markdown sections, and `merge-graphs` across repos; `git log`
 co-change adds "files that usually change together". Other code-graph tools are
 evaluated only when graphify lacks a specific capability.
 
+Implementation: `ahk knowledge add` writes a page fetched through an MCP server into the company scope with
+its source and revision (a newer revision replaces it); `ahk knowledge sync` pulls Confluence pages of the
+org pack's `[knowledge.wiki]` spaces and keywords with the user's tokens (trusted-only, host-bound).
+`ahk knowledge cross` copies the `docs/contracts/` of the repositories in user config `[cross] repos` into the
+cross scope and merges their graphify graphs; discovery context queries the merged graph. Debug, refactor and
+review context add co-change pointers for the files the task names. `ahk context prepare --live` adds the
+service's recent error logs from the org's `[observability]` APM (Datadog; trusted-only) to debug context,
+through the egress guard (`runtime` floor).
+
 ### 5.1 Knowledge write-back
 
 RAG is an index, never a write target. Knowledge is written to its **source**,

@@ -7,7 +7,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from . import config, egress, experience, feature, graph, plan
+from . import config, egress, experience, feature, graph, plan, runtime
+from .knowledge import cross
 from . import stages as stages_mod
 from .knowledge import search as ksearch
 from .knowledge.redact import redact
@@ -19,6 +20,8 @@ FAILING = re.compile(r"\bFAIL(ED)?\b|AssertionError|Tests? failed|BUILD FAILED|\
 SYMBOL = re.compile(r"\b[A-Z][a-z0-9]+[A-Z]\w*(?:[.#][a-z_]\w*)?\b|\b[A-Z]\w+[.#][a-z_]\w*\b")
 LINK = re.compile(r"https?://\S+/(?:browse|pages|issues)/\S+")
 DIFF = re.compile(r"^diff --git|^@@ -\d", re.M)
+PATH_TOKEN = re.compile(r"[\w./-]+\.\w{1,8}")
+COCHANGE_TASKS = ("debug", "refactor", "review")
 KEYWORDS = [("refactor", re.compile(r"\b(refactor|rename|extract|restructure)\b", re.I)),
             ("review", re.compile(r"\b(review|audit)\b", re.I)),
             ("docs", re.compile(r"\b(document|readme|docs?)\b", re.I)),
@@ -100,6 +103,35 @@ def _code(repo: Path, query: str, n: int) -> list[dict]:
     return items[:n]
 
 
+def _cochange(repo: Path, query: str, n: int) -> list[dict]:
+    """Files named in the task and the files that usually change with them (git history)."""
+    items = []
+    for name in [t for t in PATH_TOKEN.findall(query) if (repo / t).is_file()][:2]:
+        pairs = graph.co_change(repo, name, limit=3)
+        if pairs:
+            listed = ", ".join(f"{p} ({c}×)" for p, c in pairs)
+            items.append({"id": f"cochange:{name}", "source": "code", "title": f"changes with {name}",
+                          "summary": f"usually changes with {listed}", "score": 0.6,
+                          "full": f"{name} usually changes together with: {listed}"})
+    return items[:n]
+
+
+def _cross(repo: Path, cfg: dict, query: str) -> list[dict]:
+    out = graph.query(repo, query, graph=cross.merged_graph(cfg))
+    return [{"id": "graph:cross", "source": "code", "title": "cross-repository graph",
+             "summary": " ".join(out.split())[:160], "score": 0.7, "full": out}] if out else []
+
+
+def _runtime(repo: Path, cfg: dict, fid: str | None) -> list[dict]:
+    found = runtime.recent_errors(repo, cfg)
+    if found is None:
+        _log(repo, kind="runtime_unavailable", feature=fid)
+        return []
+    return [{"id": f"runtime:{i + 1}", "source": "runtime", "title": f"{e['at']} error",
+             "summary": " ".join(e["message"].split())[:160], "score": 0.9, "full": e["message"]}
+            for i, e in enumerate(found)]
+
+
 def _experience(repo: Path, query: str, n: int) -> list[dict]:
     return [{"id": f"exp:{h['id']}", "source": "experience", "title": h["meta"].get("type", ""), "meta": h["meta"],
              "summary": h["summary"][:160], "score": h["score"], "full": h["full"],
@@ -107,7 +139,8 @@ def _experience(repo: Path, query: str, n: int) -> list[dict]:
 
 
 def prepare(repo: Path, query: str, stage: str | None = None, task_type_: str | None = None,
-            feature_id: str | None = None, budget: int | None = None, light: bool = False, **kw) -> dict:
+            feature_id: str | None = None, budget: int | None = None, light: bool = False, live: bool = False,
+            **kw) -> dict:
     """light=True (hooks): built-in search only, no subprocesses, separate pack file."""
     cfg = config.load(repo)
     ttype = task_type(cfg, explicit=task_type_ or kw.get("task_type"), stage=stage, prompt=query)
@@ -121,7 +154,13 @@ def prepare(repo: Path, query: str, stage: str | None = None, task_type_: str | 
         scopes = stages_mod.get(stages_mod.load(cfg), stage).get("retrieval", {}).get("scopes", scopes)
     fid = feature_id or kw.get("feature") or feature.active(repo)
     rag_items = _rag(repo, cfg, query, scopes, cap["rag"], light) if recipe["shares"]["rag"] else []
-    items = (_rules(repo, cfg)[: cap["rules"]] + rag_items + ([] if light else _code(repo, query, cap["code"]))
+    code = [] if light else _code(repo, query, cap["code"])
+    if not light and ttype in COCHANGE_TASKS:
+        code += _cochange(repo, query, cap["code"])
+    if not light and ttype == "discovery":
+        code += _cross(repo, cfg, query)
+    live_items = _runtime(repo, cfg, fid) if live and ttype == "debug" and not light else []
+    items = (live_items + _rules(repo, cfg)[: cap["rules"]] + rag_items + code
              + (_experience(repo, query, cap["experience"]) if recipe["shares"]["experience"] else []))
     items = egress.guard(repo, cfg, items)
     lines, used, kept = [f"Context ({ttype}) — expand with: ahk context expand <id>"], 0, []
