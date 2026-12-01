@@ -25,7 +25,10 @@ sensitive_domain = true             # security-reviewer always runs
 sensitive_fields_file = "compliance/sensitive-fields.md"
 external_notify = "metadata-only"
 
-[egress]                            # which classifications may reach which model provider
+[knowledge.classification]          # floor per scope or source; documents can raise it, never lower it
+company = "internal"
+
+[egress]                            # which classifications may reach which model provider (and judge provider)
 public = ["*"]
 internal = ["anthropic"]
 confidential = []

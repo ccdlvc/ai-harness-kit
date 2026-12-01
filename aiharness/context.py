@@ -70,12 +70,12 @@ def _rules(repo: Path, cfg: dict) -> list[dict]:
 def _rag(repo: Path, cfg: dict, query: str, scopes: list[str], n: int, light: bool = False) -> list[dict]:
     kept, withheld = ksearch.search_guarded(repo, cfg, query, scopes, top=n, engine="builtin" if light else "auto")
     hits = ksearch.verify(cfg, query, kept, use_judge=not light)
-    items = [{"id": f"rag:{h['id']}", "source": "rag", "title": h.get("title", ""), "meta": h.get("meta", {}),
+    items = [{"id": f"rag:{h['id']}", "source": "rag", "scope": h["scope"], "title": h.get("title", ""),
+              "meta": h.get("meta", {}),
               "summary": " ".join(h["text"].split())[:160], "score": h.get("relevance") or h.get("score", 0),
               "full": h["text"], "ref": h["ref"], "note": "unverified" if h["verdict"] == "unverified" else ""}
              for h in hits]
-    items += [{"id": f"rag:{w['id']}", "source": "rag", "title": w["title"], "summary": "", "full": "",
-               "score": 0, "withheld": w["withheld"]} for w in withheld]
+    items += [{**w, "score": 0} for w in withheld]  # opaque placeholders from the guard
     return items[:n]
 
 
@@ -165,7 +165,9 @@ def l0(repo: Path) -> str:
     parts = ["## Harness"]
     inv = repo / cfg.get("invariants_file", ".harness/invariants.md")
     if inv.is_file():
-        parts.append("Invariants:\n" + "\n".join(inv.read_text().splitlines()[:12]))
+        [rules] = egress.guard(repo, cfg, [{"id": "rules:invariants", "source": "rules",
+                                            "full": "\n".join(inv.read_text().splitlines()[:12])}])
+        parts.append("Invariants:\n" + (rules["title"] if rules.get("withheld") else rules["full"]))
     fid = feature.active(repo)
     if fid:
         try:

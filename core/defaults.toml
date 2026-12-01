@@ -9,9 +9,11 @@ backend = "auto"                     # auto | kev | llm | none
 carry_min_similarity = 0.98          # reuse an earlier --confirm when the judged text is this similar; 0 = never
 [judge.kev]
 url = "http://127.0.0.1:8009"
+provider = "kev"                     # egress name when the URL is not loopback (see [egress])
 model = "kev-latest"
 [judge.llm]
 model = "claude-haiku-5-5"
+provider = "anthropic"               # egress name: what this judge sends must be allowed for it in [egress]
 api_key_env = "ANTHROPIC_API_KEY"
 url = "https://api.anthropic.com/v1/messages"
 # Scores from different backends are not on the same scale.
@@ -48,6 +50,17 @@ top_per_source = 5
 [knowledge]
 scopes = ["company", "project", "cross", "engineering", "experience"]
 rag_version = "0.23.3"
+[knowledge.classification]
+# Trusted floor per RAG scope or context source; a document's own `classification` can raise it, never lower it.
+# Unknown or empty classes are withheld. `default` covers free text: commands, stage artifacts, model text.
+default = "internal"
+company = "internal"
+cross = "internal"
+project = "internal"
+engineering = "internal"
+experience = "internal"
+code = "internal"
+rules = "internal"
 [knowledge.freshness_days]
 company = 120
 cross = 120

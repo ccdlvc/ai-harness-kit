@@ -7,10 +7,14 @@ from __future__ import annotations
 
 import os
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Protocol
 
+from .. import egress
 from . import kev, llm, none
+
+LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 
 
 class Judge(Protocol):
@@ -32,6 +36,47 @@ def _kev_alive(url: str) -> bool:
         return False
 
 
+class Guarded:
+    """A judge whose endpoint is off this machine is an egress (design §11.1): every string is redacted, and
+    free text whose class may not reach the judge's provider raises JudgeUnavailable, so callers fall back
+    to asking the user. Callers holding classified items (RAG chunks, experience) check `egress.denied`
+    against `provider` before sending them."""
+
+    def __init__(self, inner: Judge, cfg: dict, provider: str):
+        self._inner, self._cfg, self.provider, self.name = inner, cfg, provider, inner.name
+
+    @property
+    def timeout(self) -> float:
+        return self._inner.timeout
+
+    @timeout.setter
+    def timeout(self, value: float) -> None:
+        self._inner.timeout = value  # hooks shorten it; it must reach the backend's HTTP call
+
+    def _out(self, value: str | list[str]) -> str | list[str]:
+        cls = egress.denied(self._cfg, {"source": "default"}, self.provider)
+        if cls:
+            raise kev.JudgeUnavailable(f"classification {cls} may not be sent to judge provider {self.provider}")
+        return egress.text(self._cfg, value) if isinstance(value, str) else [egress.text(self._cfg, v) for v in value]
+
+    def rank(self, task: str, candidates: list[str]) -> dict:
+        return self._inner.rank(self._out(task), self._out(candidates))
+
+    def verify(self, task: str, chunks: list[str]) -> dict:
+        return self._inner.verify(self._out(task), self._out(chunks))
+
+    def evaluate(self, task: str, checks: list[str]) -> dict:
+        return self._inner.evaluate(self._out(task), self._out(checks))
+
+    def gate(self, action: str, intent: str) -> dict:
+        return self._inner.gate(self._out(action), self._out(intent))
+
+
+def _guarded(judge: Judge, cfg: dict, bcfg: dict) -> Judge:
+    host = urllib.parse.urlparse(judge.url).hostname or ""
+    return judge if host in LOOPBACK else Guarded(judge, cfg, bcfg.get("provider", judge.name))
+
+
 def get(cfg: dict) -> Judge:
     jcfg = cfg.get("judge", {})
     backend = os.environ.get("AHK_JUDGE") or jcfg.get("backend", "auto")
@@ -39,9 +84,9 @@ def get(cfg: dict) -> Judge:
     if backend in ("kev", "auto"):
         kcfg = jcfg.get("kev", {})
         if backend == "kev" or _kev_alive(kcfg.get("url", "http://127.0.0.1:8009")):
-            return kev.KevJudge(kcfg, thresholds.get("kev", {}))
+            return _guarded(kev.KevJudge(kcfg, thresholds.get("kev", {})), cfg, kcfg)
     if backend in ("llm", "auto"):
         lcfg = jcfg.get("llm", {})
         if backend == "llm" or os.environ.get(lcfg.get("api_key_env", "ANTHROPIC_API_KEY")):
-            return llm.LlmJudge(lcfg, thresholds.get("llm", {}))
+            return _guarded(llm.LlmJudge(lcfg, thresholds.get("llm", {})), cfg, lcfg)
     return none.NoneJudge()

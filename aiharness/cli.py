@@ -10,7 +10,7 @@ import sys
 import tomllib
 from pathlib import Path
 
-from . import (config, context, doctor, evals, experience, feature, feedback, hooks, init, install,
+from . import (config, context, doctor, egress, evals, experience, feature, feedback, hooks, init, install,
                intake, mcp_server, notify, verify)
 from . import judge as judge_mod
 from .knowledge import harvest, publish, scopes, search as ksearch
@@ -151,8 +151,12 @@ def cmd_memory(a, repo):
     elif a.action == "promote":
         print(experience.promote(repo, _fid(repo, a.id), a.name, approve=a.approve))
     elif a.action == "recall":
-        for h in experience.recall(repo, a.query):
-            print(f"- {h['id']} ({h['meta'].get('confidence')}, score {h['score']}): {h['summary']}")
+        hits = experience.recall(repo, a.query)
+        for h in egress.guard(repo, config.load(repo), [{**h, "source": "experience"} for h in hits]):
+            if h.get("withheld"):
+                print(f"- {h['id']} [withheld: {h['withheld']}] — ask the user for this source")
+            else:
+                print(f"- {h['id']} ({h['meta'].get('confidence')}, score {h['score']}): {h['summary']}")
     elif a.action == "mark":
         _print(experience.mark(a.name, a.outcome))
     elif a.action == "decay":

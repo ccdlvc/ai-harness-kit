@@ -1,10 +1,16 @@
+import contextlib
+import io
 import json
 import os
 import unittest
+from unittest import mock
 
 from helpers import TempRepoCase
-from aiharness import config, context, egress, experience, mcp_server
+from aiharness import cli, config, context, egress, experience, feature, mcp_server
+from aiharness import judge as judge_mod
+from aiharness.judge.kev import JudgeUnavailable
 from aiharness.knowledge import scopes
+from aiharness.knowledge import search as ksearch
 
 CONF = '+++\nid = "pricing"\nclassification = "confidential"\n+++\n# Pricing\nRefund margin rule is 12 percent.\n'
 
@@ -65,6 +71,11 @@ class ExitPointsTest(TempRepoCase):
         exp = next(i for i in pack["items"] if i["source"] == "experience")
         self.assertNotIn("hunter2", context.expand(self.repo, exp["id"]))
 
+    def test_prepare_keeps_allowed_rag_items(self):
+        self.write("docs/refund.md", "# Refund\nRefund margin rule applies to partial cancel.\n")
+        pack = context.prepare(self.repo, "refund margin rule partial cancel", task_type="discovery")
+        self.assertTrue(any(i["source"] == "rag" and not i.get("withheld") for i in pack["items"]))
+
     def test_l0_redacts_invariants(self):
         self.assertNotIn("sk-live-should-not-leak", context.l0(self.repo))
 
@@ -76,6 +87,167 @@ class ExitPointsTest(TempRepoCase):
         self.assertTrue(any(h.get("withheld") == "confidential" for h in hits))
         mem = mcp_server.call("memory_recall", {"query": "refund margin"})
         self.assertNotIn("hunter2", json.dumps(mem))
+
+
+
+class Recorder:
+    """Stand-in remote judge: records what would have left the machine."""
+    name, timeout = "llm", 60.0
+
+    def __init__(self):
+        self.sent = []
+
+    def rank(self, task, candidates):
+        self.sent.append((task, candidates))
+        return {"backend": "llm", "probs": {}}
+
+    def verify(self, task, chunks):
+        self.sent.append((task, chunks))
+        return {"backend": "llm", "results": [{"verdict": "keep", "relevance": 0.9} for _ in chunks]}
+
+    def evaluate(self, task, checks):
+        self.sent.append((task, checks))
+        return {"backend": "llm", "checks": [{"check": c, "verdict": "approve"} for c in checks]}
+
+    def gate(self, action, intent):
+        self.sent.append((action, intent))
+        return {"backend": "llm", "decision": "allow"}
+
+
+def _with(cfg: dict, **floors) -> dict:
+    return {**cfg, "knowledge": {**cfg["knowledge"], "classification": {**cfg["knowledge"]["classification"], **floors}}}
+
+
+class JudgeEgressTest(TempRepoCase):
+    def test_remote_judge_receives_redacted_text(self):
+        inner = Recorder()
+        judge = judge_mod.Guarded(inner, config.load(self.repo), "anthropic")
+        judge.gate("curl -H 'Authorization: Bearer abcdefghijklmnopqrstuvwxyz123'", "deploy with token=s3cr3t")
+        judge.evaluate("contract says password=hunter2", ["is it complete?"])
+        sent = json.dumps(inner.sent)
+        for secret in ("abcdefghijklmnopqrstuvwxyz123", "s3cr3t", "hunter2"):
+            self.assertNotIn(secret, sent)
+        judge.timeout = 5  # hooks shorten the judge timeout; it must reach the backend
+        self.assertEqual(inner.timeout, 5)
+
+    def test_remote_judge_refuses_text_its_provider_may_not_receive(self):
+        cfg = {**config.load(self.repo), "egress": {"internal": ["anthropic"]}}
+        inner = Recorder()
+        with self.assertRaises(JudgeUnavailable):
+            judge_mod.Guarded(inner, cfg, "other-vendor").evaluate("artifact text", ["q"])
+        self.assertEqual(inner.sent, [])
+
+    def test_get_wraps_only_judges_that_leave_the_machine(self):
+        cfg = config.load(self.repo)
+
+        def pick(backend, url):
+            os.environ["AHK_JUDGE"] = backend  # TempRepoCase.tearDown removes it
+            jcfg = {**cfg["judge"], backend: {**cfg["judge"].get(backend, {}), "url": url}}
+            return judge_mod.get({**cfg, "judge": jcfg})
+
+        self.assertIsNone(getattr(pick("kev", "http://127.0.0.1:8009"), "provider", None))
+        self.assertEqual(pick("kev", "http://10.1.2.3:8009").provider, "kev")
+        self.assertEqual(pick("llm", "https://api.anthropic.com/v1/messages").provider, "anthropic")
+
+    def test_verify_keeps_chunks_the_judge_may_not_receive_on_this_machine(self):
+        base = config.load(self.repo)
+        cfg = {**base, "egress": {**base["egress"], "confidential": ["anthropic"]}}  # model yes, judge vendor no
+        inner = Recorder()
+        hits = [{"id": "a", "source": "rag", "scope": "company", "text": "refund rule", "meta": {}},
+                {"id": "b", "source": "rag", "scope": "company", "text": "margin 12 percent",
+                 "meta": {"classification": "confidential"}}]
+        with mock.patch.object(judge_mod, "get", return_value=judge_mod.Guarded(inner, cfg, "judge-vendor")):
+            out = ksearch.verify(cfg, "refund", hits)
+        self.assertNotIn("12 percent", json.dumps(inner.sent))
+        self.assertEqual({h["id"]: h["verdict"] for h in out}, {"a": "keep", "b": "unverified"})
+
+    def test_promote_does_not_send_a_candidate_the_judge_may_not_receive(self):
+        inner = Recorder()
+        guarded = judge_mod.Guarded(inner, config.load(self.repo), "anthropic")
+        with mock.patch.object(judge_mod, "get", return_value=guarded):
+            ok, why = experience._judge_ok(self.repo, {"id": "exp-1", "trigger": "pricing margin",
+                                                       "classification": "confidential"}, "notes")
+        self.assertFalse(ok)
+        self.assertIn("confidential", why)
+        self.assertEqual(inner.sent, [])
+
+
+class TrustedClassificationTest(TempRepoCase):
+    def test_document_cannot_lower_its_scope_floor(self):
+        cfg = _with(config.load(self.repo), company="confidential")
+        [out] = egress.guard(self.repo, cfg, [{"id": "d", "source": "rag", "scope": "company", "full": "x",
+                                               "meta": {"classification": "public"}}])
+        self.assertEqual(out["withheld"], "confidential")
+
+    def test_project_config_cannot_lower_floors(self):
+        self.write(".harness/harness.toml", '[knowledge.classification]\ncompany = "public"\n')
+        self.assertEqual(config.load(self.repo)["knowledge"]["classification"]["company"], "internal")
+
+    def test_scope_comes_from_the_directory_not_the_document(self):
+        shared = self.tmp / "shared-kb"  # a company KB kept elsewhere and linked in
+        shared.mkdir()
+        (shared / "pricing.md").write_text('+++\nid = "p"\nscope = "engineering"\n+++\n# Pricing\nRefund margin rule.\n')
+        company = scopes.scope_dir("company")
+        company.parent.mkdir(parents=True, exist_ok=True)
+        company.symlink_to(shared, target_is_directory=True)
+        [hit] = ksearch.search(self.repo, config.load(self.repo), "refund margin", ["company"], engine="builtin")
+        self.assertEqual(hit["scope"], "company")
+
+    def test_empty_classification_and_unknown_scope_fail_closed(self):
+        cfg = config.load(self.repo)
+        empty, unknown = egress.guard(self.repo, cfg, [
+            {"id": "e", "source": "rag", "scope": "company", "full": "x", "meta": {"classification": ""}},
+            {"id": "u", "source": "rag", "scope": "unknown", "full": "x"}])
+        self.assertEqual(empty["withheld"], "unclassified")
+        self.assertEqual(unknown["withheld"], "unclassified")
+
+    def test_stale_index_rows_are_skipped(self):
+        rows = [{"filePath": str(self.tmp / "moved.md"), "text": "restricted margin", "score": 0.9}]
+        self.assertEqual(ksearch._rows_to_hits(rows, 5), [])
+
+
+class PlaceholderTest(TempRepoCase):
+    def test_placeholder_id_does_not_reveal_the_source_name(self):
+        [out] = egress.guard(self.repo, config.load(self.repo), [
+            {"id": "rag:acme-merger-plan#0", "source": "rag", "scope": "company", "full": "x",
+             "meta": {"classification": "secret"}}])
+        self.assertNotIn("acme", json.dumps(out))
+        self.assertIn("acme-merger-plan", (self.repo / ".harness/context/log.jsonl").read_text())  # user can look it up
+
+    def test_guarding_twice_keeps_the_class_and_logs_once(self):
+        cfg = {**config.load(self.repo), "egress": {"internal": [], "secret": []}}
+        once = egress.guard(self.repo, cfg, [{"id": "s", "source": "rag", "scope": "company", "full": "x",
+                                              "meta": {"classification": "secret"}}])
+        [twice] = egress.guard(self.repo, cfg, once)
+        self.assertEqual(twice["title"], "[withheld: secret]")
+        log = (self.repo / ".harness/context/log.jsonl").read_text().splitlines()
+        self.assertEqual(sum('"withheld"' in line for line in log), 1)
+
+    def test_l0_withholds_invariants_when_rules_may_not_leave(self):
+        self.write(".harness/invariants.md", "# Invariants\n- Controllers stay thin.\n")
+        (self.home / "config.toml").write_text('[override.knowledge.classification]\nrules = "confidential"\n')
+        text = context.l0(self.repo)
+        self.assertNotIn("Controllers stay thin", text)
+        self.assertIn("[withheld: confidential]", text)
+
+    def test_cli_memory_recall_is_guarded(self):
+        common = {"type": "failure", "project": self.repo.name, "reuse_scope": "project", "root_cause": "x",
+                  "confidence": "verified", "evidence": ["commit:abc"], "symbols": [], "use_count": 0,
+                  "last_used": "2026-12-01"}
+        experience.write_record(experience.personal_dir("project"), {
+            **common, "id": "exp-open", "trigger": "refund margin wrong", "resolution": "rotate password=hunter2"}, "")
+        experience.write_record(experience.personal_dir("project"), {
+            **common, "id": "exp-closed", "trigger": "refund margin merger codename", "resolution": "fix",
+            "classification": "secret"}, "")
+        cwd = os.getcwd()
+        os.chdir(self.repo)
+        self.addCleanup(os.chdir, cwd)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            cli.main(["memory", "recall", "--query", "refund margin"])
+        self.assertNotIn("hunter2", out.getvalue())
+        self.assertNotIn("merger codename", out.getvalue())
+        self.assertIn("[withheld: secret]", out.getvalue())
 
 
 if __name__ == "__main__":

@@ -1,7 +1,8 @@
 """Knowledge search over scopes: mcp-local-rag when installed, a built-in keyword engine otherwise.
 
-Every hit passes the same filters: status, egress classification and freshness. Then the
-judge verifies relevance; without a judge at most three hits survive, marked unverified.
+Every hit passes the same filters: status and freshness; `search_guarded` adds the egress guard. Then the
+judge verifies relevance; without a judge at most three hits survive, marked unverified. A hit's scope is the
+directory it was found in, never the document's own claim, because the egress floor depends on it.
 """
 from __future__ import annotations
 
@@ -13,6 +14,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from .. import egress
 from .. import judge as judge_mod
 from ..judge.kev import JudgeUnavailable
 from ..util import harness_home, sha256_text, words
@@ -69,29 +71,34 @@ def _rag_cli(query: str, dirs: list[Path], top: int, cfg: dict) -> list[dict] | 
         raw = json.loads(out)
     except (subprocess.SubprocessError, json.JSONDecodeError, OSError):
         return None
-    rows = raw.get("results", raw) if isinstance(raw, dict) else raw
+    return _rows_to_hits(raw.get("results", raw) if isinstance(raw, dict) else raw, top)
+
+
+def _rows_to_hits(rows: list, top: int) -> list[dict]:
     hits = []
     for row in rows[:top]:
         path = row.get("filePath") or row.get("file_path") or row.get("source") or ""
+        try:
+            meta = frontmatter.parse(Path(path).read_text(errors="ignore"))[0]
+        except (OSError, ValueError):
+            continue  # moved or deleted since indexing: status and classification unknown, so fail closed
         text = row.get("text") or row.get("content") or row.get("chunk") or ""
-        meta = frontmatter.parse(Path(path).read_text(errors="ignore"))[0] if Path(path).is_file() else {}
         score = row.get("score", 1 - float(row.get("distance", 0.5)))
         hits.append({"path": path, "chunk": row.get("chunkIndex", 0), "title": Path(path).stem,
                      "text": text, "meta": meta, "score": score})
     return hits
 
 
-def _scope_of(path: str, repo: Path) -> str:
-    try:
-        rel = Path(path).resolve().relative_to(scopes.rag_root().resolve())
-        return rel.parts[0]
-    except ValueError:
-        return "project" if str(Path(path).resolve()).startswith(str(repo.resolve())) else "unknown"
+def _dir_scope(path: str, pairs: list[tuple[str, Path]]) -> str:
+    p = Path(path)
+    for scope, base in pairs:
+        if any(c.is_relative_to(b) for c in (p, p.resolve()) for b in (base, base.resolve())):
+            return scope
+    return "unknown"
 
 
-def _annotate(hit: dict, repo: Path, cfg: dict) -> dict:
+def _annotate(hit: dict, cfg: dict, scope: str) -> dict:
     meta = hit.get("meta", {})
-    scope = meta.get("scope") or _scope_of(hit["path"], repo)
     fresh = cfg.get("knowledge", {}).get("freshness_days", {}).get(scope)
     synced = meta.get("last_synced_at")
     stale = False
@@ -106,18 +113,18 @@ def _annotate(hit: dict, repo: Path, cfg: dict) -> dict:
 
 def search(repo: Path, cfg: dict, query: str, scope_list: list[str], top: int = 8,
            engine: str = "auto") -> list[dict]:
-    dirs = scopes.dirs_for(scope_list, repo, cfg)
+    pairs = [(scope, d) for scope in scope_list for d in scopes.dirs_for([scope], repo, cfg)]
+    dirs = [d for _, d in pairs]
     hits = None if engine == "builtin" else _rag_cli(query, dirs, top * 2, cfg)
     if hits is None:
         hits = _builtin(query, dirs, top * 2)
     kept = [h for h in hits if h.get("meta", {}).get("status", "active") not in DROP_STATUS]
-    return [_annotate(h, repo, cfg) for h in kept][:top]
+    return [_annotate(h, cfg, _dir_scope(h["path"], pairs)) for h in kept][:top]
 
 
 def search_guarded(repo: Path, cfg: dict, query: str, scope_list: list[str], top: int = 8,
                    engine: str = "auto") -> tuple[list[dict], list[dict]]:
     """Search, then the egress guard: run it before verify, because the llm judge is an egress too."""
-    from .. import egress  # local import: egress imports knowledge.redact
     found = egress.guard(repo, cfg, [{**h, "source": "rag"} for h in search(repo, cfg, query, scope_list, top, engine)])
     return [h for h in found if not h.get("withheld")], [h for h in found if h.get("withheld")]
 
@@ -126,12 +133,17 @@ def verify(cfg: dict, task: str, hits: list[dict], use_judge: bool = True) -> li
     if not hits:
         return []
     judge = judge_mod.get(cfg) if use_judge else judge_mod.none.NoneJudge()
+    to = getattr(judge, "provider", None)  # None: the judge runs on this machine
+    sendable = [to is None or egress.denied(cfg, h, to) is None for h in hits]
+    texts = [h["text"] for h, ok in zip(hits, sendable) if ok]
     try:
-        result = judge.verify(task, [h["text"] for h in hits])
+        result = judge.verify(task, texts)
     except (JudgeUnavailable, KeyError, ValueError):
-        result = judge_mod.none.NoneJudge().verify(task, [h["text"] for h in hits])
+        result = judge_mod.none.NoneJudge().verify(task, texts)
+    judged = iter(result["results"])
     out = []
-    for hit, res in zip(hits, result["results"]):
+    for hit, ok in zip(hits, sendable):
+        res = next(judged) if ok else {"verdict": "unverified", "relevance": None}  # kept here, unjudged
         if res["verdict"] in ("keep", "unverified"):
             out.append({**hit, "verdict": res["verdict"], "relevance": res.get("relevance")})
     if result["backend"] == "none":

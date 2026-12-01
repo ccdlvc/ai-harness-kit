@@ -47,9 +47,24 @@ Application points:
    text through `text()`.
 4. Experience records may carry `classification`; default `internal`.
 
+## Addendum after security review (2026-12-01)
+
+The first version left gaps, now closed:
+
+- **Trusted floors.** `knowledge.classification` (trusted-only) sets a floor per RAG scope and per context
+  source (`code`, `rules`, `experience`, `default` for free text). A document's own class can only raise it.
+  A hit's scope is the directory it was found in (symlinked scope directories included), not front matter.
+- **Judge egress.** `judge.get()` wraps any backend whose URL is not loopback in `judge.Guarded`: all strings
+  are redacted and free text must be allowed for the judge's `provider` (`judge.llm.provider`,
+  `judge.kev.provider`, trusted-only). This covers the gate hook, stage exit checks, MCP judge tools and
+  experience promotion. RAG chunks and experience candidates the judge's provider may not receive are not
+  sent; RAG chunks stay as `unverified`.
+- **Other exits and edge cases.** CLI `memory recall` is guarded; placeholders use an opaque id; items
+  already withheld are not guarded again; `l0` classifies the invariants; empty or unknown classes and
+  unknown scopes fail closed; RAG index rows whose file is gone are skipped.
+
 ## Out of scope
 
-- Configurable per-source defaults (add when a real need appears).
 - Ledger and log redaction (already done).
 
 ## Tests (`tests/test_egress.py`)

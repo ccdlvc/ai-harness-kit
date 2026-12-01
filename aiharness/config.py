@@ -62,6 +62,7 @@ def extends_chain(project: dict) -> list[str]:
 # Keys that decide where data and credentials go. A cloned repo's harness.toml must not be able to
 # redirect a token or widen egress, so these come only from trusted layers (kit, stacks, org, user).
 TRUSTED_ONLY = [("judge", "kev", "url"), ("judge", "carry_min_similarity"), ("judge", "llm", "url"), ("judge", "llm", "api_key_env"),
+                ("judge", "kev", "provider"), ("judge", "llm", "provider"), ("knowledge", "classification"),
                 ("judge", "backend"), ("knowledge", "publish"), ("intake",), ("notify",), ("egress",),
                 ("model_provider",), ("protected",), ("gate_actions",), ("compliance",)]
 

@@ -673,10 +673,15 @@ model provider's request. The org pack declares a `classification` per scope and
 an allowlist of which classifications may be sent to which model provider. The
 context assembler drops (and logs) anything not allowed. Production tools are
 read-only by default; secrets are filtered before any context leaves the machine.
-Every exit point (context pack, expand, session-start digest, MCP search and recall, CLI search) goes
-through one guard (`aiharness/egress.py`). A withheld item stays visible as a `[withheld: <class>]`
-placeholder so the agent can ask the user, and the guard runs before judge verification because an `llm`
-judge is an egress too. An unknown classification is withheld (fail closed).
+Every exit point (context pack, expand, session-start digest, MCP search and recall, CLI search and
+recall) goes through one guard (`aiharness/egress.py`). An item's classes are the trusted floor for its
+scope or source (`knowledge.classification`, from kit, stack, org pack or user config only) plus the
+document's own `classification`, which can raise the floor but never lower it; the scope is the directory
+the file was found in, not a front-matter claim. Unknown or empty classes are withheld. A withheld item
+appears as a `[withheld: <class>]` placeholder with an opaque id, so the agent can ask the user; the local
+log keeps the real id. A judge whose endpoint is not loopback is an egress too: `judge.get()` wraps it so
+every string is redacted and checked against the judge's own `provider` in `[egress]`, and classified
+items it may not receive stay on this machine unjudged.
 
 ## 12. Logical modules and runtime
 

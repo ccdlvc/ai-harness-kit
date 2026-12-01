@@ -9,7 +9,7 @@ import re
 import shutil
 from pathlib import Path
 
-from . import config, events, feature, graph
+from . import config, egress, events, feature, graph
 from . import judge as judge_mod
 from .judge.kev import JudgeUnavailable
 from .knowledge import frontmatter
@@ -100,10 +100,15 @@ def _all_records() -> list[tuple[Path, dict, str]]:
     return out
 
 
-def _judge_ok(repo: Path, text: str) -> tuple[bool, str]:
-    judge = judge_mod.get(config.load(repo))
+def _judge_ok(repo: Path, meta: dict, notes: str) -> tuple[bool, str]:
+    cfg = config.load(repo)
+    judge = judge_mod.get(cfg)
+    to = getattr(judge, "provider", None)  # None: the judge runs on this machine
+    cls = to and egress.denied(cfg, {"source": "experience", "meta": meta}, to)
+    if cls:
+        return False, f"classification {cls} may not be sent to judge provider {to}"
     try:
-        result = judge.evaluate(text, PROMOTE_CHECKS)
+        result = judge.evaluate(frontmatter.dump(meta, notes), PROMOTE_CHECKS)
     except JudgeUnavailable:
         return False, "judge unavailable"
     failing = [c["check"] for c in result["checks"] if c["verdict"] not in ("approve", "auto-approve")]
@@ -127,7 +132,7 @@ def promote(repo: Path, fid: str, name: str, approve: bool = False) -> Path:
     if not evidence or bad:
         raise ExperienceError("no evidence, no memory: attach a passing test result, commit or incident link"
                               + (f" (unverifiable: {', '.join(bad)})" if bad else ""))
-    ok, why = _judge_ok(repo, frontmatter.dump(meta, notes))
+    ok, why = _judge_ok(repo, meta, notes)
     if not ok and not approve:
         raise ExperienceError(f"judge did not approve ({why}); review it and re-run with --approve")
     sim = _defaults().get("dedupe_similarity", 0.6)
