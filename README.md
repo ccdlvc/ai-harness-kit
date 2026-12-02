@@ -49,14 +49,14 @@ what the spec leaves open, recommends a stack with alternatives, and lets you de
 
 | Concept | What it is |
 |---|---|
-| **Modes** | `company` (default): full SDD, all stages, sizes small or standard. `indie`: one person shipping toward a goal — lean stages (story with approach → TDD → code review → verify → ship), goal and milestones in `.harness/goal.toml`, progress with velocity and scope-cut advice. |
+| **Modes** | `company` (default): full SDD, all stages, sizes small or standard. `indie`: one person shipping toward a goal — lean stages (story with approach → TDD → code review → verify → ship), goal and milestones in `.harness/goal.toml`, progress with a Monte Carlo forecast over real throughput (on-time probability, 85% date) and scope-cut advice. |
 | **Stages** | The workflow as data (`core/stages.toml`): artifact, required sections, exit checks, judge checks, retrieval scopes. Override per project with `[[stage_overrides]]`. |
 | **Intake** | Business spec, epic and story are *imported* from tracker/wiki links (Jira, Confluence, GitHub, URL, file, paste), snapshotted with their revision. Inside Claude Code the agent fetches through an MCP server already connected (Atlassian, GitHub) and hands the text over with `--paste STAGE --source URL --revision R`; the CLI adapters and their `AHK_TRACKER_*` / `AHK_WIKI_*` tokens are only needed outside Claude or for unattended `--refresh`. A changed revision makes the stage and everything after it stale. |
 | **Checkpoint** | `ahk record` stores checksums of artifacts and pinned sources; changed pins mark the stage and its downstream stages stale. Open questions block only the stages they affect. |
 | **Roles** | analyst (author mode only), architect, layer engineers (rendered per repo), code-, architecture-, security-reviewer, qa-verifier. |
 | **Judge** | One interface (`rank`, `verify`, `evaluate`, `gate`) with backends `kev` (local calibrated model), `llm` (small model as judge) and `none` (the user decides). Every call goes to a training-ready decision ledger. |
 | **Knowledge** | Scopes `company`, `project`, `cross`, `engineering`, `experience` as directories; metadata in front matter; search via mcp-local-rag or a built-in keyword engine; status, egress and freshness filters. |
-| **Context router** | Stage × task type × signals → a budgeted pack of pointers (L1); bodies on demand (L2); a short session primer (L0). Hooks inject pointers only when a signal appears (stack trace, failing test, known symbol, ticket link). |
+| **Context router** | Stage × task type × signals → a budgeted pack of pointers (L1); bodies on demand (L2); a short session primer (L0). Sources are interleaved by rank and near-duplicates dropped; each source's share drifts toward what the agent actually expands (`ahk eval report`). Hooks inject pointers only when a signal appears (stack trace, failing test, known symbol, ticket link). |
 | **Experience** | Evidence-backed lessons (failures, fixes) with pollution guards: no evidence → no memory, judge checks, dedupe, least scope, decay. Proven lessons are proposed to the team via PR. |
 | **Feedback** | Corrections (including human rework of agent code) are clustered into rule, skill and guardrail proposals. Agents propose; people decide. |
 | **Hooks** | Gate risky commands, protect policy files, keep engineers inside their layer, refresh the code graph, notify. |
@@ -114,7 +114,7 @@ ahk guardrail check [ID] | new <id> [--from PID] | adopt <id> [--baseline] | ret
 ahk feedback review [--scope …] | decide <pid> accept|reject | scan-rework
 ahk verify [ID] [--suite …]      # exit 0 pass · 1 fail · 2 blocked
 ahk install rag|kev|graph [--dry-run]    ahk jev up|down|status    ahk org add <src> --name N
-ahk notify flush|test    ahk judge gate|rank …
+ahk notify flush|test    ahk judge gate|rank … | calibrate [--backend kev|llm]   # thresholds vs labelled outcomes
 ahk eval report | run | baseline | capture <ID> [--head REV] | replay [--case ID] [--trials N] [--keep] [--baseline]
 ahk eval retrieval [--baseline] | mine        # measure kit changes: see “Evaluating kit changes”
 ahk hook <event>    ahk mcp    ahk monitor [--port N] [--no-open] [--html FILE]

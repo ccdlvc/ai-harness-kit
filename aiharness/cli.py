@@ -14,7 +14,7 @@ from . import (config, context, doctor, egress, evals, experience, feature, feed
                components, guardrails, intake, mcp_server, monitor, notify, plan, replay, review, stack, update,
                verify)
 from . import judge as judge_mod
-from .judge import ledger
+from .judge import calibrate, ledger
 from .knowledge.redact import sensitive_fields
 from .knowledge import cross, harvest, publish, scopes, search as ksearch, wiki
 from .util import harness_home, in_eval, load_toml, repo_root, safe_id
@@ -352,7 +352,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--keep", action="store_true", help="replay: keep the worktrees for inspection")
     s.add_argument("--baseline", action="store_true", dest="save_baseline",
                    help="replay/retrieval: save this run as the baseline later runs compare with")
-    s = sub.add_parser("judge"); s.add_argument("action", choices=["gate", "rank"]); s.add_argument("args", nargs="+")
+    s = sub.add_parser("judge"); s.add_argument("action", choices=["gate", "rank", "calibrate"])
+    s.add_argument("args", nargs="*"); s.add_argument("--backend", choices=["kev", "llm"])
     s = sub.add_parser("guardrail"); s.add_argument("action", choices=["check", "new", "adopt", "retire", "report"])
     s.add_argument("id", nargs="?"); s.add_argument("--from", dest="source"); s.add_argument("--baseline", action="store_true")
     s.add_argument("--reason", default="")
@@ -442,6 +443,11 @@ def dispatch(a, repo) -> int:
             _print(res)
             return 1 if res["regressions"] else 0
     elif a.cmd == "judge":
+        if a.action == "calibrate":
+            print(calibrate.render(calibrate.report(repo, a.backend)))
+            return 0
+        if not a.args:
+            raise ValueError("usage: ahk judge gate <action> <intent…> | ahk judge rank <task> <candidate…>")
         _print(mcp_server.call(f"judge_{a.action}", {"action": a.args[0], "intent": " ".join(a.args[1:])}
                                if a.action == "gate" else {"task": a.args[0], "candidates": a.args[1:]}, repo=repo))
     elif a.cmd == "monitor":

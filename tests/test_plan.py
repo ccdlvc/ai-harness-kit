@@ -108,11 +108,14 @@ class ProgressTest(TempRepoCase):
         m1 = p["milestones"][0]
         self.assertEqual((m1["done"], m1["remaining"]), (["invoice-create"], ["client-list", "pdf-export"]))
         self.assertAlmostEqual(p["velocity"], 1 / 20)
-        # 20 days left at 0.05/day → one more feature fits; the last one moves to M2
-        self.assertEqual(p["advice"], {"milestone": "M1", "keep": ["client-list"], "move": ["pdf-export"], "to": "M2"})
+        # one feature in 21 days: in 85% of simulated futures nothing more ships in the 20 days left
+        self.assertEqual(p["advice"], {"milestone": "M1", "keep": [], "move": ["client-list", "pdf-export"],
+                                       "to": "M2"})
+        self.assertLess(p["forecast"]["on_time"], 0.4)
         text = plan.progress_text(p)
         self.assertIn("1/3 shipped", text)
-        self.assertIn("move pdf-export to M2", text)
+        self.assertIn("move client-list, pdf-export to M2", text)
+        self.assertIn("Forecast (21 days of history): M1 on time", text)
 
     def test_on_track_has_no_advice_and_unknown_velocity_says_so(self):
         p = plan.progress(self.repo, today=dt.date(2026, 12, 5))
@@ -150,6 +153,22 @@ class ProgressTest(TempRepoCase):
     def test_check_rejects_datetimes_where_dates_are_expected(self):
         (self.repo / ".harness/goal.toml").write_text(GOAL.replace("deadline = 2027-02-28", "deadline = 2027-02-28T09:00:00"))
         self.assertTrue(any("deadline" in e for e in plan.check(self.repo)[0]))
+
+    def test_steady_shipping_forecasts_on_time_and_is_repeatable(self):
+        for day in range(1, 11):                                   # one feature a day, outside the milestones
+            self._ship(f"chore-{day}", f"2026-12-{day:02d}")
+        p = plan.progress(self.repo, today=dt.date(2026, 12, 10))
+        self.assertEqual(p["forecast"]["on_time"], 1.0)
+        self.assertLessEqual(p["forecast"]["p85"], dt.date(2026, 12, 14))
+        self.assertIsNone(p["advice"])
+        self.assertEqual(plan.progress(self.repo, today=dt.date(2026, 12, 10))["forecast"], p["forecast"])
+
+    def test_no_forecast_from_too_little_history(self):
+        self._ship("invoice-create", "2026-12-02")
+        p = plan.progress(self.repo, today=dt.date(2026, 12, 3))
+        self.assertIsNone(p["forecast"])
+        self.assertIsNone(p["advice"])
+        self.assertIn("too early to forecast", plan.progress_text(p))
 
     def test_velocity_counts_features_shipped_outside_the_milestones(self):
         self._ship("hotfix-login", "2026-12-11")

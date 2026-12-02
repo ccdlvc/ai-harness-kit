@@ -138,6 +138,44 @@ def jaccard(a: str, b: str) -> float:
     return len(wa & wb) / len(wa | wb)
 
 
+SUFFIXES = ("ations", "ation", "ments", "ment", "ingly", "ings", "ing", "edly", "ions", "ion", "ed")
+
+
+def stem(word: str) -> str:
+    """Light English stemming: refunds/refund, rounding/rounded, cancelled/cancellation/cancel fold together.
+    Consistent rather than linguistically right; words in other languages pass through."""
+    w = word.lower()
+    if w.endswith(("ies", "ied")) and len(w) > 4:
+        w = w[:-3] + "y"
+    else:
+        for suffix in SUFFIXES:
+            if w.endswith(suffix) and len(w) - len(suffix) >= 3 and not (suffix == "ed" and w.endswith("eed")):
+                w = w[: -len(suffix)]
+                break
+        else:
+            if w.endswith(("sses", "xes", "zes", "ches", "shes")) and len(w) > 4:
+                w = w[:-2]
+            elif w.endswith("s") and not w.endswith(("ss", "us", "is")) and len(w) > 3:
+                w = w[:-1]
+    if len(w) > 3 and w[-1] == w[-2] and w[-1] not in "aeiouy":  # cancell → cancel, stopp → stop
+        w = w[:-1]
+    return w
+
+
+def stem_words(text: str) -> set[str]:
+    return {stem(w) for w in re.findall(r"\w{3,}", str(text).lower())}
+
+
+def overlap(a: set, b: set) -> float:
+    return len(a & b) / len(a | b) if a and b else 0.0
+
+
+def similarity(a: str, b: str) -> float:
+    """Jaccard over stemmed words (any script). For ranking and de-duplication only: security-relevant
+    comparisons (confirmation reuse, precedents) keep exact words (`jaccard`)."""
+    return overlap(stem_words(a), stem_words(b))
+
+
 def glob_match(rel: str, pattern: str) -> bool:
     """Glob where '*' may cross '/', and a leading '**/' also matches at the root."""
     import fnmatch

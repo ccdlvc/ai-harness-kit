@@ -10,7 +10,8 @@ from pathlib import Path
 
 from . import config, context, events
 from .judge import ledger
-from .util import (harness_home, load_toml, read_json, read_jsonl, sha256_text, toml_value, write_json)
+from .util import (deep_merge, harness_home, kit_root, load_toml, read_json, read_jsonl, sha256_text, toml_value,
+                   write_json)
 
 Z95 = 1.96
 METRICS = ("hit_rate", "recall", "mrr")
@@ -34,7 +35,20 @@ def metrics(repo: Path) -> dict:
         "experience_promoted": sum(1 for e in log if e["type"] in ("experience_promoted", "experience_merged")),
         "review_changes_requested": sum(1 for e in log if e["type"] == "review_changes_requested"),
         "stale_events": sum(1 for e in log if e["type"] == "stale"),
+        "context_shares": learned_shares(repo),
     }
+
+
+def learned_shares(repo: Path) -> dict | None:
+    """Per task type, the source shares the context log has moved away from the recipe (None: none yet)."""
+    cfg = config.load(repo)
+    learned = {}
+    for ttype, recipe in load_toml(kit_root() / "core" / "context.toml").get("recipes", {}).items():
+        shares = deep_merge(recipe, cfg.get("context", {}).get("recipes", {}).get(ttype, {}))["shares"]
+        moved = context.learned_shares(repo, ttype, shares, cfg)
+        if moved != shares:
+            learned[ttype] = {k: {"recipe": shares[k], "learned": moved[k]} for k in context.ADAPTIVE if k in shares}
+    return learned or None
 
 
 def _dir(repo: Path) -> Path:

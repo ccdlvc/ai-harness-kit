@@ -4,6 +4,7 @@ L0 at session start, L1 pointers at stage start or on a detected signal, L2 bodi
 """
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -12,8 +13,8 @@ from .knowledge import cross
 from . import stages as stages_mod
 from .knowledge import search as ksearch
 from .knowledge.redact import redact
-from .util import (append_jsonl, deep_merge, estimate_tokens, git_out, kit_root, load_toml, now_iso, read_json,
-                   read_jsonl, write_json)
+from .util import (append_jsonl, deep_merge, estimate_tokens, git_out, kit_root, load_toml, now_iso, overlap,
+                   read_json, read_jsonl, stem_words, write_json)
 
 POINTER_TOKENS = 60
 STACK = re.compile(r"Traceback \(most recent call last\)|^\s+at [\w.$]+\([\w.]*:\d+\)|Exception in thread|^panic:", re.M)
@@ -23,6 +24,11 @@ LINK = re.compile(r"https?://\S+/(?:browse|pages|issues)/\S+")
 DIFF = re.compile(r"^diff --git|^@@ -\d", re.M)
 PATH_TOKEN = re.compile(r"[\w./-]+\.\w{1,8}")
 COCHANGE_TASKS = ("debug", "refactor", "review")
+FIRST = ("rules", "runtime")                 # invariants and live incidents always lead a pack
+ADAPTIVE = ("rag", "code", "experience")     # sources whose share is learned from expansions (rules are fixed)
+ID_SOURCE = {"rag": "rag", "graph": "code", "cochange": "code", "exp": "experience"}
+MIN_PACKS, RECENT_PACKS, PRIOR = 20, 500, 20  # learned shares: data needed, window, pseudo-observations
+LOG_TAIL_BYTES = 4_000_000
 KEYWORDS = [("refactor", re.compile(r"\b(refactor|rename|extract|restructure)\b", re.I)),
             ("review", re.compile(r"\b(review|audit)\b", re.I)),
             ("docs", re.compile(r"\b(document|readme|docs?)\b", re.I)),
@@ -155,6 +161,104 @@ def _experience(repo: Path, query: str, n: int) -> list[dict]:
              "note": h["meta"].get("confidence", "")} for h in experience.recall(repo, query, top=n)]
 
 
+def interleave(items: list[dict], shares: dict) -> list[dict]:
+    """Rules and runtime first; then reciprocal-rank fusion of the other sources: an item's place is its rank
+    within its own source, ties going to the source with the larger share. Each source's best item comes
+    before any source's second, so a few long hits from one source cannot starve the others."""
+    first = [i for i in items if i.get("source") in FIRST]
+    rank: dict[str, int] = {}
+    keyed = []
+    for index, item in enumerate(i for i in items if i.get("source") not in FIRST):
+        key = str(item.get("source", ""))
+        rank[key] = rank.get(key, 0) + 1
+        keyed.append(((rank[key], -float(shares.get(key, 0) or 0), index), item))
+    return first + [item for _, item in sorted(keyed, key=lambda pair: pair[0])]
+
+
+def _line(item: dict) -> str:
+    note = f" [{item['note']}]" if item.get("note") else ""
+    return f"- {item['id']} — {item['title']}: {item['summary']}{note}"
+
+
+def fill(items: list[dict], budget: int, header: str, duplicate: float) -> tuple[list[dict], list[str], int]:
+    """Pointers in order within the token budget. A near-duplicate of a kept item is dropped (MMR with a hard
+    threshold); an item too long for what is left is skipped, and shorter ones after it still get in."""
+    lines, used, kept, seen = [header], estimate_tokens(header), [], []
+    for item in items:
+        words = stem_words(str(item.get("full") or "")[:4000])
+        if duplicate and words and any(overlap(words, other) >= duplicate for other in seen):
+            continue
+        line = _line(item)
+        if used + estimate_tokens(line) > budget:
+            continue
+        lines.append(line)
+        used += estimate_tokens(line)
+        kept.append(item)
+        if words:
+            seen.append(words)
+    return kept, lines, used
+
+
+def _tail(path: Path, limit: int = LOG_TAIL_BYTES) -> list[dict]:
+    """The last `limit` bytes of a JSONL log (the first, possibly partial, line dropped)."""
+    try:
+        size = path.stat().st_size
+    except OSError:
+        return []
+    if size <= limit:
+        return read_jsonl(path)
+    with path.open("rb") as handle:
+        handle.seek(size - limit)
+        lines = handle.read().decode("utf-8", "replace").splitlines()[1:]
+    out = []
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict):
+            out.append(entry)
+    return out
+
+
+def _pack_stats(repo: Path, ttype: str) -> list[tuple[dict, dict]]:
+    """Per recent pack of this task type: items injected and expanded, counted by adaptive source."""
+    packs: list[tuple[str, set, set]] = []
+    for e in _tail(_store(repo) / "log.jsonl"):
+        if e.get("kind") == "pack":
+            packs.append((str(e.get("task_type")), set(e.get("injected") or []), set()))
+        elif e.get("kind") == "expand" and packs and e.get("id") in packs[-1][1]:
+            packs[-1][2].add(e["id"])
+    return [(_by_source(injected), _by_source(expanded))
+            for kind, injected, expanded in [p for p in packs if p[0] == ttype][-RECENT_PACKS:]]
+
+
+def _by_source(ids: set) -> dict[str, int]:
+    found = [ID_SOURCE.get(str(i).split(":", 1)[0]) for i in ids]
+    return {s: found.count(s) for s in ADAPTIVE}
+
+
+def learned_shares(repo: Path, ttype: str, shares: dict, cfg: dict) -> dict:
+    """Recipe shares adjusted by how often the agent expands each source's items in this task type: a Beta
+    posterior on the expansion rate, shrunk toward the task type's overall rate; multipliers clamped to
+    [0.5, 2]; the adaptive shares keep their total. Rules and reserve never change."""
+    if not cfg.get("context", {}).get("adaptive_shares", True):
+        return shares
+    stats = _pack_stats(repo, ttype)
+    active = [s for s in ADAPTIVE if float(shares.get(s, 0) or 0) > 0]
+    if len(stats) < MIN_PACKS or not active:
+        return shares
+    injected = {s: sum(n[s] for n, _ in stats) for s in active}
+    expanded = {s: sum(e[s] for _, e in stats) for s in active}
+    if not sum(injected.values()):
+        return shares
+    overall = (sum(expanded.values()) + 1) / (sum(injected.values()) + 2)
+    raw = {s: float(shares[s]) * min(2.0, max(0.5, (expanded[s] + overall * PRIOR) / (injected[s] + PRIOR) / overall))
+           for s in active}
+    scale = sum(float(shares[s]) for s in active) / sum(raw.values())
+    return {**shares, **{s: round(raw[s] * scale, 1) for s in active}}
+
+
 def prepare(repo: Path, query: str, stage: str | None = None, task_type_: str | None = None,
             feature_id: str | None = None, budget: int | None = None, light: bool = False, live: bool = False,
             record: bool = True, **kw) -> dict:
@@ -166,7 +270,8 @@ def prepare(repo: Path, query: str, stage: str | None = None, task_type_: str | 
     recipe = deep_merge(recipe, cfg.get("context", {}).get("recipes", {}).get(ttype, {}))
     budget = budget or cfg.get("context", {}).get("budget_tokens", 8000)
     top = cfg.get("context", {}).get("top_per_source", 5)
-    cap = {k: max(1, min(top, int(budget * v / 100) // POINTER_TOKENS)) for k, v in recipe["shares"].items()}
+    shares = recipe["shares"] if light else learned_shares(repo, ttype, recipe["shares"], cfg)
+    cap = {k: max(1, min(top, int(budget * v / 100) // POINTER_TOKENS)) for k, v in shares.items()}
     scopes = recipe["scopes"]
     if stage:
         scopes = stages_mod.get(stages_mod.load(cfg), stage).get("retrieval", {}).get("scopes", scopes)
@@ -180,17 +285,9 @@ def prepare(repo: Path, query: str, stage: str | None = None, task_type_: str | 
     live_items = _runtime(repo, cfg, fid) if live and ttype == "debug" and not light else []
     items = (_rules(repo, cfg)[: cap["rules"]] + live_items + rag_items + code  # invariants first, always
              + (_experience(repo, query, cap["experience"]) if recipe["shares"]["experience"] else []))
-    items = egress.guard(repo, cfg, items, log=record)
-    lines, used, kept = [f"Context ({ttype}) — expand with: ahk context expand <id>"], 0, []
-    used = estimate_tokens(lines[0])
-    for item in items:
-        note = f" [{item['note']}]" if item.get("note") else ""
-        line = f"- {item['id']} — {item['title']}: {item['summary']}{note}"
-        if used + estimate_tokens(line) > budget:
-            break
-        lines.append(line)
-        used += estimate_tokens(line)
-        kept.append(item)
+    items = interleave(egress.guard(repo, cfg, items, log=record), shares)
+    kept, lines, used = fill(items, budget, f"Context ({ttype}) — expand with: ahk context expand <id>",
+                             float(cfg.get("context", {}).get("duplicate_similarity", 0.8)))
     result = {"task_type": ttype, "items": kept, "tokens": used, "text": "\n".join(lines)}
     if not record:
         return result

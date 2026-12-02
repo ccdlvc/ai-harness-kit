@@ -9,7 +9,8 @@ import json
 import re
 from pathlib import Path
 
-from .util import append_jsonl, git, harness_home, in_eval, jaccard, now_iso, read_json, read_jsonl, sha256_text, write_json
+from .util import (append_jsonl, git, harness_home, in_eval, now_iso, read_json, read_jsonl, sha256_text, similarity,
+                   write_json)
 
 CORRECTION = re.compile(
     r"\b(don'?t|do not|never|stop|avoid|instead of|rather than|not like that|wrong)\b|"
@@ -53,7 +54,7 @@ def _clusters(events: list[dict]) -> list[list[dict]]:
     clusters: list[list[dict]] = []
     for event in events:
         for cluster in clusters:
-            if cluster[0]["class"] == event["class"] and jaccard(cluster[0]["text"], event["text"]) >= 0.5:
+            if cluster[0]["class"] == event["class"] and similarity(cluster[0]["text"], event["text"]) >= 0.5:
                 cluster.append(event)
                 break
         else:

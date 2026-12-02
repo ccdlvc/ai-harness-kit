@@ -14,7 +14,7 @@ from . import config, egress, events, feature, graph
 from . import judge as judge_mod
 from .judge.kev import JudgeUnavailable
 from .knowledge import frontmatter
-from .util import git, harness_home, jaccard, kit_root, load_toml, now_iso, safe_id, slugify, today
+from .util import git, harness_home, kit_root, load_toml, now_iso, safe_id, similarity, slugify, today
 
 PROMOTE_CHECKS = ["Is this lesson reusable beyond the task where it was learned?",
                   "Is it specific and actionable?",
@@ -149,12 +149,12 @@ def promote(repo: Path, fid: str, name: str, approve: bool = False) -> Path:
     sim = _defaults().get("dedupe_similarity", 0.6)
     records = [r for r in _all_records() if r[1].get("status", "active") == "active"]
     if meta.get("reuse_scope") in ("stack", "org"):
-        projects = {r[1].get("project") for r in records if jaccard(_key(r[1]), _key(meta)) >= sim}
+        projects = {r[1].get("project") for r in records if similarity(_key(r[1]), _key(meta)) >= sim}
         if len(projects | {meta.get("project")}) < 2:
             meta["reuse_scope"] = "project"
             meta["scope_note"] = "seen in one project only; widen after it recurs elsewhere"
     for path, other, body in records:
-        if jaccard(_key(other), _key(meta)) >= sim and other.get("type") == meta.get("type"):
+        if similarity(_key(other), _key(meta)) >= sim and other.get("type") == meta.get("type"):
             other["evidence"] = list(dict.fromkeys(other.get("evidence", []) + evidence))
             other.update(use_count=int(other.get("use_count", 0)) + 1, last_used=str(today()))  # same lesson again
             path.write_text(frontmatter.dump(other, body))
@@ -220,17 +220,23 @@ def recall(repo: Path, query: str, top: int = 5) -> list[dict]:
         if not _visible(repo, meta):
             continue
         text = " ".join(str(meta.get(k, "")) for k in ("trigger", "root_cause", "resolution", "domain"))
-        similarity = jaccard(query, text)
-        if similarity > 0:
-            try:
-                uses = max(0, int(meta.get("use_count", 0) or 0))
-            except (TypeError, ValueError):
-                uses = 0
+        close = similarity(query, text)
+        if close > 0:
+            uses, wrong = _count(meta.get("use_count")), _count(meta.get("wrong_count"))
+            # past outcomes as a Beta posterior: a lesson that was wrong ranks below an untested one,
+            # repeated successes help with diminishing returns
             hits.append({"id": meta["id"], "path": str(path), "meta": meta,
-                         "score": round(similarity * (1 + 0.1 * min(uses, 10)), 3),  # reuse that worked ranks higher
+                         "score": round(close * (0.5 + (1 + uses) / (2 + uses + wrong)), 3),
                          "summary": f"{meta.get('trigger')} → {meta.get('resolution')} ({_trust(meta, uses)})",
                          "full": frontmatter.dump(meta, body)})
     return sorted(hits, key=lambda h: -h["score"])[:top]
+
+
+def _count(value) -> int:
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError):
+        return 0
 
 
 def _trust(meta: dict, uses: int) -> str:
