@@ -72,6 +72,8 @@ paths = ["skills"]
 [tests]
 # Proof over claims (ahk tests): the harness runs these checks itself and signs what it saw.
 suites = []                          # verify suites used to prove red/green and to kill mutants; [] = the first one
+globs = ["test/**", "tests/**", "**/test/**", "**/tests/**", "**/__tests__/**", "**/*_test.*", "**/test_*.*",
+         "**/*.test.*", "**/*.spec.*", "**/*Test.*", "**/*Tests.*", "**/*Spec.*"]   # what counts as a test file
 review_min_evidence = 3              # changed files an approving reviewer must quote as read
 mutation_min_score = 0.6
 mutation_max_mutants = 15
@@ -93,8 +95,6 @@ timeout_minutes = 45
 trials = 1
 artifact_chars = 12000
 retrieval_tolerance = 0.02
-test_globs = ["test/**", "tests/**", "**/test/**", "**/tests/**", "**/__tests__/**", "**/*_test.*",
-              "**/test_*.*", "**/*.test.*", "**/*.spec.*", "**/*Test.*", "**/*Tests.*", "**/*Spec.*"]
 
 [knowledge]
 scopes = ["company", "project", "cross", "engineering", "experience"]
@@ -157,7 +157,7 @@ paths = [".harness/invariants.md", ".harness/policy/**", ".harness/harness.toml"
          ".harness/features/*/state.json", ".harness/features/*/review/history/**", ".harness/ledger.jsonl",
          ".harness/guardrails/[!_]*",         # adopted guardrails and baselines; drafts in _proposed/ stay writable
          # evidence the harness signs: agents run `ahk verify` / `ahk tests`, they never write results
-         ".harness/features/*/evidence/*/**", ".harness/features/*/verify/**", ".harness/verify/**"]
+         ".harness/features/*/evidence/**", ".harness/features/*/verify/**", ".harness/verify/**"]
 
 [review.triggers]                    # trigger name → diff paths that fire it (case-insensitive globs)
 contract = ["**/contracts/**", "**/*.proto", "**/openapi*.y*ml", "**/swagger*.y*ml", "**/asyncapi*.y*ml", "**/*.graphql", "**/*.avsc"]

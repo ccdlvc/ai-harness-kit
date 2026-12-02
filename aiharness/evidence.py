@@ -73,3 +73,21 @@ def latest(repo: Path, fid: str | None, kind: str) -> tuple[dict | None, str]:
             return data, f"stale: the code changed since this {kind} evidence; run it again"
         return data, ""
     return None, f"no signed {kind} evidence yet"
+
+
+def _accepted_path(repo: Path, fid: str) -> Path:
+    return folder(repo, fid, "x").parent / "accepted.json"
+
+
+def accepted(repo: Path, fid: str, scope: str) -> dict:
+    """Findings a person accepted (by id, with a reason) in `scope`; an edited file accepts nothing."""
+    data = read_json(_accepted_path(repo, fid), None)
+    return dict(data.get(scope) or {}) if valid(data) else {}
+
+
+def accept(repo: Path, fid: str, scope: str, ids: list[str], reason: str) -> None:
+    data = read_json(_accepted_path(repo, fid), None)
+    data = {k: v for k, v in data.items() if k != "mac"} if valid(data) else {}
+    entries = dict(data.get(scope) or {})
+    entries.update({i: {"reason": reason, "at": now_iso()} for i in ids})
+    write_json(_accepted_path(repo, fid), sign({**data, scope: entries}))

@@ -10,7 +10,8 @@ import sys
 import tomllib
 from pathlib import Path
 
-from . import (claims, config, context, doctor, egress, evals, experience, feature, feedback, hooks, init, install,
+from . import (changes, claims, config, context, doctor, egress, evals, experience, feature, feedback, hooks,
+               init, inplace, install, redgreen, testaudit,
                components, guardrails, intake, mcp_server, monitor, notify, plan, replay, review, skills, stack,
                update, verify)
 from . import judge as judge_mod
@@ -27,6 +28,7 @@ EVAL_BLOCKED = {"memory": ("promote", "mark", "decay", "propose"), "knowledge": 
 
 KNOWN_ERRORS = (feature.FeatureError, intake.IntakeError, config.ConfigError, experience.ExperienceError,
                 guardrails.GuardrailError, update.UpdateError, replay.EvalError, skills.SkillError,
+                inplace.SwapError,
                 init.InitError, install.InstallError, publish.PublishError, KeyError, ValueError, FileNotFoundError,
                 subprocess.CalledProcessError, tomllib.TOMLDecodeError, stack.StackError)
 
@@ -353,6 +355,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--baseline", action="store_true", dest="save_baseline",
                    help="replay/retrieval: save this run as the baseline later runs compare with")
     s = sub.add_parser("claims"); s.add_argument("id", nargs="?")
+    s = sub.add_parser("tests")
+    s.add_argument("action", choices=["audit", "prove", "mutate", "properties", "check"])
+    s.add_argument("id", nargs="?"); s.add_argument("--accept", action="append", default=[])
+    s.add_argument("--reason", default="")
     s = sub.add_parser("skills")
     s.add_argument("action", choices=["search", "add", "adopt", "status", "verify", "update", "retire"])
     s.add_argument("arg", nargs="?", help="search: query · add: <source>/<skill> · adopt/update/retire: <skill>")
@@ -379,6 +385,29 @@ def _need(value, usage: str):
     if not value:
         raise skills.SkillError(f"usage: {usage}")
     return value
+
+
+def cmd_tests(a, repo) -> int:
+    fid = _fid(repo, a.id)
+    if a.action == "audit":
+        if a.accept:
+            testaudit.accept(repo, fid, a.accept, a.reason)
+        found = testaudit.open_findings(repo, fid)
+        for f in found:
+            where = f"{f['file']}:{f['line']}" if f.get("line") else f["file"]
+            print(f"  {f['id']}  {where}: {f['why']}" + (f" — {f['text']}" if f.get("text") else ""))
+        print("test audit: nothing open" if not found else
+              f"{len(found)} finding(s): fix them, or accept each: ahk tests audit {fid} --accept <id> --reason …")
+        return 1 if found else 0
+    if a.action == "prove":
+        result = redgreen.prove(repo, fid)
+        ok, why = redgreen.verdict(repo, fid)
+        print(f"green: {result['green']} · red without the change: {result['red'] or 'not run'} · "
+              f"evidence: {result['evidence']}\n{'proven' if ok else 'not proven'}: {why}")
+        for note in result.get("notes") or []:
+            print(f"warning: {note}")
+        return 0 if ok else 1
+    raise ValueError(f"ahk tests {a.action}: not available yet")
 
 
 def cmd_skills(a, repo) -> int:
@@ -506,6 +535,8 @@ def dispatch(a, repo) -> int:
             return 1 if res["regressions"] else 0
     elif a.cmd == "skills":
         return cmd_skills(a, repo)
+    elif a.cmd == "tests":
+        return cmd_tests(a, repo)
     elif a.cmd == "claims":
         fid = _fid(repo, a.id)
         fdir = feature.feature_dir(repo, fid)
@@ -624,7 +655,10 @@ def main(argv: list[str] | None = None) -> int:
         print("error: --name is required")
         return 1
     try:
-        return dispatch(a, _repo())
+        repo = _repo()
+        for message in inplace.recover(repo):  # an `ahk tests` run that was killed leaves files swapped
+            print(f"ahk: {message}", file=sys.stderr)
+        return dispatch(a, repo)
     except KNOWN_ERRORS as exc:
         print(f"error: {exc}")
         return 1

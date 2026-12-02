@@ -1,0 +1,102 @@
+"""What a feature changed, for the proof checks (design: docs/superpowers/specs/2026-12-02-proof-over-claims-design.md).
+
+The diff runs from the feature's base commit to the working tree, staged and untracked files included, and
+leaves out the harness's own files and what `ahk render` generates.
+"""
+from __future__ import annotations
+
+import re
+import subprocess
+import time
+from pathlib import Path
+
+from . import feature
+from .util import CODE_PATHS, git, glob_match
+
+GENERATED = ("AGENTS.md", "CLAUDE.md", ".mcp.json", ".gitignore")
+CODE = {".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".java", ".kt", ".kts", ".groovy", ".scala", ".go",
+        ".rs", ".php", ".rb", ".swift", ".cs", ".c", ".cc", ".cpp", ".h", ".hpp", ".dart", ".ex", ".exs"}
+HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", re.M)
+
+
+def base(repo: Path, fid: str) -> str:
+    from . import review  # review imports feature
+    found = review._base(repo, feature.load(repo, fid))
+    if not found:
+        raise feature.FeatureError(f"the base commit of {fid} is unknown, so its changes cannot be proven")
+    return found
+
+
+def _ours(path: str) -> bool:
+    return path.startswith((".harness/", ".claude/")) or path in GENERATED
+
+
+def changed(repo: Path, since: str) -> list[tuple[str, str]]:
+    """(status A/M/D, path) for every file changed since `since`, untracked files as A."""
+    out = git(repo, "diff", "--name-status", "--no-renames", "-z", since) or ""
+    fields = [f for f in out.split("\0") if f]
+    found = {path: status[0] for status, path in zip(fields[::2], fields[1::2])}
+    untracked = git(repo, "ls-files", "--others", "--exclude-standard", "-z", *CODE_PATHS) or ""
+    for path in filter(None, untracked.split("\0")):
+        found.setdefault(path, "A")
+    return sorted(((s, p) for p, s in found.items() if not _ours(p)), key=lambda sp: sp[1])
+
+
+def test_globs(cfg: dict) -> list[str]:
+    return [str(g) for g in (cfg.get("tests") or {}).get("globs", [])]
+
+
+def is_test(cfg: dict, path: str) -> bool:
+    return any(glob_match(path, g) for g in test_globs(cfg))
+
+
+def is_code(path: str) -> bool:
+    return Path(path).suffix.lower() in CODE
+
+
+def at(repo: Path, rev: str, path: str) -> bytes | None:
+    done = subprocess.run(["git", "-C", str(repo), "show", f"{rev}:{path}"], capture_output=True)
+    return done.stdout if done.returncode == 0 else None
+
+
+def added_lines(repo: Path, since: str, path: str) -> set[int]:
+    """Line numbers of the current file that the change added or modified (all of them for a new file)."""
+    if git(repo, "ls-files", "--error-unmatch", path) is None and at(repo, since, path) is None:
+        try:
+            return set(range(1, len((repo / path).read_text(errors="replace").split("\n")) + 1))
+        except OSError:
+            return set()
+    diff = git(repo, "diff", "-U0", "--no-renames", since, "--", path) or ""
+    lines: set[int] = set()
+    for match in HUNK.finditer(diff):
+        start, count = int(match.group(1)), int(match.group(2) or 1)
+        lines.update(range(start, start + count))
+    return lines
+
+
+def suites(cfg: dict) -> list[dict]:
+    """The verify suites the proofs run: [tests] suites, else the first verify suite."""
+    from .verify import expand
+    every = [s for s in expand(cfg) if s.get("command")]
+    wanted = [str(s) for s in (cfg.get("tests") or {}).get("suites", [])]
+    chosen = [s for s in every if s["name"] in wanted or s["name"].split(":")[0] in wanted] if wanted else every[:1]
+    return chosen
+
+
+def run_suites(repo: Path, cfg: dict, chosen: list[dict], logdir: Path, timeout: float | None = None) -> tuple[str, float]:
+    """Run the suites in the working tree: ("pass" | "fail" | "blocked", seconds). The first failure decides."""
+    import os
+    from .verify import _classify, _execute
+    vcfg = cfg.get("verify", {})
+    logdir.mkdir(parents=True, exist_ok=True)
+    started, outcome = time.monotonic(), "pass"
+    for suite in chosen:
+        limit = int(timeout or vcfg.get("timeout_seconds", 3600))
+        tail, rc = _execute(suite["command"], repo, {**os.environ, **suite["env"]}, limit,
+                            logdir / f"{suite['name'].replace(':', '_')}.log")
+        verdict = _classify(rc, tail, vcfg)
+        if verdict != "pass":
+            outcome = verdict
+            break
+    return outcome, round(time.monotonic() - started, 1)
+

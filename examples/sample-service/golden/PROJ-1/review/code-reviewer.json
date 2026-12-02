@@ -1,1 +1,3 @@
-{"verdict": "approve", "findings": []}
+{"verdict": "approve", "findings": [],
+ "evidence": [{"file": "src/receipts/__init__.py", "line": 6, "quote": "return sum(prices)"},
+              {"file": "tests/test_receipts.py", "line": 8, "quote": "self.assertEqual(receipt_total([250, 750]), 1000)"}]}

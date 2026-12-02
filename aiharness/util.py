@@ -235,11 +235,13 @@ def credential_host_ok(url: str, allowed_base: str) -> bool:
 
 
 UNTRACKED_HASH_MAX = 5_000_000  # bigger untracked files count by size and mtime
-# the harness's own runtime state is not code: writing evidence or a stage record must not make evidence stale
-HARNESS_STATE = (".harness/features", ".harness/verify", ".harness/context", ".harness/evals/runs", ".harness/tmp",
-                 ".harness/proposals", ".harness/_proposal", ".harness/ledger.jsonl", ".harness/events.jsonl",
-                 ".harness/active", ".harness/notify.offset")
-CODE_PATHS = ["--", ".", *[f":(exclude){p}" for p in HARNESS_STATE], ":(exclude,glob).harness/hooks.log*"]
+# the harness's own files are not code: writing evidence, a stage record or a lock must not make evidence stale;
+# only the configuration that changes how tests run is fingerprinted (HARNESS_INPUTS)
+HARNESS_INPUTS = (".harness/harness.toml", ".harness/guardrails")
+# caches tools write next to the code, ignored even where a repository forgot to: running the tests is not a change
+NOISE = ("**/__pycache__/**", "**/*.pyc", "**/.pytest_cache/**", "**/.mypy_cache/**", "**/.ruff_cache/**",
+         "**/node_modules/**", "**/.DS_Store")
+CODE_PATHS = ["--", ".", ":(exclude).harness", *[f":(exclude,glob){p}" for p in NOISE]]
 
 
 def worktree_digest(repo: Path) -> str:
@@ -254,8 +256,11 @@ def worktree_digest(repo: Path) -> str:
             untracked.append(f"{rel}:{seen}")
         except OSError:
             untracked.append(f"{rel}:?")
+    inputs = [f"{p.relative_to(repo)}:{sha256_file(p)}" for name in HARNESS_INPUTS
+              for p in sorted([repo / name] if (repo / name).is_file() else (repo / name).rglob("*"))
+              if p.is_file()]
     parts = [git(repo, "rev-parse", "HEAD") or "", git(repo, "status", "--porcelain", *CODE_PATHS) or "",
-             git(repo, "diff", "HEAD", *CODE_PATHS) or "", "\n".join(untracked)]
+             git(repo, "diff", "HEAD", *CODE_PATHS) or "", "\n".join(untracked), "\n".join(inputs)]
     return sha256_text("\n".join(parts))[:16]
 
 

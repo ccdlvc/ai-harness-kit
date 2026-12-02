@@ -2,7 +2,6 @@
 import io
 import os
 import shutil
-import time
 import unittest
 from contextlib import redirect_stdout
 
@@ -19,6 +18,13 @@ class GoldenReplayTest(TempRepoCase):
         super().setUp()
         shutil.rmtree(self.repo)
         shutil.copytree(SAMPLE, self.repo, ignore=shutil.ignore_patterns("golden"))
+        # the feature's own work: the base has a stub and no tests; the implementation step brings them back
+        self.code = {rel: (self.repo / rel).read_text() for rel in ("src/receipts/__init__.py", "tests/test_receipts.py")}
+        (self.repo / "tests" / "test_receipts.py").unlink()
+        (self.repo / "src" / "receipts" / "__init__.py").write_text(
+            "def receipt_total(prices):\n    raise NotImplementedError\n\n\n"
+            "def render_receipt(prices, currency='EUR'):\n    raise NotImplementedError\n")
+        (self.repo / ".gitignore").write_text("__pycache__/\n")
         super_git = __import__("subprocess")
         super_git.run(["git", "init", "-q", "-b", "main", str(self.repo)], check=True)
         super_git.run(["git", "-C", str(self.repo), "config", "user.email", "t@example.com"], check=True)
@@ -55,11 +61,13 @@ class GoldenReplayTest(TempRepoCase):
             self.assertEqual(self.h("record", "--stage", sid, "--confirm"), 0, self.last)
         self.assertEqual(self.h("check", "--before", "implementation"), 0, self.last)
 
-        (fdir / "evidence").mkdir()
-        shutil.copyfile(GOLDEN / "evidence" / "red.log", fdir / "evidence" / "red.log")
-        time.sleep(0.01)
-        shutil.copyfile(GOLDEN / "evidence" / "green.log", fdir / "evidence" / "green.log")
+        for rel, text in self.code.items():                                   # RED → GREEN, done by the engineer
+            (self.repo / rel).write_text(text)
         shutil.copyfile(GOLDEN / "implementation.md", fdir / "implementation.md")
+        self.assertEqual(self.h("record", "--stage", "implementation"), 1)    # no signed proof yet
+        self.assertEqual(self.h("tests", "prove"), 0, self.last)               # the harness proves it
+        self.assertIn("red without the change: fail", self.last)
+        self.assertEqual(self.h("tests", "audit"), 0, self.last)
         self.assertEqual(self.h("record", "--stage", "implementation"), 0, self.last)
 
         shutil.copytree(GOLDEN / "review", fdir / "review")

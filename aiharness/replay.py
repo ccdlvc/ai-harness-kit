@@ -14,7 +14,7 @@ import time
 import traceback
 from pathlib import Path, PurePosixPath
 
-from . import config, egress, evals, feature, update
+from . import changes, config, egress, evals, feature, update
 from . import stages as stages_mod
 from .util import git, glob_match, kit_root, load_toml, now_iso, read_json, safe_id, toml_value, write_json
 
@@ -128,7 +128,7 @@ def _prompt(repo: Path, cfg: dict, state: dict) -> str:
 
 def _build(repo: Path, cfg: dict, state: dict, base: str, head: str, out: Path) -> dict:
     ecfg = cfg.get("evals", {})
-    hidden, removed = _changed_tests(repo, base, head, ecfg.get("test_globs", []))
+    hidden, removed = _changed_tests(repo, base, head, changes.test_globs(cfg))
     modes = _modes(repo, head, hidden)
     skipped = [p for p in hidden if modes.get(p, "100644") not in ("100644", "100755")]  # symlinks, submodules
     hidden = [p for p in hidden if p not in skipped]

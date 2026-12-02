@@ -4,6 +4,6 @@
 ## Consumers
 None outside the module.
 ## Tests
-`tests/test_receipts.py`: one test per AC.
+`tests/test_receipts.py` (new): one test per AC.
 ## Risks
 Float amounts would lose precision; integers only.

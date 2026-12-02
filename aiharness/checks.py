@@ -62,23 +62,33 @@ def _red_before_green(ctx: dict) -> tuple[bool, str]:
 
 
 def _tests_added_for_each_ac(ctx: dict) -> tuple[bool, str]:
-    story = Path(ctx["feature_dir"]) / "story.md"
-    source = story.read_text() if story.is_file() else ctx.get("story_text", "")
+    """Each AC id tags a test the feature added or changed (on or just above the test, in a file with
+    assertions): a comment somewhere in a test folder no longer counts."""
+    from . import testaudit
+    fdir = Path(ctx["feature_dir"])
+    sources = [p for p in (fdir / "story.md", fdir / "feature.md") if p.is_file()]
+    source = "\n".join(p.read_text() for p in sources) or ctx.get("story_text", "")
     ids = list(dict.fromkeys(ac_definitions(source)))
     if not ids:
         return True, "no AC ids to trace"
-    repo = Path(ctx["repo"])
-    found: set[str] = set()
-    for rel in TEST_DIRS:
-        base = repo / rel
-        if not base.is_dir():
-            continue
-        for path in base.rglob("*"):
-            if path.is_file() and path.stat().st_size < 2_000_000:
-                found.update(AC_REF.findall(path.read_text(errors="ignore")))
+    found = testaudit.ac_tagged(Path(ctx["repo"]), fdir.name)
     missing = [i for i in ids if i not in found]
-    return (not missing, f"no test references {', '.join(missing)} (tag tests with the AC id)" if missing
-            else "every AC is referenced by a test")
+    return (not missing, f"no test the feature added or changed is tagged {', '.join(missing)} (put the AC id on "
+            "or just above the test)" if missing else "every AC tags a test the feature added or changed")
+
+
+def _red_green_proven(ctx: dict) -> tuple[bool, str]:
+    from . import redgreen
+    return redgreen.verdict(Path(ctx["repo"]), Path(ctx["feature_dir"]).name)
+
+
+def _tests_honest(ctx: dict) -> tuple[bool, str]:
+    from . import testaudit
+    fid = Path(ctx["feature_dir"]).name
+    found = testaudit.open_findings(Path(ctx["repo"]), fid)
+    listed = "; ".join(f"{f['id']} ({f['why']})" for f in found[:5]) + (f" and {len(found) - 5} more" if len(found) > 5 else "")
+    return (not found, f"test audit findings to fix or accept (ahk tests audit {fid} --accept <id> --reason …): {listed}"
+            if found else "the test audit finds nothing open")
 
 
 def _all_active_reviewers_approve(ctx: dict) -> tuple[bool, str]:
@@ -131,7 +141,9 @@ def _harvest_done(ctx: dict) -> tuple[bool, str]:
 REGISTRY: dict[str, Callable[[dict], tuple[bool, str]]] = {
     "ac_ids_unique": _ac_ids_unique,
     "every_ac_has_example": _every_ac_has_example,
-    "red_before_green": _red_before_green,
+    "red_before_green": _red_before_green,      # superseded by red_green_proven (agent-written logs prove nothing)
+    "red_green_proven": _red_green_proven,
+    "tests_honest": _tests_honest,
     "tests_added_for_each_ac": _tests_added_for_each_ac,
     "all_active_reviewers_approve": _all_active_reviewers_approve,
     "verification_passed": _verification_passed,

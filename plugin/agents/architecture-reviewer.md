@@ -15,4 +15,8 @@ Check:
 - Decisions that deviate from the technical solution are recorded with a reason.
 
 Write `.harness/features/<ID>/review/architecture-reviewer.json` with the same shape as the code reviewer:
-`{"verdict": "approve | changes_requested", "findings": [...]}`.
+`{"verdict": "approve | changes_requested", "findings": [...], "evidence": [{"file", "line", "quote"}]}`.
+`evidence` proves you read the change: copy at least three lines exactly as they appear, from different files
+the feature changed (fewer when it changed fewer files), with the line they are on. The harness checks every
+file, line and quote (`ahk claims <ID>`); a verdict with a citation that does not resolve is discarded and the
+review has to run again.

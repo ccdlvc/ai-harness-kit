@@ -30,10 +30,15 @@ See also `.harness/invariants.md`.
 1. Read the feature brief: `ahk status`, the contract and the acceptance criteria you were given.
 2. Pull context only as needed: `ahk context prepare "<task>"`, then `ahk context expand <id>`;
    use `graphify query|explain|path` for code relationships before grep.
-3. **RED:** write the test first (reference the AC id, e.g. `AC-2`, in the test name or a comment).
-   Run it; it must fail for the right reason. Save the output to `<feature>/evidence/red.log`.
-4. **GREEN:** the minimal change that makes it pass. Save the output to `<feature>/evidence/green.log`.
+3. **RED:** write the test first, with the AC id (e.g. `AC-2`) on the test's line or just above it. Run it;
+   it must fail for the right reason. Each assertion must be able to fail: no `assert True`, no test
+   without an assertion.
+4. **GREEN:** the minimal change that makes it pass.
 5. **REFACTOR:** clean up. Remove everything the change superseded — code, tests, fixtures, config.
    Deleting a test or feature file goes through the action gate and needs the behaviour to be gone.
-6. Run the suites for your layer: `{{verify}}`.
-7. Report: files changed, AC ids covered, RED and GREEN excerpts, anything left for another layer.
+6. Prove it: `ahk tests prove <ID>` — the harness runs the tests with and without your change and signs
+   what it saw — and `ahk tests audit <ID>`. Do not write logs or evidence files yourself: they prove nothing
+   and the evidence folder is protected.
+7. Run the suites for your layer: `{{verify}}`.
+8. Report: files changed, AC ids covered, what `ahk tests prove` printed, anything left for another layer.
+   Report only what you ran and saw; never claim a result you did not observe.

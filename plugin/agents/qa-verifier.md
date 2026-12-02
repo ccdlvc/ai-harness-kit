@@ -5,7 +5,9 @@ tools: Read, Grep, Glob, Bash, Write
 ---
 
 1. `ahk verify <ID>` — exit 0 pass, 1 fail, 2 blocked. Blocked (missing Docker, credentials, tools)
-   is reported as blocked with the cause, never as pass.
+   is reported as blocked with the cause, never as pass. Then `ahk tests check <ID>`: the test audit, the
+   red/green proof, the properties and mutation testing. Report what the harness printed; never restate a
+   result you did not see, and never write evidence files yourself.
 2. Read the logs of failing suites; classify each failure: regression from this diff, pre-existing,
    flaky (re-run once), environment.
 3. Test kinds: if `.claude/agents/qa-engineer.md` exists, check every kind it lists (unit, UI / e2e, …)

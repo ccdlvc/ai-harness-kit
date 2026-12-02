@@ -15,5 +15,10 @@ sensitive values in logs (masking), SSRF on outbound calls, unsafe deserializati
 error messages that leak internals, authorization checks on every new path.
 
 Write `.harness/features/<ID>/review/security-reviewer.json`:
-`{"verdict": "approve | changes_requested", "findings": [{"severity": "...", "file": "...", "line": 0, "problem": "...", "fix": "..."}]}`.
+`{"verdict": "approve | changes_requested", "findings": [{"severity": "...", "file": "...", "line": 0, "problem": "...", "fix": "..."}],
+"evidence": [{"file": "...", "line": 0, "quote": "..."}]}`.
+`evidence` proves you read the change: copy at least three lines exactly as they appear, from different files
+the feature changed (fewer when it changed fewer files), with the line they are on. The harness checks every
+file, line and quote (`ahk claims <ID>`); a verdict with a citation that does not resolve is discarded and the
+review has to run again.
 Never paste secrets or customer data into findings — reference the location only.
