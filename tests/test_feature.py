@@ -191,3 +191,32 @@ class FeatureLifecycleTest(TempRepoCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StatusWithoutAFeatureTest(TempRepoCase):
+    def status(self):
+        import io
+        from contextlib import redirect_stdout
+        from aiharness import cli
+        cwd = os.getcwd()
+        os.chdir(self.repo)
+        try:
+            with redirect_stdout(io.StringIO()) as out:
+                code = cli.main(["status"])
+        finally:
+            os.chdir(cwd)
+        return code, out.getvalue()
+
+    def test_it_says_where_the_repository_stands_and_what_to_run(self):
+        self.assertIn("ahk init", self.status()[1])
+        self.write(".harness/_proposal/harness.toml", "version = 1\n")
+        self.assertIn("ahk init --accept", self.status()[1])
+        self.write(".harness/harness.toml", "version = 1\n")
+        self.assertIn("ahk feature-init <ID>", self.status()[1])
+        self.commit_all("base")
+        feature.init_feature(self.repo, "PROJ-1", size="small")
+        (self.repo / ".harness" / "active").unlink()
+        code, out = self.status()
+        self.assertEqual(code, 1)
+        self.assertIn("PROJ-1: biz-spec", out)
+        self.assertIn("ahk use <ID>", out)

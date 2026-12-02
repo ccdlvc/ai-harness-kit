@@ -44,6 +44,26 @@ def _fid(repo: Path, given: str | None) -> str:
     return fid
 
 
+def _orientation(repo: Path) -> str:
+    """What `ahk status` says with no feature to show: where this repository stands and the next command."""
+    harness = repo / ".harness"
+    if not (harness / "harness.toml").is_file():
+        if (harness / "_proposal").is_dir():
+            return ("the harness is not set up here yet: a proposal waits in .harness/_proposal — review it, then "
+                    "ahk init --accept")
+        return "the harness is not set up here: ahk init"
+    found = sorted(p.parent.name for p in (harness / "features").glob("*/state.json"))
+    if not found:
+        return 'no feature yet: ahk feature-init <ID> --title "…"'
+    rows = []
+    for fid in found:
+        try:
+            rows.append(f"  {fid}: {feature.load(repo, fid)['stage']}")
+        except (feature.FeatureError, ValueError, OSError):
+            rows.append(f"  {fid}: unreadable")
+    return "no active feature. Features here:\n" + "\n".join(rows) + "\npick one: ahk use <ID>"
+
+
 def _print(obj) -> None:
     print(obj if isinstance(obj, str) else json.dumps(obj, indent=2, ensure_ascii=False, default=str))
 
@@ -536,6 +556,9 @@ def dispatch(a, repo) -> int:
         if not (a.id or feature.active(repo)) and goal:
             print(plan.progress_text(goal))
             return 0
+        if not (a.id or feature.active(repo)):
+            print(_orientation(repo))
+            return 1
         print(feature.status_text(repo, _fid(repo, a.id)))
         if goal:
             print(plan.goal_line(goal))
