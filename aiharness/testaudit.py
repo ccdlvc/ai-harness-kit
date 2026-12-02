@@ -12,6 +12,7 @@ from pathlib import Path
 
 from . import changes, config, evidence
 from .judge import ledger
+from .mutation import code_text
 from .util import git, sha256_text
 
 P = re.compile
@@ -27,6 +28,7 @@ RULES = {
            "assert": P(r"\bexpect\s*\(|\bassert(?:\.\w+)?\s*\(|\.should\b|toMatchSnapshot"),
            "skip": P(r"\b(?:it|test|describe)\.(?:skip|only|todo)\s*\(|\bx(?:it|describe|test)\s*\(|\bf(?:it|describe)\s*\("),
            "tautology": [P(r"expect\(\s*(?:true|1)\s*\)\.(?:toBe|toEqual|toStrictEqual)\(\s*(?:true|1)\s*\)"),
+                         P(r"\bfc\.(?:async)?[Pp]roperty\(.*=>\s*true\s*\)"),
                          P(r"expect\(\s*([\w.]+)\s*\)\.(?:toBe|toEqual|toStrictEqual)\(\s*\1\s*\)"),
                          P(r"\bassert\(\s*true\s*\)")]},
     "jvm": {"test": P(r"@(?:Test|ParameterizedTest|RepeatedTest|Property|TestFactory)\b"),
@@ -37,9 +39,10 @@ RULES = {
     "go": {"test": P(r"^func\s+Test\w*\s*\(", re.M),
            "assert": P(r"\bt\.(?:Error|Errorf|Fatal|Fatalf|Fail|FailNow)\b|\b(?:assert|require)\.\w+\("),
            "skip": P(r"\bt\.Skip(?:f|Now)?\s*\("),
-           "tautology": [P(r"assert\.True\(\s*t\s*,\s*true\s*\)"), P(r"assert\.Equal\(\s*t\s*,\s*([\w.]+)\s*,\s*\1\s*\)")]},
-    "rust": {"test": P(r"#\[(?:tokio::)?test\]|proptest!"),
-             "assert": P(r"\bassert(?:_eq|_ne)?!\s*\(|#\[should_panic"),
+           "tautology": [P(r"assert\.True\(\s*t\s*,\s*true\s*\)"), P(r"assert\.Equal\(\s*t\s*,\s*([\w.]+)\s*,\s*\1\s*\)"),
+                         P(r"\bfunc\s*\([^)]*\)\s*bool\s*\{\s*return\s+true\s*\}")]},
+    "rust": {"test": P(r"#\[(?:tokio::)?test\]"),
+             "assert": P(r"\b(?:prop_)?assert(?:_eq|_ne)?!\s*\(|#\[should_panic"),
              "skip": P(r"#\[ignore\]"),
              "tautology": [P(r"assert!\(\s*true\s*\)"), P(r"assert_eq!\(\s*([\w.]+)\s*,\s*\1\s*\)")]},
     "php": {"test": P(r"function\s+test\w*\s*\(|@test\b|#\[Test\]"),
@@ -68,6 +71,7 @@ DETECTION = P(r"[\"']pytest[\"']\s+in\s+sys\.modules|PYTEST_CURRENT_TEST|os\.(?:
               r"|process\.env\.(?:JEST_WORKER_ID|VITEST)\b|\bcfg!\(test\)|\btesting\.Testing\(\)|\bisTestEnvironment\b")
 LITERAL = P(r"\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'|\b\d+(?:\.\d+)?\b")
 AC = P(r"\bAC-\d+\b")
+SKELETON = P(r"\b(?:PROP|INV)-\d+ is not written yet\b")  # the failure `ahk tests scaffold` leaves in a skeleton
 NO_TESTS = "no-tests@feature"
 WHY = {
     "test-deleted": "a test file was deleted",
@@ -79,6 +83,7 @@ WHY = {
     "expected-changed": "an existing assertion's expected value was edited",
     "test-detection": "production code that checks whether it runs under test",
     "no-tests": "production code changed and no test did",
+    "skeleton": "a scaffolded property test that is not written yet",
 }
 
 
@@ -98,23 +103,31 @@ def _diff_lines(repo: Path, since: str, path: str) -> tuple[list[str], list[str]
     return removed, added
 
 
-def regions(text: str, family: dict, python: bool) -> list[tuple[int, int, int]]:
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip())
+
+
+def regions(text: str, family: dict, path: str) -> list[tuple[int, int, int]]:
     """(first line, last line, marker line) of each test, 1-based: from its decorators or annotation to the
-    next test (Python: to the end of its indented body)."""
-    lines = text.split("\n")
-    markers = sorted({text.count("\n", 0, m.start()) + 1 for m in family["test"].finditer(text)})
+    next test (Python: to the end of its indented body). A test commented out is no test."""
+    lines, python = text.split("\n"), path.endswith(".py")
+    live = "\n".join(_views(text, path)[0])
+    markers = sorted({live.count("\n", 0, m.start()) + 1 for m in family["test"].finditer(live)})
     found = []
     for n, marker in enumerate(markers):
-        start = marker
-        while python and start > 1 and lines[start - 2].lstrip().startswith("@"):
-            start -= 1
+        start, indent = marker, _indent(lines[marker - 1])
+        if python:  # decorators, black-wrapped ones included: `@given(` … `)` above the def
+            top = marker
+            while top > 1 and lines[top - 2].strip() and (lines[top - 2].lstrip().startswith(("@", ")"))
+                                                         or _indent(lines[top - 2]) > indent):
+                top -= 1
+            start = next((k for k in range(top, marker)
+                          if lines[k - 1].lstrip().startswith("@") and _indent(lines[k - 1]) == indent), marker)
         end = (markers[n + 1] - 1) if n + 1 < len(markers) else len(lines)
         if python:
-            indent = len(lines[marker - 1]) - len(lines[marker - 1].lstrip())
             for later in range(marker + 1, end + 1):
                 text_line = lines[later - 1]
-                if text_line.strip() and len(text_line) - len(text_line.lstrip()) <= indent \
-                        and not text_line.lstrip().startswith(")"):
+                if text_line.strip() and _indent(text_line) <= indent and not text_line.lstrip().startswith(")"):
                     end = later - 1
                     break
             while end > marker and not lines[end - 1].strip():
@@ -129,11 +142,28 @@ def _code_line(line: str) -> bool:
     return bool(stripped) and not stripped.startswith(("#", "//", "/*", "*", "--"))
 
 
-def _hollow(text: str, family: dict, python: bool) -> list[tuple[int, str]]:
-    """Tests whose own lines hold no assertion (the test line included: one-liners count)."""
-    lines = text.split("\n")
-    return [(marker, lines[marker - 1].strip()) for start, end, marker in regions(text, family, python)
-            if not family["assert"].search("\n".join(lines[marker - 1:end]))]
+def _views(text: str, path: str) -> tuple[list[str], list[str]]:
+    """The text's lines without line comments (`//`, `#`), and the lines an assertion must be found in: the
+    same, and for Python without strings and docstrings too. A commented-out assertion checks nothing. Block
+    comments and other languages' strings stay: text blocks, raw strings and regex literals would fool a
+    small lexer into swallowing the rest of a file."""
+    suffix = Path(path).suffix.lower()
+    live = code_text(text, suffix, strings=True, blocks=False).split("\n")
+    return live, (code_text(text, suffix).split("\n") if suffix == ".py" else live)
+
+
+def _hollow(text: str, family: dict, path: str) -> list[tuple[int, str, str]]:
+    """Tests whose own lines hold no assertion (the test line included: one-liners count): (marker line, what
+    names the test, the test's own text — each test its own finding)."""
+    lines, code = text.split("\n"), _views(text, path)[1]
+    found = []
+    for start, end, marker in regions(text, family, path):
+        if family["assert"].search("\n".join(code[marker - 1:end])):
+            continue
+        own = [line.strip() for line in lines[start - 1:end]]
+        name = next((line for line in own[marker - start:] if not line.startswith(("@", "#["))), own[marker - start])
+        found.append((marker, name, "\n".join(own)))
+    return found
 
 
 def _skeleton(line: str) -> str:
@@ -167,17 +197,21 @@ def _test_file(repo: Path, since: str, status: str, path: str, renamed_from: str
         return []
     before = (changes.at(repo, since, renamed_from or path) or b"").decode("utf-8", "replace")
     added_numbers = changes.added_lines(repo, since, path)
-    lines = now.split("\n")
+    lines, live = now.split("\n"), _views(now, path)[0]
     found = []
     for number in sorted(added_numbers):
         text = lines[number - 1] if number <= len(lines) else ""
-        if family["skip"].search(text):
+        code = live[number - 1] if number <= len(live) else ""
+        if family["skip"].search(code):
             found.append(_finding("skip-added", path, text, number, text))
-        if any(p.search(text) for p in family["tautology"]):
+        if any(p.search(code) for p in family["tautology"]):
             found.append(_finding("tautology", path, text, number, text))
+        if SKELETON.search(text):
+            found.append(_finding("skeleton", path, text, number, text))
     if before:
+        was_text, now_text = ("\n".join(_views(t, path)[0]) for t in (before, now))
         for rule, kind in (("tests-removed", "test"), ("assertions-removed", "assert")):
-            was, is_ = len(family[kind].findall(before)), len(family[kind].findall(now))
+            was, is_ = len(family[kind].findall(was_text)), len(family[kind].findall(now_text))
             if is_ < was:
                 found.append(_finding(rule, path, f"{was}->{is_}", None, f"{was} → {is_}"))
         removed, added = _diff_lines(repo, since, path)
@@ -186,8 +220,7 @@ def _test_file(repo: Path, since: str, status: str, path: str, renamed_from: str
             new = changed_asserts.get(_skeleton(old))
             if new is not None and new.strip() != old.strip():
                 found.append(_finding("expected-changed", path, old, None, f"{old.strip()} → {new.strip()}"))
-    found += [_finding("no-assertion", path, name, number, name)
-              for number, name in _hollow(now, family, path.endswith(".py"))]
+    found += [_finding("no-assertion", path, key, number, name) for number, name, key in _hollow(now, family, path)]
     return found
 
 
@@ -233,10 +266,12 @@ def accept(repo: Path, fid: str, ids: list[str], reason: str) -> None:
                   candidates=list(ids), human={"choice": "accept", "reason": reason[:300]})
 
 
-def tagged(repo: Path, fid: str, pattern: re.Pattern, need: re.Pattern | None = None) -> dict[str, list[str]]:
+def tagged(repo: Path, fid: str, pattern: re.Pattern, need: re.Pattern | None = None,
+           asserted: bool = True) -> dict[str, list[str]]:
     """Ids (AC-n, PROP-n…) that tag a test the feature added or changed: written in the test or within three
-    lines above it, where the test's own lines changed and hold an assertion (and match `need`, when given:
-    a property-based framework). id → files."""
+    lines above it, where the test's own lines changed and hold an assertion outside line comments (and, in
+    Python, outside strings) and are no unwritten skeleton — unless not `asserted` — and match `need` outside
+    line comments, when given (a property-based framework). id → files."""
     cfg = config.load(repo)
     since = changes.base(repo, fid)
     found: dict[str, list[str]] = {}
@@ -246,10 +281,12 @@ def tagged(repo: Path, fid: str, pattern: re.Pattern, need: re.Pattern | None = 
             continue
         text = (repo / path).read_text(errors="replace")
         lines, added = text.split("\n"), changes.added_lines(repo, since, path)
-        for start, end, marker in regions(text, family, path.endswith(".py")):
-            own = "\n".join(lines[start - 1:end])
+        uncommented, code = _views(text, path)
+        for start, end, marker in regions(text, family, path):
             changed_code = [n for n in added & set(range(start, end + 1)) if _code_line(lines[n - 1])]
-            if not changed_code or not family["assert"].search(own) or (need is not None and not need.search(own)):
+            if not changed_code or (asserted and not family["assert"].search("\n".join(code[start - 1:end]))) \
+                    or (need is not None and not need.search("\n".join(uncommented[start - 1:end]))) \
+                    or (asserted and SKELETON.search("\n".join(lines[start - 1:end]))):
                 continue
             for ident in pattern.findall("\n".join(lines[max(0, start - 4):end])):
                 found.setdefault(ident, []).append(path)

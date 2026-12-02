@@ -35,7 +35,9 @@ See also `.harness/invariants.md`.
    without an assertion.
    For each `PROP-n` / `INV-n` in the brief, write a property-based test that names the id and checks the
    statement for generated inputs (Hypothesis, fast-check, jqwik or Kotest, rapid or testing/quick,
-   proptest, SwiftCheck, Eris, FsCheck — whichever this stack uses).
+   proptest, SwiftCheck, Eris, FsCheck — whichever this stack uses). `ahk tests scaffold <ID>` writes a
+   failing skeleton per property to start from: replace each failure with the real property and narrow
+   the generators to the real inputs. A skeleton left as it is fails every gate.
 4. **GREEN:** the minimal change that makes it pass.
 5. **REFACTOR:** clean up. Remove everything the change superseded — code, tests, fixtures, config.
    Deleting a test or feature file goes through the action gate and needs the behaviour to be gone.

@@ -40,27 +40,31 @@ NONVIABLE = re.compile(r"\bSyntaxError\b|\bIndentationError\b|\bTabError\b|\berr
                        r"incompatible types|does not compile|could not compile", re.I)
 
 
-def _spans(text: str, suffix: str) -> dict[int, list[tuple[int, int]]]:
-    """Per line, the column ranges that are code: outside strings and comments (a small lexer, enough to keep
-    mutants out of text)."""
+def _spans(text: str, suffix: str, strings: bool = False, blocks: bool = True) -> dict[int, list[tuple[int, int]]]:
+    """Per line, the column ranges that are code: outside comments (block comments only when `blocks`), and
+    outside strings unless `strings` (a small lexer, enough to keep mutants out of text and to read tests
+    without their comments)."""
     hash_comments, spans, state = suffix in HASH, {}, None
     for number, line in enumerate(text.split("\n"), 1):
-        out, i, start, size = [], 0, (0 if state is None else None), len(line)
+        kept = state is None or (strings and state[0] == "str")
+        out, i, start, size = [], 0, (0 if kept else None), len(line)
         while i < size:
             if state is None:
                 if (hash_comments and line[i] == "#") or (not hash_comments and line.startswith("//", i)):
                     break
                 opener = None
-                if not hash_comments and line.startswith("/*", i):
+                if blocks and not hash_comments and line.startswith("/*", i):
                     opener = ("block", "*/")
                 elif hash_comments and line.startswith(('"""', "'''"), i):
                     opener = ("str", line[i:i + 3])
                 elif line[i] in "'\"" or (not hash_comments and line[i] == "`"):
                     opener = ("str", line[i])
                 if opener:
-                    if start is not None and i > start:
-                        out.append((start, i))
-                    start, state = None, opener
+                    if not (strings and opener[0] == "str"):
+                        if start is not None and i > start:
+                            out.append((start, i))
+                        start = None
+                    state = opener
                     i += len(opener[1]) if opener[0] == "str" else 2
                     continue
                 i += 1
@@ -68,15 +72,22 @@ def _spans(text: str, suffix: str) -> dict[int, list[tuple[int, int]]]:
                 i += 2
             elif line.startswith(state[1], i):
                 i += len(state[1])
-                state, start = None, i
+                state, start = None, (i if start is None else start)
             else:
                 i += 1
-        if state is None and start is not None and start < i:
+        if start is not None and start < i:
             out.append((start, min(i, size)))
         if state and state[0] == "str" and state[1] in ("'", '"'):
             state = None  # an unclosed short string ends with its line (Rust lifetimes, C chars)
         spans[number] = out
     return spans
+
+
+def code_text(text: str, suffix: str, strings: bool = False, blocks: bool = True) -> str:
+    """The text without its comments (block comments only when `blocks`; strings too unless `strings`), line
+    for line."""
+    spans = _spans(text, suffix.lower(), strings, blocks)
+    return "\n".join("".join(line[a:b] for a, b in spans[n]) for n, line in enumerate(text.split("\n"), 1))
 
 
 def _inside(col: int, end: int, spans: list[tuple[int, int]]) -> bool:

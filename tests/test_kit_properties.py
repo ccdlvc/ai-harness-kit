@@ -13,7 +13,7 @@ from aiharness.claims import _norm, _quote_lines
 from aiharness.evals import sign_test, wilson
 from aiharness.judge.calibrate import _ceil2, isotonic
 from aiharness.knowledge.redact import redact
-from aiharness.mutation import mutants_of
+from aiharness.mutation import code_text, mutants_of
 from aiharness.testaudit import _skeleton
 from aiharness.usage import _utc
 from aiharness.util import similarity, stem_words, toml_value, worktree_digest
@@ -136,6 +136,27 @@ class MutationProperties(unittest.TestCase):
             col = int(mutant["id"].split(":")[2]) - 1
             if not mutant["id"].endswith(("negate", "return-none")):
                 self.assertFalse(start <= col <= end, (line, mutant))
+
+
+class ReadingWithoutComments(unittest.TestCase):
+    MARK = {"m.py": "#", "m.rb": "#", "m.ts": "//", "M.java": "//", "m.go": "//", "m.rs": "//"}
+
+    @given(texts(alphabet=CODE.replace("/", "").replace("*", ""), max_size=40), texts(max_size=40),
+           sampled_from(sorted(MARK)))
+    def test_a_line_comment_is_dropped_and_the_code_kept(self, code, comment, path):
+        line = code + self.MARK[path] + comment.replace("\n", " ")
+        self.assertEqual(code_text(line, path[path.rfind("."):]), code)
+        self.assertEqual(code_text(line, path[path.rfind("."):], strings=True), code)
+
+    @given(texts(max_size=120), sampled_from(sorted(MARK)))
+    def test_lines_are_kept_and_strings_only_ever_add(self, text, path):
+        suffix = path[path.rfind("."):]
+        without, kept = code_text(text, suffix).split("\n"), code_text(text, suffix, strings=True).split("\n")
+        lines = text.split("\n")
+        self.assertEqual((len(without), len(kept)), (len(lines), len(lines)))
+        for bare, with_strings, line in zip(without, kept, lines):
+            self.assertLessEqual(len(bare), len(with_strings))
+            self.assertLessEqual(len(with_strings), len(line))
 
 
 class ScanProperties(unittest.TestCase):

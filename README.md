@@ -116,6 +116,7 @@ ahk verify [ID] [--suite …]      # exit 0 pass · 1 fail · 2 blocked
 ahk install rag|kev|graph [--dry-run]    ahk jev up|down|status    ahk org add <src> --name N
 ahk notify flush|test    ahk judge gate|rank … | calibrate [--backend kev|llm]   # thresholds vs labelled outcomes
 ahk tests audit | prove | properties | mutate | check [ID] [--accept ID --reason …]   ahk claims [ID]
+ahk tests scaffold [ID] [--lang L] [--dry-run]   # failing property-test skeletons for each PROP-n / INV-n
 ahk eval report | run | baseline | capture <ID> [--head REV] | replay [--case ID] [--trials N] [--keep] [--baseline]
 ahk eval retrieval [--baseline] | mine        # measure kit changes: see “Evaluating kit changes”
 ahk hook <event>    ahk mcp    ahk monitor [--port N] [--no-open] [--html FILE]
@@ -156,14 +157,18 @@ ahk claims PROJ-123          # every file, line and quote that verdicts and arti
   files swapped back to the base commit and the new tests kept. Swaps happen in place (dependencies and
   build caches keep working), journaled and undone even after a crash.
 - **Test audit** (`ahk tests audit`): deleted or fewer tests and assertions, skips and `.only`, tests
-  without assertions, assertions that cannot fail, edited expected values, production code that detects
-  tests, production changes without tests. Each finding is fixed or accepted by id with a reason.
+  without assertions (a commented-out one does not count), assertions that cannot fail, edited expected
+  values, production code that detects tests, production changes without tests. Each finding is fixed or
+  accepted by id with a reason.
 - **Mutation testing** (`ahk tests mutate`): small wrong changes to the lines the feature changed — flipped
   comparisons, swapped operators, off-by-one literals, negated conditions — must make the tests fail
   (company score ≥ 0.6, indie ≥ 0.5; a native tool such as mutmut, Stryker or PIT can score instead).
 - **Properties** (`ahk tests properties`): `- PROP-n:` / `- INV-n:` statements in the feature's artifacts
   are tested with generated inputs (Hypothesis, fast-check, jqwik…), or marked `(formal)` and proved by a
-  verify suite named `formal` (TLA+, Dafny, Kani, an SMT script).
+  verify suite named `formal` (TLA+, Dafny, Kani, an SMT script). `ahk tests scaffold` writes a skeleton
+  per untested property in the stack's library (Python, TypeScript/JavaScript, Java, Kotlin, Go, Rust);
+  each fails until the property is written, so a skeleton never passes a gate. The sample service shows
+  the result: `examples/sample-service/tests/test_proj_1_properties.py`.
 - **Claims**: reviewers quote the code they read; findings and artifacts cite paths that exist.
 
 Evidence is HMAC-signed with a key in `~/.ai-harness/keys/`, bound to the feature, the repository and the
@@ -270,7 +275,9 @@ PROPTEST_RUNS=20 PYTHONPATH=.:tests python3 -m unittest tests.test_kit_propertie
 `tests/test_kit_properties.py` checks what must hold for every input — TOML round trips, statistics bounds,
 monotone calibration, forecasts, mutants that change exactly one token and never text, swaps that put every
 byte back even when killed mid-way, a digest that follows content rather than commits — with a small
-stdlib property-testing helper (`tests/proptest.py`: seeded, reproducible, shrinking failures).
+stdlib property-testing helper (`tests/proptest.py`: seeded, reproducible, shrinking failures). The golden
+replay runs the sample service's Hypothesis tests on a small stand-in built on it (`tests/shims/hypothesis`),
+so the kit's tests still need nothing installed.
 
 Needs Python ≥ 3.11 (`tomllib`). If `python3` is older (macOS ships 3.9), call a newer one
 explicitly, e.g. `python3.12`. `bin/ahk` already picks the newest suitable interpreter.

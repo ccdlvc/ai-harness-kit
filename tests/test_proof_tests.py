@@ -1,12 +1,13 @@
 """Proof over claims, part 2: in-place swaps, red-green proof, test integrity audit."""
 import json
 import os
+import re
 import subprocess
 import sys
 import textwrap
 
 from helpers import TempRepoCase
-from aiharness import changes, checks, cli, evidence, feature, inplace, redgreen, testaudit
+from aiharness import changes, checks, cli, evidence, feature, inplace, properties, redgreen, testaudit
 
 STUB = "def add(a, b):\n    raise NotImplementedError\n"
 IMPL = "def add(a, b):\n    if a == 0:\n        return b\n    return a + b\n"
@@ -141,6 +142,23 @@ class AuditTest(TestsCase):
         self.assertEqual(self.rules(), ["assertions-removed", "expected-changed", "no-assertion", "skip-added",
                                         "tautology", "tests-removed"])
 
+    def test_commented_out_assertions_do_not_count(self):
+        self.implement(test=TEST + "\n    def test_commented(self):\n        add(1, 2)\n"
+                                   "        # self.assertEqual(add(1, 2), 3)\n")
+        self.write("tests/test_old.py", "import unittest\n\nclass Old(unittest.TestCase):\n"
+                                        "    def test_one(self):\n        self.assertEqual(1 + 1, 2)\n\n"
+                                        "    def test_two(self):\n        self.assertEqual(2 * 2, 4)\n"
+                                        "        # self.assertTrue(isinstance(3, int))\n")
+        self.assertEqual(self.rules(), ["assertions-removed", "no-assertion"])
+
+    def test_rust_property_tests_count_their_assertions(self):
+        self.implement()
+        self.write("tests/props.rs", "use proptest::prelude::*;\n\nproptest! {\n    #[test]\n"
+                                     "    fn prop_1_adds(a in 0..100i32) { // PROP-1\n        prop_assert_eq!(a + 0, a);\n"
+                                     "    }\n}\n")
+        self.assertEqual(self.rules(), [])
+        self.assertIn("PROP-1", testaudit.tagged(self.repo, "F1", properties.IDS, need=properties.PBT))
+
     def test_deleted_tests_test_detection_and_no_tests(self):
         (self.repo / "tests" / "test_old.py").unlink()
         self.write("calc.py", IMPL + "\nimport sys\nFAST = 'pytest' in sys.modules\n")
@@ -160,6 +178,80 @@ class AuditTest(TestsCase):
         data = json.loads(accepted.read_text())
         accepted.write_text(json.dumps({**data, "audit": {"x": {}}}))        # edited by hand: proves nothing
         self.assertFalse(checks.run("tests_honest", self.ctx())[0])
+
+
+class AuditLanguagesTest(TempRepoCase):
+    """Comments, strings and markers across stacks: what the audit must still see, and must not invent."""
+
+    def change(self, path, after, before=None):
+        self.write(".harness/harness.toml", "version = 1\n")
+        self.write(".gitignore", ".harness/features/\n.harness/tmp/\n")
+        if before is not None:
+            self.write(path, before)
+        self.commit_all("base")
+        feature.init_feature(self.repo, "F1", size="small")
+        self.write(path, after)
+        return sorted(f["rule"] for f in testaudit.audit(self.repo, "F1"))
+
+    def tags(self, need=None):
+        return set(testaudit.tagged(self.repo, "F1", re.compile(r"\b(?:AC|PROP)-\d+\b"), need=need))
+
+    def test_php_docblock_tests_are_still_counted(self):
+        one = "    /** @test */\n    public function it_adds() {\n        $this->assertSame(2, 1 + 1);\n    }\n"
+        two = one + one.replace("it_adds", "it_subtracts").replace("1 + 1", "3 - 1")
+        merged = one.replace("$this->assertSame(2, 1 + 1);", "$this->assertSame(2, 1 + 1);\n        $this->assertSame(2, 3 - 1);")
+        wrap = "<?php\nclass CalcTest extends TestCase {{\n{}}}\n".format
+        self.assertIn("tests-removed", self.change("tests/CalcTest.php", wrap(merged), wrap(two)))
+
+    def test_text_blocks_and_regex_literals_do_not_swallow_the_file(self):
+        kotlin = ('class ConfigTest {\n    val config = """\n        include = src/*.kt\n    """\n\n'
+                  '    @Test\n    fun reads() { // AC-1\n        assertEquals(1, 1 + 0)\n    }\n\n'
+                  '    @Test\n    fun writes() { // AC-2\n        assertEquals(2, 1 + 1)\n    }\n}\n')
+        self.assertEqual(self.change("src/test/kotlin/ConfigTest.kt", kotlin), [])
+        self.assertTrue({"AC-1", "AC-2"} <= self.tags())
+
+    def test_a_regex_literal_keeps_the_tests_after_it(self):
+        js = ('it("trims slashes", () => { // AC-1\n  expect("a/".replace(/\\/*$/, "")).toBe("a");\n});\n\n'
+              'it("keeps the rest", () => { // AC-2\n  expect(1 + 1).toBe(2);\n});\n')
+        self.assertEqual(self.change("tests/trim.test.js", js), [])
+        self.assertTrue({"AC-1", "AC-2"} <= self.tags())
+
+    def test_a_commented_out_test_is_no_test(self):
+        js = ('// it("old", () => {\n//   expect(1).toBe(1);\n// });\n\n'
+              'it("adds", () => { // AC-1\n  expect(1 + 1).toBe(2);\n});\n')
+        self.assertEqual(self.change("tests/add.test.js", js), [])
+
+    def test_a_wrapped_decorator_still_marks_a_property_test(self):
+        py = ("from hypothesis import given, strategies as st\n\n\n@given(\n    st.integers(),\n    st.integers(),\n)\n"
+              "def test_add_commutes(a, b):  # PROP-1\n    assert a + b == b + a\n")
+        self.assertEqual(self.change("tests/test_add.py", py), [])
+        self.assertIn("PROP-1", self.tags(need=properties.PBT))
+
+    def test_each_hollow_test_is_its_own_finding(self):
+        java = ("class CalcTest {\n    @Property\n    void adds(@ForAll int a) {\n        calc(a);\n    }\n\n"
+                "    @Property\n    void subtracts(@ForAll int a) {\n        calc(-a);\n    }\n}\n")
+        self.assertEqual(self.change("src/test/java/CalcTest.java", java), ["no-assertion", "no-assertion"])
+
+    def test_a_skeleton_stays_unwritten_whatever_is_added_around_it(self):
+        rust = ("use proptest::prelude::*;\n\nproptest! {\n    #[test]\n    #[should_panic]\n"
+                "    fn prop_1_adds(a in 0..10i32) { // PROP-1\n        panic!(\"PROP-1 is not written yet\");\n    }\n}\n")
+        self.assertEqual(self.change("tests/props.rs", rust), ["skeleton"])
+        self.assertNotIn("PROP-1", self.tags(need=properties.PBT))
+
+    def test_trivially_true_properties_are_tautologies(self):
+        js = 'it("p", () => { // PROP-1\n  fc.assert(fc.property(fc.integer(), (value) => true));\n});\n'
+        self.assertEqual(self.change("tests/p.test.js", js), ["tautology"])
+
+    def test_a_go_property_that_returns_true_is_a_tautology(self):
+        go = ("package calc\n\nfunc TestP(t *testing.T) { // PROP-1\n"
+              "\tif err := quick.Check(func(v int) bool { return true }, nil); err != nil {\n\t\tt.Error(err)\n\t}\n}\n")
+        self.assertEqual(self.change("calc/p_test.go", go), ["tautology"])
+
+    def test_proptest_tuple_patterns_are_property_based(self):
+        rust = ("proptest! {\n    #[test]\n    fn adds((a, b) in (0..10i32, 0..10i32)) { // PROP-1\n"
+                "        prop_assert_eq!(a + b, b + a);\n    }\n}\n")
+        self.assertEqual(self.change("tests/props.rs", rust), [])
+        self.assertIn("PROP-1", self.tags(need=properties.PBT))
 
 
 class AcTraceTest(TestsCase):

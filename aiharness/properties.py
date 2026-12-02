@@ -25,7 +25,7 @@ PBT = re.compile(
     r"|\bfc\.(?:assert|property|asyncProperty)\s*\(|['\"]fast-check['\"]"               # JS/TS: fast-check
     r"|@Property\b|net\.jqwik|\bforAll\s*\(|\bcheckAll\s*\(|io\.kotest\.property"         # JVM: jqwik, Kotest
     r"|\brapid\.Check\s*\(|\bquick\.Check(?:Equal)?\s*\(|gopter"                         # Go
-    r"|\bproptest!|#\[quickcheck\]|\bquickcheck::"                                        # Rust
+    r"|\bproptest!|\bfn\s+\w+\s*\([^{;]*?\s+in\s|#\[quickcheck\]|\bquickcheck::"                # Rust
     r"|\bSwiftCheck\b|\bproperty\s*\(\s*\"|\bEris\\|\bFsCheck\b|\bProp\.forAll\b"          # Swift, PHP, .NET
     r"|\bScalaCheck\b|\bStreamData\b|\bExUnitProperties\b")                              # Scala, Elixir
 
@@ -82,6 +82,7 @@ def check(repo: Path, fid: str) -> tuple[bool, str]:
     from . import testaudit
     property_based = testaudit.tagged(repo, fid, IDS, need=PBT)
     any_test = testaudit.tagged(repo, fid, IDS)
+    named = testaudit.tagged(repo, fid, IDS, asserted=False)
     problems, formal = [], None
     for ident, statement in declared.items():
         if "(formal)" in statement.lower():
@@ -98,8 +99,11 @@ def check(repo: Path, fid: str) -> tuple[bool, str]:
         if ident in any_test:
             problems.append(f"{ident}: {', '.join(any_test[ident])} names it in a test that is not property-based "
                             "(generate inputs: Hypothesis, fast-check, jqwik, rapid, proptest…)")
+        elif ident in named:
+            problems.append(f"{ident}: its test in {', '.join(named[ident])} checks nothing yet: write the property")
         else:
-            problems.append(f"{ident}: no test the feature added or changed is tagged with it")
+            problems.append(f"{ident}: no test the feature added or changed is tagged with it "
+                            f"(ahk tests scaffold {fid} writes a failing skeleton)")
     if problems:
         return False, "; ".join(problems)
     return True, f"{len(declared)} propert{'y' if len(declared) == 1 else 'ies'} tested"

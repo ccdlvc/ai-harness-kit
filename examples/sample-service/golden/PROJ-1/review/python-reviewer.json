@@ -1,3 +1,4 @@
 {"verdict": "approve", "findings": [],
  "evidence": [{"file": "src/receipts/__init__.py", "line": 11, "quote": "return f\"Total: {receipt_total(prices)} {currency}\""},
-              {"file": "tests/test_receipts.py", "line": 11, "quote": "self.assertEqual(render_receipt([1000], \"EUR\"), \"Total: 1000 EUR\")"}]}
+              {"file": "tests/test_receipts.py", "line": 11, "quote": "self.assertEqual(render_receipt([1000], \"EUR\"), \"Total: 1000 EUR\")"},
+              {"file": "tests/test_proj_1_properties.py", "line": 25, "quote": "self.assertEqual(render_receipt(prices, currency).split(\" \")[-2:], [str(receipt_total(prices)), currency])"}]}

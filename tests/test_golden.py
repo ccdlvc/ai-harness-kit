@@ -19,8 +19,10 @@ class GoldenReplayTest(TempRepoCase):
         shutil.rmtree(self.repo)
         shutil.copytree(SAMPLE, self.repo, ignore=shutil.ignore_patterns("golden"))
         # the feature's own work: the base has a stub and no tests; the implementation step brings them back
-        self.code = {rel: (self.repo / rel).read_text() for rel in ("src/receipts/__init__.py", "tests/test_receipts.py")}
+        self.code = {rel: (self.repo / rel).read_text() for rel in
+                     ("src/receipts/__init__.py", "tests/test_receipts.py", "tests/test_proj_1_properties.py")}
         (self.repo / "tests" / "test_receipts.py").unlink()
+        (self.repo / "tests" / "test_proj_1_properties.py").unlink()
         (self.repo / "src" / "receipts" / "__init__.py").write_text(
             "def receipt_total(prices):\n    raise NotImplementedError\n\n\n"
             "def render_receipt(prices, currency='EUR'):\n    raise NotImplementedError\n")
@@ -46,8 +48,10 @@ class GoldenReplayTest(TempRepoCase):
     def test_full_feature(self):
         self.assertEqual(self.h("init", "--profile", "python", "--yes"), 0, self.last)
         with (self.repo / ".harness" / "harness.toml").open("a") as cfg:
+            # the shim stands in for Hypothesis, which the sample's property tests use (the kit installs nothing)
+            path = os.pathsep.join(["src", str(KIT / "tests" / "shims"), str(KIT / "tests")])
             cfg.write('\n[verify]\nsuites = ["unit"]\n[verify.commands]\n'
-                      'unit = "PYTHONPATH=src python3 -m unittest discover -s tests"\n')
+                      f'unit = "PYTHONPATH=\'{path}\' python3 -m unittest discover -s tests"\n')
         self.assertEqual(self.h("feature-init", "PROJ-1", "--title", "Receipt total",
                                 "--from", "biz-spec=specs/biz-spec.md", "--from", "epic=specs/epic.md",
                                 "--from", "story=specs/story.md"), 0, self.last)
@@ -61,6 +65,12 @@ class GoldenReplayTest(TempRepoCase):
             self.assertEqual(self.h("record", "--stage", sid, "--confirm"), 0, self.last)
         self.assertEqual(self.h("check", "--before", "implementation"), 0, self.last)
 
+        self.assertEqual(self.h("tests", "scaffold"), 0, self.last)            # skeletons for PROP-1 and PROP-2
+        self.assertIn("tests/test_proj_1_properties.py", self.last)
+        self.assertIn('raise NotImplementedError("PROP-2 is not written yet")',
+                      (self.repo / "tests" / "test_proj_1_properties.py").read_text())
+        self.assertEqual(self.h("tests", "properties"), 1)                    # a skeleton proves nothing
+        self.assertIn("checks nothing yet", self.last)
         for rel, text in self.code.items():                                   # RED → GREEN, done by the engineer
             (self.repo / rel).write_text(text)
         shutil.copyfile(GOLDEN / "implementation.md", fdir / "implementation.md")
@@ -68,6 +78,7 @@ class GoldenReplayTest(TempRepoCase):
         self.assertEqual(self.h("tests", "prove"), 0, self.last)               # the harness proves it
         self.assertIn("red without the change: fail", self.last)
         self.assertEqual(self.h("tests", "audit"), 0, self.last)
+        self.assertEqual(self.h("tests", "properties"), 0, self.last)          # each PROP has a property test
         self.assertEqual(self.h("record", "--stage", "implementation"), 0, self.last)
 
         shutil.copytree(GOLDEN / "review", fdir / "review")

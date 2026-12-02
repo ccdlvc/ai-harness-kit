@@ -11,7 +11,7 @@ import tomllib
 from pathlib import Path
 
 from . import (changes, claims, config, context, doctor, egress, evals, experience, feature, feedback, hooks,
-               init, inplace, install, mutation, properties, redgreen, testaudit,
+               init, inplace, install, mutation, properties, redgreen, scaffold, testaudit,
                components, guardrails, intake, mcp_server, monitor, notify, plan, replay, review, skills, stack,
                update, verify)
 from . import judge as judge_mod
@@ -356,9 +356,11 @@ def build_parser() -> argparse.ArgumentParser:
                    help="replay/retrieval: save this run as the baseline later runs compare with")
     s = sub.add_parser("claims"); s.add_argument("id", nargs="?")
     s = sub.add_parser("tests")
-    s.add_argument("action", choices=["audit", "prove", "mutate", "properties", "check"])
+    s.add_argument("action", choices=["audit", "prove", "mutate", "properties", "scaffold", "check"])
     s.add_argument("id", nargs="?"); s.add_argument("--accept", action="append", default=[])
     s.add_argument("--reason", default="")
+    s.add_argument("--lang", choices=list(scaffold.LANGS), help="scaffold: the test language (default: guessed)")
+    s.add_argument("--dry-run", action="store_true", help="scaffold: print the skeletons, write nothing")
     s = sub.add_parser("skills")
     s.add_argument("action", choices=["search", "add", "adopt", "status", "verify", "update", "retire"])
     s.add_argument("arg", nargs="?", help="search: query · add: <source>/<skill> · adopt/update/retire: <skill>")
@@ -423,6 +425,8 @@ def cmd_tests(a, repo) -> int:
         ok, why = mutation.verdict(repo, fid)
         print(("met: " if ok else "not met: ") + why)
         return 0 if ok else 1
+    if a.action == "scaffold":
+        return _tests_scaffold(repo, fid, a.lang, a.dry_run)
     if a.action == "properties":
         ok, why = properties.check(repo, fid)
         for ident, statement in properties.definitions(repo, fid).items():
@@ -430,6 +434,26 @@ def cmd_tests(a, repo) -> int:
         print(("tested: " if ok else "not tested: ") + why)
         return 0 if ok else 1
     return _tests_check(repo, fid)
+
+
+def _tests_scaffold(repo, fid, lang, dry_run) -> int:
+    result = scaffold.scaffold(repo, fid, lang, dry_run)
+    for ident, why in result["skipped"].items():
+        print(f"  skipped {ident}: {why}")
+    if not result["ids"]:
+        print("nothing to scaffold: " + (f"every declared property is formal or named by a test (whether those "
+                                          f"tests are written and property-based: ahk tests properties {fid})"
+                                          if result["skipped"] else
+                                          "no property declared (- PROP-n: … or - INV-n: … in a feature artifact)"))
+        return 0
+    if dry_run:
+        print(f"--- {result['path']} (not written)\n{result['text']}")
+    else:
+        print(f"wrote {result['path']} ({result['library']}): {', '.join(result['ids'])}")
+    for note in result["notes"]:
+        print(f"note: {note}")
+    print(f"each skeleton fails until it is written: write the properties, then ahk tests check {fid}")
+    return 0
 
 
 def _tests_check(repo, fid) -> int:

@@ -1,3 +1,4 @@
 {"verdict": "approve", "findings": [],
  "evidence": [{"file": "src/receipts/__init__.py", "line": 6, "quote": "return sum(prices)"},
-              {"file": "tests/test_receipts.py", "line": 8, "quote": "self.assertEqual(receipt_total([250, 750]), 1000)"}]}
+              {"file": "tests/test_receipts.py", "line": 8, "quote": "self.assertEqual(receipt_total([250, 750]), 1000)"},
+              {"file": "tests/test_proj_1_properties.py", "line": 21, "quote": "self.assertEqual(receipt_total(first + second), receipt_total(first) + receipt_total(second))"}]}

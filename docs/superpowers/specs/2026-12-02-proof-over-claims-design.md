@@ -96,6 +96,16 @@ Each finding id is `rule@file#<hash of the line>` (stable when lines move). A pe
 runs the audit and passes when every finding is accepted. `tests_added_for_each_ac` now needs each AC id in
 a test file the feature changed.
 
+Tests, assertions, skips and tautologies are read without line comments (`//`, `#`), and Python
+assertions also without strings and docstrings: a commented-out assertion checks nothing, commenting one out
+is `assertions-removed`, and a commented-out test is no test. Block comments and other languages' strings
+are left as they are — text blocks, raw strings and regex literals would fool a small lexer into swallowing
+the rest of a file — so an assertion hidden there still counts, as it did before. Black-wrapped decorators
+(`@given(` … `)`) belong to the test below them. Each test without an assertion is its own finding.
+A trivially true property (`fc.property(…, (x) => true)`, `quick.Check(func(…) bool { return true }, …)`) is
+a `tautology`; a skeleton left by `ahk tests scaffold` (`PROP-n is not written yet`) is a `skeleton` finding
+and tags nothing, whatever is added around it.
+
 ### E5. Mutation testing (`ahk tests mutate [ID]`, check `mutation_score_met`)
 
 - Mutants come only from the lines the feature added or changed in production files: relational
@@ -125,6 +135,17 @@ a test file the feature changed.
   verify suite named `formal` (TLA+, Dafny, Kani, CBMC, an SMT script — whatever the stack configures) in a
   signed verification run.
 - `[tests] require_properties = true` makes declaring at least one mandatory.
+- `ahk tests scaffold [ID] [--lang python|ts|js|java|kotlin|go|rust] [--dry-run]` writes one file of
+  skeletons for the declared properties that no changed test names yet (formal ones excluded), in the
+  stack's library — Hypothesis, fast-check (vitest or jest), jqwik (Java and Kotlin), testing/quick,
+  proptest. The language comes from the feature's changed code, else `[stack] languages`; the file goes to
+  the module of the changed code (the nearest folder with the stack's build manifest; Java and Kotlin in the
+  code's package, Go in its folder and package, test names carrying the feature id). Generators are
+  guessed from the statement (a list, a text, a number) with a hint for its kind (round trip, idempotence,
+  conservation…). Each skeleton fails when run (`raise NotImplementedError`, `throw`, `TODO()`, `panic`) and
+  holds no assertion, so `properties_tested`, `tests_honest` and the red/green proof all refuse it until the
+  property is written. A re-run adds only new ids, in a numbered file. The sample service's golden replay
+  goes scaffold → `ahk tests properties` fails → properties written → every proof passes.
 
 ### E7. One command, prompts and stages
 
