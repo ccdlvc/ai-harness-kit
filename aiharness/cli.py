@@ -381,6 +381,9 @@ def _need(value, usage: str):
 
 
 def cmd_skills(a, repo) -> int:
+    if in_eval() and ((a.action == "search" and not a.offline) or (a.action == "verify" and a.upstream)):
+        print("error: inside an eval replay `ahk skills` reads only what is cached: use --offline / no --upstream")
+        return 1
     if a.action == "search":
         found = skills.search(repo, _need(a.arg, "ahk skills search <query> [--source S] [--offline]"), a.source,
                               a.offline)
@@ -393,8 +396,8 @@ def cmd_skills(a, repo) -> int:
             print("no matching skills")
     elif a.action == "add":
         p = skills.add(repo, _need(a.arg, "ahk skills add <source>/<skill> [--layer L]"), a.layer, a.offline)
-        print(f"proposed {p['source']}/{p['name']} @ {p['commit'][:12]} ({p['license']}) in "
-              f".harness/proposals/skills/{p['name']}/")
+        print(f"proposed {p['source']}/{p['path']} as {p['name']} @ {p['commit'][:12]} ({p['license']}); "
+              f"files to read: {skills._proposals(repo) / p['name']}")
         for f in p["findings"]:
             print(f"  [{f['level']}] {f['id']}: {f['why']}" + (f" — {f['excerpt']}" if f.get("excerpt") else ""))
         fatal = any(f["level"] == "fatal" for f in p["findings"])
@@ -415,9 +418,11 @@ def cmd_skills(a, repo) -> int:
     elif a.action == "update":
         staged = skills.update(repo, a.arg)
         for p in staged:
-            print(f"staged {p['source']}/{p['name']} @ {p['commit'][:12]}: {len(p['findings'])} finding(s); "
+            print(f"{p['name']}: {p['error']}" if "error" in p else
+                  f"staged {p['source']}/{p['name']} @ {p['commit'][:12]}: {len(p['findings'])} finding(s); "
                   f"ahk skills adopt {p['name']} to take it")
         print("" if staged else "no adopted skill changed upstream")
+        return 1 if any("error" in p for p in staged) else 0
     elif a.action == "retire":
         skills.retire(repo, _need(a.arg, "ahk skills retire <skill> --reason …"), a.reason)
         print("retired; run: ahk render")

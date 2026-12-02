@@ -33,12 +33,15 @@ root.
 
 - `ahk skills search <query> [--source S] [--offline]` — refresh the sources (unless offline) and list the
   best matches by stemmed similarity of name and description, with source, license and whether adopted.
-- `ahk skills add <source>/<skill> [--layer L]…` — copy the skill as of the source's current commit into
-  `.harness/proposals/skills/<skill>/` (gitignored), scan it, write `proposal.json` (source, repo, commit,
-  path, license, digest, findings, layers) and print the findings.
-- `ahk skills adopt <skill> [--accept ID]…` — the gate. Refused when a finding is fatal, or when a
-  blocking finding is not accepted by its id or its rule name, or when the proposal changed since it was
-  scanned. Otherwise the skill moves to `.harness/skills/<skill>/` (committed), an entry is added to
+- `ahk skills add <source>/<skill> [--layer L]…` — copy the skill as of the source's current commit into the
+  user's own `~/.ai-harness/proposals/skills/<repo>/<skill>/` (outside the repository, so a cloned
+  repository cannot ship a proposal), scan it, write `<skill>.json` (source, repo, commit, path, license,
+  digest, findings, layers) and print the findings with the folder to read. Two skills of one source with
+  the same name are ambiguous: add one by its path (`<source>/<path>`).
+- `ahk skills adopt <skill> [--accept ID]…` — the gate. The proposal file is only a pointer: the folder is
+  scanned again with today's rules and trusted settings. Refused when a finding is fatal, or when a
+  blocking finding is not accepted by its id or its rule name, or when the folder changed since it was
+  first scanned, or for a name that is not a plain skill name. Otherwise the skill moves to `.harness/skills/<skill>/` (committed), an entry is added to
   `.harness/skills.lock`, and the decision goes to the ledger (kind `decision`, with the accepted
   findings).
 - `ahk skills status` — adopted skills (source, commit, layers, whether intact) and the profile's
@@ -74,17 +77,27 @@ Every file of the skill, each finding with an id `rule@file:line` (or `rule@file
 | block | `license` | no license found, or one outside `[skills] licenses` |
 
 A blocking finding is accepted with `--accept <id>` or `--accept <rule>` (all of that rule), and the
-acceptance is recorded. Fatal findings cannot be accepted.
+acceptance is recorded. Fatal findings cannot be accepted. Every match is reported (no cap) and each
+excerpt shows the match itself, escaped. Rules are case-insensitive and cover common evasions (process and
+command substitution, interpreters by path or through `sudo`/`env`, line continuations, download then
+run); executables are also recognised by their shebang, images by their magic bytes; HTML comments and
+invisible characters are flagged (emoji sequences are not). The whole `[skills]` table is trusted-only, so
+a project cannot loosen limits or the license list.
 
 ### Wiring
 
 - `ahk render` copies each adopted, intact skill to `.claude/skills/<skill>/` (Claude Code project skills)
-  with a `.ahk-managed` marker, and removes managed copies that are no longer adopted. A skill whose
-  content no longer matches its lock digest is not copied; render says so.
+  with a `.ahk-managed` marker, and removes managed copies that are no longer adopted. It scans each skill
+  again: one whose content no longer matches its lock digest, or with a fatal finding or a finding the lock
+  does not record as accepted, is not copied; render says so. It never writes through a symlinked
+  `.claude`, `.claude/skills` or skill folder. Lock values (name, commit, path, digest) are validated before
+  any of them reaches git or the filesystem; git runs without the caller's `GIT_*` environment, prompts,
+  hooks or LFS downloads, over https or local paths only.
 - Layer agents: "Skills in this repository: …" lists the adopted skills mapped to that layer (`--layer`;
   none = every layer). The profile's suggestions stay, phrased "worth loading if installed", because the
   generated agent files are committed and must not depend on what one developer has installed.
-- Inside an eval replay (`AHK_EVAL`) every `skills` action except `search` and `status` is refused.
+- Inside an eval replay (`AHK_EVAL`) only cached reads are allowed: `search --offline`, `status`,
+  `verify` without `--upstream`.
 - Measuring a skill before keeping it: `ahk eval replay --baseline`, adopt, `ahk eval replay`.
 
 ### Lock entry (`.harness/skills.lock`, TOML)

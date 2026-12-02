@@ -65,7 +65,7 @@ TRUSTED_ONLY = [("judge", "kev", "url"), ("judge", "carry_min_similarity"), ("ju
                 ("judge", "kev", "provider"), ("judge", "llm", "provider"), ("knowledge", "classification"),
                 ("stack_radar",), ("review", "stack_reviewers"), ("knowledge", "wiki"), ("observability",),
                 ("judge", "backend"), ("knowledge", "publish"), ("intake",), ("notify",), ("egress",),
-                ("model_provider",), ("protected",), ("gate_actions",), ("compliance",), ("skills", "sources")]
+                ("model_provider",), ("protected",), ("gate_actions",), ("compliance",), ("skills",)]
 
 
 def _get(d: dict, path: tuple) -> object:
