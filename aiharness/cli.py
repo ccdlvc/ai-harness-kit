@@ -693,8 +693,11 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     try:
         repo = _repo()
-        for message in inplace.recover(repo):  # an `ahk tests` run that was killed leaves files swapped
-            print(f"ahk: {message}", file=sys.stderr)
+        try:
+            for message in inplace.recover(repo):  # an `ahk tests` run that was killed leaves files swapped
+                print(f"ahk: {message}", file=sys.stderr)
+        except (inplace.SwapError, OSError) as exc:  # other commands go on; `ahk tests` refuses until it is fixed
+            print(f"ahk: warning: {exc}", file=sys.stderr)
         return dispatch(a, repo)
     except KNOWN_ERRORS as exc:
         print(f"error: {exc}")

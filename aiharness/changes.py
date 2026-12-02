@@ -33,7 +33,9 @@ def _ours(path: str) -> bool:
 
 def changed(repo: Path, since: str) -> list[tuple[str, str]]:
     """(status A/M/D, path) for every file changed since `since`, untracked files as A."""
-    out = git(repo, "diff", "--name-status", "--no-renames", "-z", since) or ""
+    out = git(repo, "diff", "--name-status", "--no-renames", "-z", since)
+    if out is None:  # a base git cannot diff against (garbage-collected, shallow clone): fail closed
+        raise feature.FeatureError(f"cannot diff against the feature's base {since[:12]}: fetch it, or start again")
     fields = [f for f in out.split("\0") if f]
     found = {path: status[0] for status, path in zip(fields[::2], fields[1::2])}
     untracked = git(repo, "ls-files", "--others", "--exclude-standard", "-z", *CODE_PATHS) or ""
@@ -79,24 +81,40 @@ def suites(cfg: dict) -> list[dict]:
     from .verify import expand
     every = [s for s in expand(cfg) if s.get("command")]
     wanted = [str(s) for s in (cfg.get("tests") or {}).get("suites", [])]
-    chosen = [s for s in every if s["name"] in wanted or s["name"].split(":")[0] in wanted] if wanted else every[:1]
-    return chosen
+    if wanted:
+        return [s for s in every if s["name"] in wanted or s["name"].split(":")[0] in wanted]
+    testing = [s for s in every if re.search(r"unit|test", s["name"].split(":")[0], re.I)]
+    return (testing or every)[:1]  # a suite that runs tests, not lint or a type check
 
 
-def run_suites(repo: Path, cfg: dict, chosen: list[dict], logdir: Path, timeout: float | None = None) -> tuple[str, float]:
-    """Run the suites in the working tree: ("pass" | "fail" | "blocked", seconds). The first failure decides."""
+def run_suites(repo: Path, cfg: dict, chosen: list[dict], logdir: Path,
+               timeout: float | None = None) -> tuple[str, float, str]:
+    """Run the suites in the working tree: ("pass" | "fail" | "blocked", seconds, the deciding output's tail).
+    The first failure decides."""
     import os
     from .verify import _classify, _execute
     vcfg = cfg.get("verify", {})
     logdir.mkdir(parents=True, exist_ok=True)
-    started, outcome = time.monotonic(), "pass"
+    started, outcome, last = time.monotonic(), "pass", ""
     for suite in chosen:
         limit = int(timeout or vcfg.get("timeout_seconds", 3600))
         tail, rc = _execute(suite["command"], repo, {**os.environ, **suite["env"]}, limit,
                             logdir / f"{suite['name'].replace(':', '_')}.log")
-        verdict = _classify(rc, tail, vcfg)
+        verdict, last = _classify(rc, tail, vcfg), tail
         if verdict != "pass":
             outcome = verdict
             break
-    return outcome, round(time.monotonic() - started, 1)
+    return outcome, round(time.monotonic() - started, 1), last
+
+
+def regular(repo: Path, path: str) -> bool:
+    """A plain file of the working tree: not a symlink, not a submodule or other folder."""
+    target = repo / path
+    return target.is_file() and not target.is_symlink()
+
+
+def mode_at(repo: Path, rev: str, path: str) -> int | None:
+    """The file mode git records at `rev` (0o755 for executables), so a file restored from it runs as before."""
+    entry = git(repo, "ls-tree", rev, "--", path) or ""
+    return 0o755 if entry.startswith("100755") else (0o644 if entry.startswith("100644") else None)
 

@@ -138,8 +138,21 @@ def _on_sigterm(signum, frame):
     raise Interrupted()
 
 
+def latest_signed(repo: Path, fid: str | None) -> dict | None:
+    """The newest verification result this harness signed for this feature and repository (None if none)."""
+    base = (feature.feature_dir(repo, fid) if fid else repo / ".harness") / "verify"
+    for path in reversed(runs(base)):
+        data = read_json(path, None)
+        if evidence.bound(data, repo, fid):
+            return data
+    return None
+
+
 def run(repo: Path, fid: str | None = None, only: list[str] | None = None, timeout: int = 3600,
         on_start=None) -> dict:
+    from . import inplace
+    if inplace.busy(repo):  # files are swapped for a proof or a mutant: a run now would test the wrong code
+        raise inplace.SwapError("an `ahk tests` run is changing files in this repository; verify after it ends")
     cfg = config.load(repo)
     vcfg = cfg.get("verify", {})
     base = (feature.feature_dir(repo, fid) if fid else repo / ".harness") / "verify"
@@ -184,7 +197,8 @@ def run(repo: Path, fid: str | None = None, only: list[str] | None = None, timeo
               "dirty": bool(git(repo, "status", "--porcelain")), "profile": cfg.get("profile"),
               "partial": bool(only) or interrupted, "interrupted": interrupted,
               "worktree": worktree_digest(repo)}
-    write_json(rundir / "result.json", evidence.sign(result))  # signed: an edited result proves nothing
+    result.update(feature=fid, repo=evidence.repo_id(repo))
+    write_json(rundir / "result.json", evidence.sign(result))  # signed and bound: edited or copied proves nothing
     events.emit(repo, f"verify_{outcome if outcome != 'fail' else 'failed'}", feature=fid,
                 suites=[r["name"] for r in results if r["outcome"] != "pass"])
     # blocked runs say nothing about the code, so compare with the last decisive run

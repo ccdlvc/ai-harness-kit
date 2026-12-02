@@ -143,6 +143,42 @@ a test file the feature changed.
   mutation settings, `require_properties = false`. Project-configurable (harness.toml is protected from
   agent edits).
 
+## Hardening after review
+
+Two independent reviews looked for ways an agent could still pass a gate without proof, and for ways the
+in-place swaps could lose a user's work. What changed:
+
+- **A person's decisions stay a person's.** Accepting audit findings or mutants, deciding a review,
+  confirming a judge's doubt, adopting a skill, labelling an outcome, adopting or retiring a guardrail: when an
+  agent runs these, the Bash gate always asks the user (`always = "ask"`, never the judge). So do Python calls
+  into `aiharness` and shell writes into `.harness/`. A user decision is signed (`ahk review decide`); a
+  hand-written `"decided_by": "user"` counts for nothing.
+- **Bound evidence.** Records name the feature and the repository; a record copied from another feature does
+  not count. The feature's base is pinned in a signed record at `feature-init`; editing `state.json` cannot
+  move it. Verification results are bound the same way, and every reader uses the signed result.
+- **Content, not commits.** The working-tree digest is the git tree of the working tree built through a
+  throwaway index: committing the same content keeps evidence current; untracked files (any size), repos
+  without commits and submodules count; harness policy and invariants count; tool output (coverage, JUnit
+  reports, Hypothesis data, caches) does not.
+- **Tighter claims.** Approval quotes must cover lines the feature changed, and an approval is tied to the
+  code it was written for (writing the verdict again re-approves). `(new)` and `(external)` cover only the
+  path right before them, and a `(new)` path must not exist at the base; folder/file paths in prose are
+  checked too.
+- **Tags in real tests.** An AC or PROP id counts only in or just above a test whose own code the feature
+  changed and that asserts something; a PROP's test must itself be property-based. A formal property needs a
+  specification that names it and a formal suite command that does something.
+- **Honest mutation scores.** Mutants that do not build are left out of the score; mutants the environment
+  blocked leave the gate undecided; changed code with nothing to mutate needs a person's acceptance; the sample
+  is seeded with the code's digest; Python returns are mutated too; declarations and string concatenation are
+  not mutated; the default suite is one that runs tests.
+- **Swaps that cannot lose work.** One lock covers a whole proof or mutation run and `ahk verify` refuses to
+  run during it; journal and backups are fsynced first; a journal that cannot be trusted stops every later
+  swap; restores are atomic with SIGINT/SIGTERM held back; a file whose backup is missing is never deleted;
+  file modes from the base are restored; folders a swap made are removed; symlinks and submodules are left
+  out with a note; conflict copies are `<file>.ahk-orig-<time>` and ignored by git.
+- **Red's cause is recorded.** A red that comes only from build or import errors still counts (that is TDD's
+  first red), says so, and leaves mutation testing to judge the tests.
+
 ## Out of scope
 
 Signing against a determined local attacker (needs an external service), per-test red/green isolation

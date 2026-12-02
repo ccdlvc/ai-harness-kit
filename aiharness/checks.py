@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 from typing import Callable
 
-AC_DEF = re.compile(r"^\s*(?:[-*]\s*)?\**(AC-\d+)\**\s*[:\-—]", re.M)
+AC_DEF = re.compile(r"^\s*(?:[-*]\s*)?\**(AC-\d+)\**\s*[:：\-—]", re.M)
 AC_REF = re.compile(r"\bAC-\d+\b")
 FAIL_MARK = re.compile(r"FAIL|FAILED|failed|AssertionError|Error:|BUILD FAILED|\bE\s+assert", re.M)
 TEST_DIRS = ("src/test", "tests", "test", "spec", "__tests__", "src/it")
@@ -124,11 +124,12 @@ def _verification_passed(ctx: dict) -> tuple[bool, str]:
         return False, "no verification run; use: ahk verify <id>"
     from . import evidence
     result = json.loads(found[-1].read_text())
-    if not evidence.valid(result):
-        return False, "latest verification is not signed by this harness (edited or written by hand); run: ahk verify <id>"
+    if not evidence.bound(result, Path(ctx["repo"]), Path(ctx["feature_dir"]).name):
+        return False, ("latest verification is not signed by this harness for this feature (edited, copied or "
+                       "written by hand); run: ahk verify <id>")
     if result.get("partial"):
         return False, "latest verification ran only some suites; run the full gate: ahk verify <id>"
-    if result.get("worktree") and result["worktree"] != worktree_digest(Path(ctx["repo"])):
+    if result.get("worktree") != worktree_digest(Path(ctx["repo"])):
         return False, "code changed since the latest verification; run it again"
     return result.get("outcome") == "pass", f"latest verification: {result.get('outcome')}"
 
@@ -148,15 +149,26 @@ def _harvest_done(ctx: dict) -> tuple[bool, str]:
     return (not open_items, f"{len(open_items)} harvest items still open" if open_items else "harvest complete")
 
 
+def _fail_closed(check: Callable[[dict], tuple[bool, str]]) -> Callable[[dict], tuple[bool, str]]:
+    """A proof that cannot be computed (the feature's base is unknown) fails with the reason, not a traceback."""
+    def run(ctx: dict) -> tuple[bool, str]:
+        from .feature import FeatureError
+        try:
+            return check(ctx)
+        except FeatureError as exc:
+            return False, str(exc)
+    return run
+
+
 REGISTRY: dict[str, Callable[[dict], tuple[bool, str]]] = {
     "ac_ids_unique": _ac_ids_unique,
     "every_ac_has_example": _every_ac_has_example,
     "red_before_green": _red_before_green,      # superseded by red_green_proven (agent-written logs prove nothing)
-    "red_green_proven": _red_green_proven,
-    "tests_honest": _tests_honest,
-    "mutation_score_met": _mutation_score_met,
-    "properties_tested": _properties_tested,
-    "tests_added_for_each_ac": _tests_added_for_each_ac,
+    "red_green_proven": _fail_closed(_red_green_proven),
+    "tests_honest": _fail_closed(_tests_honest),
+    "mutation_score_met": _fail_closed(_mutation_score_met),
+    "properties_tested": _fail_closed(_properties_tested),
+    "tests_added_for_each_ac": _fail_closed(_tests_added_for_each_ac),
     "all_active_reviewers_approve": _all_active_reviewers_approve,
     "verification_passed": _verification_passed,
     "citations_resolve": _citations_resolve,

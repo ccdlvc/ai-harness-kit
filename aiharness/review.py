@@ -14,7 +14,7 @@ from . import config, events, experience, feature, feedback
 from .judge import ledger
 from .knowledge import scopes
 from .knowledge.redact import sensitive_fields
-from .util import SAFE_ID, git, git_out, glob_match, now_iso, read_json, safe_id, write_json
+from .util import SAFE_ID, git, git_out, glob_match, now_iso, read_json, safe_id, worktree_digest, write_json
 
 SERIOUS = ("blocker", "major")
 UNTRACKED_MAX = 200_000    # bytes read from each new file when looking for sensitive fields
@@ -30,8 +30,11 @@ def _ancestor(repo: Path, commit: str) -> bool:
 
 
 def _base(repo: Path, state: dict) -> str | None:
-    """The commit the feature started from; None when it cannot be trusted (the review then fails closed)."""
-    base = state.get("base")
+    """The commit the feature started from; None when it cannot be trusted (the review then fails closed).
+    The signed record made at feature start wins over state.json, which a process could edit."""
+    from . import evidence
+    pinned = evidence.pinned_base(repo, state.get("id", "")) if state.get("id") else None
+    base = pinned or state.get("base")
     if isinstance(base, str) and re.fullmatch(r"[0-9a-f]{7,40}", base) and _ancestor(repo, base):
         return base
     head = git(repo, "rev-parse", "HEAD")
@@ -177,9 +180,16 @@ def sync(repo: Path, fid: str) -> None:
         data = read_json(vfile)
         snaps = _snapshots(fdir, vfile.stem)
         last = read_json(snaps[-1]) if snaps else None
-        if not isinstance(data, dict) or (isinstance(last, dict) and _key(data) == _key(last)):
+        if not isinstance(data, dict):
             continue
-        snap = _snapshot(fdir, vfile.stem, data)
+        if isinstance(last, dict) and _key(data) == _key(last):
+            # the same approval written again after the code changed: the reviewer looked again
+            again = data.get("verdict") == "approve" and vfile.stat().st_mtime > snaps[-1].stat().st_mtime \
+                and last.get("_digest") != worktree_digest(repo)
+            if again:
+                _snapshot(fdir, vfile.stem, {**data, "_digest": worktree_digest(repo)})
+            continue
+        snap = _snapshot(fdir, vfile.stem, {**data, "_digest": worktree_digest(repo)})
         if data.get("verdict") == "changes_requested":
             rounds = _rounds(fdir, vfile.stem)
             events.emit(repo, "review_changes_requested", feature=fid, role=vfile.stem, round=rounds)
@@ -204,8 +214,11 @@ def decide(repo: Path, fid: str, role: str, choice: str, reason: str) -> None:
         raise ValueError(f"no verdict from {role} in {vfile.parent}")
     if current.get("verdict") != "changes_requested":
         raise ValueError(f"nothing to decide: {role} says {current.get('verdict')!r}")
-    if choice == "accept":
-        write_json(vfile, {**current, "verdict": "approve", "decided_by": "user", "reason": reason, "decided_at": now_iso()})
+    if choice == "accept":  # signed and bound: a hand-written "decided_by": "user" proves nothing
+        from . import evidence
+        write_json(vfile, evidence.sign({**{k: v for k, v in current.items() if k != "mac"}, "verdict": "approve",
+                                         "decided_by": "user", "feature": fid, "role": role,
+                                         "repo": evidence.repo_id(repo), "reason": reason, "decided_at": now_iso()}))
     ledger.record(repo, feature=fid, stage="review", kind="decision", task=f"review escalation: {role}",
                   candidates=["accept", "rework"], human={"choice": choice, "override": choice == "accept", "reason": reason})
     for q in feature.load(repo, fid).get("questions", []):

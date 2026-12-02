@@ -25,7 +25,7 @@ class MutantsTest(unittest.TestCase):
 
     def test_strings_comments_and_docstrings_are_left_alone(self):
         text = 'def f(x):\n    """the total is a + b\n    and c == d"""\n    s = "a + b"  # x + y\n    return x\n'
-        self.assertEqual(self.mutate("m.py", text), [])
+        self.assertEqual(self.mutate("m.py", text), [(5, "return x", "return None")])   # only the code
 
     def test_c_like_code_skips_generics_arrows_and_shifts(self):
         text = "List<String> names = list;\nconst f = (a) => a;\nx -> y;\nint z = a >> 2;\n/* a == b */\n"
@@ -62,7 +62,7 @@ class MutationRunTest(MutationRunCase):
     def test_weak_tests_let_mutants_survive_and_fail_the_gate(self):
         self.write("tests/test_calc.py", WEAK)
         result = mutation.run(self.repo, "F1")
-        self.assertEqual(result["killed"], 0)
+        self.assertEqual(result["killed"], 1)                                    # only `return None` on line 3
         self.assertEqual((self.repo / "calc.py").read_text(), IMPL)              # every mutant undone
         ok, why = checks.run("mutation_score_met", self.ctx())
         self.assertFalse(ok)
@@ -70,7 +70,7 @@ class MutationRunTest(MutationRunCase):
 
     def test_strong_tests_kill_them_all(self):
         self.write("tests/test_calc.py", STRONG)
-        self.assertEqual(mutation.run(self.repo, "F1")["killed"], 4)
+        self.assertEqual(mutation.run(self.repo, "F1")["killed"], 6)
         ok, why = checks.run("mutation_score_met", self.ctx())
         self.assertTrue(ok, why)
         self.write("calc.py", IMPL + "\n")
@@ -104,13 +104,14 @@ class MutationRunTest(MutationRunCase):
         hung = [m for m in result["results"] if m["after"] == "-"]
         self.assertTrue(hung and all(m["status"] == "killed" for m in hung))
 
-    def test_nothing_to_mutate_passes_with_a_note(self):
-        self.write("calc.py", "def add(a, b):\n    return sum([a, b])\n")
-        self.write("tests/test_calc.py", STRONG.replace("from calc import add", "from calc import add  # noqa"))
+    def test_a_tests_only_change_has_nothing_to_mutate(self):
+        self.write("calc.py", "def add(a, b):\n    raise NotImplementedError\n")       # back to the base
+        self.write("tests/test_more.py", "import unittest\n\nclass M(unittest.TestCase):\n"
+                                         "    def test_m(self):\n        self.assertEqual(3 - 1, 2)\n")
         mutation.run(self.repo, "F1")
         ok, why = checks.run("mutation_score_met", self.ctx())
         self.assertTrue(ok, why)
-        self.assertIn("nothing", why)
+        self.assertIn("no production code", why)
 
     def test_a_native_tool_can_score_instead(self):
         self.write("tests/test_calc.py", STRONG)

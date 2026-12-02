@@ -296,9 +296,10 @@ def _history(repo: Path) -> list[dict]:
     paths = list((repo / ".harness" / "verify").glob("*/result.json"))
     paths += list((repo / ".harness" / "features").glob("*/verify/*/result.json"))
     runs = []
+    from . import evidence
     for path in paths:
         data = read_json(path)
-        if isinstance(data, dict):
+        if evidence.valid(data):  # only runs this harness signed feed retirement and statistics
             runs.append((str(data.get("started") or ""), str(path), data.get("suites", [])))
     out = []
     for _, _, suites in sorted(runs):  # chronological: the last entry is the latest run

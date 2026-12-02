@@ -55,7 +55,8 @@ class InplaceTest(TestsCase):
         with inplace.swapped(self.repo, {"calc.py": b"swapped"}):
             (self.repo / "calc.py").write_text("someone else's edit")
         self.assertEqual((self.repo / "calc.py").read_text(), "someone else's edit")
-        self.assertEqual((self.repo / "calc.py.ahk-orig").read_text(), STUB)
+        [kept] = list(self.repo.glob("calc.py.ahk-orig-*"))
+        self.assertEqual(kept.read_text(), STUB)
 
     def test_an_interrupted_swap_is_restored_by_the_next_command(self):
         state = self.repo / ".harness" / "tmp" / "inplace"

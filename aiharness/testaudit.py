@@ -17,10 +17,10 @@ from .util import git, sha256_text
 P = re.compile
 RULES = {
     "py": {"test": P(r"^[ \t]*(?:async[ \t]+)?def[ \t]+test\w*[ \t]*\(", re.M),
-           "assert": P(r"\bassert\b|self\.assert\w+\s*\(|\bpytest\.raises\b|\.assert_\w+\s*\(|self\.fail\s*\("
-                       r"|\bassert_\w+\s*\("),
-           "skip": P(r"@pytest\.mark\.(?:skip|skipif|xfail)\b|@unittest\.(?:skip|skipIf|skipUnless|expectedFailure)\b"
-                     r"|\bpytest\.skip\s*\(|self\.skipTest\s*\("),
+           "assert": P(r"\bassert\b|self\.assert\w+\s*\(|\bpytest\.(?:raises|fail|warns|approx)\b|\.assert_\w+\s*\("
+                       r"|self\.fail\s*\(|\b(?:assert|check|verify|expect)_\w*\s*\("),
+           "skip": P(r"\bpytest\.mark\.(?:skip|skipif|xfail)\b|@unittest\.(?:skip|skipIf|skipUnless|expectedFailure)\b"
+                     r"|@skip(?:If|Unless)?\b|\bpytest\.skip\s*\(|self\.skipTest\s*\("),
            "tautology": [P(r"\bassert\s+(?:True|1)\s*(?:#|$)"), P(r"assertTrue\(\s*True\s*\)"),
                          P(r"\bassert\s+([\w.]+)\s*==\s*\1\s*(?:#|$)"), P(r"assert(?:Equal|Equals)\(\s*([\w.]+)\s*,\s*\1\s*\)")]},
     "js": {"test": P(r"\b(?:it|test)(?:\.each\([^)]*\))?\s*\(", re.M),
@@ -98,28 +98,64 @@ def _diff_lines(repo: Path, since: str, path: str) -> tuple[list[str], list[str]
     return removed, added
 
 
-def _hollow_python(text: str) -> list[tuple[int, str]]:
-    """Python test functions whose body holds no assertion."""
-    lines, found = text.split("\n"), []
-    for i, line in enumerate(lines):
-        match = re.match(r"^(\s*)(?:async\s+)?def\s+(test\w*)\s*\(", line)
-        if not match:
-            continue
-        indent, body = len(match.group(1)), []
-        for later in lines[i + 1:]:
-            if later.strip() and len(later) - len(later.lstrip()) <= indent and not later.lstrip().startswith(")"):
-                break
-            body.append(later)
-        if not RULES["py"]["assert"].search("\n".join(body)):
-            found.append((i + 1, match.group(2)))
+def regions(text: str, family: dict, python: bool) -> list[tuple[int, int, int]]:
+    """(first line, last line, marker line) of each test, 1-based: from its decorators or annotation to the
+    next test (Python: to the end of its indented body)."""
+    lines = text.split("\n")
+    markers = sorted({text.count("\n", 0, m.start()) + 1 for m in family["test"].finditer(text)})
+    found = []
+    for n, marker in enumerate(markers):
+        start = marker
+        while python and start > 1 and lines[start - 2].lstrip().startswith("@"):
+            start -= 1
+        end = (markers[n + 1] - 1) if n + 1 < len(markers) else len(lines)
+        if python:
+            indent = len(lines[marker - 1]) - len(lines[marker - 1].lstrip())
+            for later in range(marker + 1, end + 1):
+                text_line = lines[later - 1]
+                if text_line.strip() and len(text_line) - len(text_line.lstrip()) <= indent \
+                        and not text_line.lstrip().startswith(")"):
+                    end = later - 1
+                    break
+            while end > marker and not lines[end - 1].strip():
+                end -= 1
+        found.append((start, end, marker))
     return found
+
+
+def _code_line(line: str) -> bool:
+    """A line that changes what a test does: not blank, not only a comment."""
+    stripped = line.strip()
+    return bool(stripped) and not stripped.startswith(("#", "//", "/*", "*", "--"))
+
+
+def _hollow(text: str, family: dict, python: bool) -> list[tuple[int, str]]:
+    """Tests whose own lines hold no assertion (the test line included: one-liners count)."""
+    lines = text.split("\n")
+    return [(marker, lines[marker - 1].strip()) for start, end, marker in regions(text, family, python)
+            if not family["assert"].search("\n".join(lines[marker - 1:end]))]
 
 
 def _skeleton(line: str) -> str:
     return " ".join(LITERAL.sub("#", line).split())
 
 
-def _test_file(repo: Path, since: str, status: str, path: str) -> list[dict]:
+def _renames(repo: Path, since: str) -> dict[str, str]:
+    """new path → old path for files git sees as renamed since `since` (a moved test is not a deleted one)."""
+    out = git(repo, "diff", "-M", "--name-status", "-z", since) or ""
+    fields = [f for f in out.split("\0") if f]
+    found, i = {}, 0
+    while i < len(fields):
+        status = fields[i]
+        if status.startswith(("R", "C")) and i + 2 < len(fields):
+            found[fields[i + 2]] = fields[i + 1]
+            i += 3
+        else:
+            i += 2
+    return found
+
+
+def _test_file(repo: Path, since: str, status: str, path: str, renamed_from: str | None = None) -> list[dict]:
     if status == "D":
         return [_finding("test-deleted", path, path)]
     family = _family(path)
@@ -129,7 +165,7 @@ def _test_file(repo: Path, since: str, status: str, path: str) -> list[dict]:
         return []
     if not family:
         return []
-    before = (changes.at(repo, since, path) or b"").decode("utf-8", "replace")
+    before = (changes.at(repo, since, renamed_from or path) or b"").decode("utf-8", "replace")
     added_numbers = changes.added_lines(repo, since, path)
     lines = now.split("\n")
     found = []
@@ -150,10 +186,8 @@ def _test_file(repo: Path, since: str, status: str, path: str) -> list[dict]:
             new = changed_asserts.get(_skeleton(old))
             if new is not None and new.strip() != old.strip():
                 found.append(_finding("expected-changed", path, old, None, f"{old.strip()} → {new.strip()}"))
-    if path.endswith(".py"):
-        found += [_finding("no-assertion", path, name, number, name) for number, name in _hollow_python(now)]
-    elif family["test"].search(now) and not family["assert"].search(now):
-        found.append(_finding("no-assertion", path, path, None, "tests without assertions"))
+    found += [_finding("no-assertion", path, name, number, name)
+              for number, name in _hollow(now, family, path.endswith(".py"))]
     return found
 
 
@@ -163,9 +197,13 @@ def audit(repo: Path, fid: str) -> list[dict]:
     diff = changes.changed(repo, since)
     tests = [(s, p) for s, p in diff if changes.is_test(cfg, p)]
     code = [(s, p) for s, p in diff if not changes.is_test(cfg, p) and changes.is_code(p) and s != "D"]
+    renames = _renames(repo, since)
+    moved_away = set(renames.values())
     found = []
     for status, path in tests:
-        found += _test_file(repo, since, status, path)
+        if status == "D" and path in moved_away:
+            continue  # moved, not deleted: its new path is audited against the old content
+        found += _test_file(repo, since, "M" if path in renames else status, path, renames.get(path))
     for status, path in code:
         lines = (repo / path).read_text(errors="replace").split("\n") if (repo / path).is_file() else []
         for number in sorted(changes.added_lines(repo, since, path)):
@@ -195,22 +233,28 @@ def accept(repo: Path, fid: str, ids: list[str], reason: str) -> None:
                   candidates=list(ids), human={"choice": "accept", "reason": reason[:300]})
 
 
-def ac_tagged(repo: Path, fid: str) -> set[str]:
-    """AC ids that tag a test the feature added or changed: on an added line, on or just above a test."""
+def tagged(repo: Path, fid: str, pattern: re.Pattern, need: re.Pattern | None = None) -> dict[str, list[str]]:
+    """Ids (AC-n, PROP-n…) that tag a test the feature added or changed: written in the test or within three
+    lines above it, where the test's own lines changed and hold an assertion (and match `need`, when given:
+    a property-based framework). id → files."""
     cfg = config.load(repo)
     since = changes.base(repo, fid)
-    found: set[str] = set()
+    found: dict[str, list[str]] = {}
     for status, path in changes.changed(repo, since):
         family = _family(path)
         if status == "D" or not family or not changes.is_test(cfg, path) or not (repo / path).is_file():
             continue
-        lines = (repo / path).read_text(errors="replace").split("\n")
-        text = "\n".join(lines)
-        if not family["assert"].search(text):
-            continue
-        tests = {text.count("\n", 0, m.start()) + 1 for m in family["test"].finditer(text)}
-        for number in changes.added_lines(repo, since, path):
-            for ac in AC.findall(lines[number - 1] if number <= len(lines) else ""):
-                if any(number <= t <= number + 3 for t in tests):
-                    found.add(ac)
+        text = (repo / path).read_text(errors="replace")
+        lines, added = text.split("\n"), changes.added_lines(repo, since, path)
+        for start, end, marker in regions(text, family, path.endswith(".py")):
+            own = "\n".join(lines[start - 1:end])
+            changed_code = [n for n in added & set(range(start, end + 1)) if _code_line(lines[n - 1])]
+            if not changed_code or not family["assert"].search(own) or (need is not None and not need.search(own)):
+                continue
+            for ident in pattern.findall("\n".join(lines[max(0, start - 4):end])):
+                found.setdefault(ident, []).append(path)
     return found
+
+
+def ac_tagged(repo: Path, fid: str) -> set[str]:
+    return set(tagged(repo, fid, AC))

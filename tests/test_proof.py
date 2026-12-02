@@ -107,9 +107,9 @@ class VerdictClaimsTest(ProofCase):
         self.assertIn("did not change", problems)
         self.assertIn("too short", problems)
 
-    def test_a_decision_by_the_user_is_not_checked(self):
+    def test_a_hand_written_user_decision_is_not_trusted(self):
         self.verdict({"verdict": "approve", "decided_by": "user", "findings": []})
-        self.assertEqual(claims.verdict_problems(self.repo, "F1", "code-reviewer"), [])
+        self.assertTrue(any("signed" in p for p in claims.verdict_problems(self.repo, "F1", "code-reviewer")))
 
 
 class CitationsTest(ProofCase):

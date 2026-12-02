@@ -192,5 +192,17 @@ pattern = '\b(ahk|aiharness)\s+guardrail\s+(adopt|retire)\b|\.harness/guardrails
 name = "bootstrap"                  # project generators: they write many files and fetch dependencies
 pattern = '\b(npm|pnpm|yarn|bun)\s+(create|init)\b|\bnpx\s+(-y\s+|--yes\s+)?(create-[\w.-]+|@react-native-community/cli\S*\s+init)\b|\bgradle\s+init\b|\bspring\s+init\b|start\.spring\.io|\bcomposer\s+create-project\b|\brails\s+new\b|django-admin\s+startproject|\bflutter\s+create\b|\bcargo\s+(new|init)\b|\bdotnet\s+new\s+(?!(list|search|install|uninstall|update|details)\b|-)|\buv\s+init\b|\bgo\s+mod\s+init\b'
 [[gate_actions]]
+name = "human-decision"             # accepting findings or mutants, deciding a review, confirming a judge's doubt,
+always = "ask"                      # adopting a skill, labelling an outcome: the person's call, never the agent's
+pattern = '\b(?:ahk|aiharness)\b[^\n;&|]*(?:--accept\b|--confirm\b|\breview\s+decide\b|\bskills\s+adopt\b|\bledger\s+label\b|\bfeedback\s+decide\b|\bguardrail\s+(?:adopt|retire)\b)'
+[[gate_actions]]
+name = "harness-library"            # calling the harness from code skips the CLI's checks and the gates above
+always = "ask"
+pattern = '\bfrom\s+aiharness\b|\bimport\s+aiharness\b|-m\s+aiharness\b'
+[[gate_actions]]
+name = "harness-state"              # harness state and evidence are written by ahk, not by hand
+always = "ask"
+pattern = '(?:>>?|\btee\b|\bsed\s+-\w*i|\bperl\s+-\w*i|\b(?:cp|mv|rm|ln|install|truncate|dd|chmod|touch|rsync)\b|open\(|write_(?:text|bytes)\(|\bgit\s+(?:checkout|restore|apply)\b)[^\n]*\.harness/'
+[[gate_actions]]
 name = "delete-test"
 pattern = '(rm|git\s+rm)\s+.*(test|spec|\.feature)'

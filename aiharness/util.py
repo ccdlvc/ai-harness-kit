@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import tomllib
@@ -234,34 +235,54 @@ def credential_host_ok(url: str, allowed_base: str) -> bool:
     return target.scheme == "https" or target.hostname in ("127.0.0.1", "localhost")
 
 
-UNTRACKED_HASH_MAX = 5_000_000  # bigger untracked files count by size and mtime
 # the harness's own files are not code: writing evidence, a stage record or a lock must not make evidence stale;
-# only the configuration that changes how tests run is fingerprinted (HARNESS_INPUTS)
-HARNESS_INPUTS = (".harness/harness.toml", ".harness/guardrails")
-# caches tools write next to the code, ignored even where a repository forgot to: running the tests is not a change
+# only the configuration that changes how tests run or what reviews enforce is fingerprinted (HARNESS_INPUTS)
+HARNESS_INPUTS = (".harness/harness.toml", ".harness/guardrails", ".harness/policy", ".harness/invariants.md")
+# what tools write next to the code, ignored even where a repository forgot to: running the tests is not a change
 NOISE = ("**/__pycache__/**", "**/*.pyc", "**/.pytest_cache/**", "**/.mypy_cache/**", "**/.ruff_cache/**",
-         "**/node_modules/**", "**/.DS_Store")
+         "**/.hypothesis/**", "**/node_modules/**", "**/.DS_Store", "**/.coverage", "**/.coverage.*",
+         "**/coverage.xml", "**/coverage/**", "**/htmlcov/**", "**/lcov.info", "**/*.lcov", "**/.nyc_output/**",
+         "**/junit*.xml", "**/TEST-*.xml", "**/test-results/**", "**/test-reports/**", "**/*.ahk-orig-*",
+         "**/.*.ahk-restore")
 CODE_PATHS = ["--", ".", ":(exclude).harness", *[f":(exclude,glob){p}" for p in NOISE]]
 
 
+def _content_tree(repo: Path, depth: int = 0) -> str:
+    """The git tree id of the working tree as it is now — tracked and untracked files, not ignored ones, not the
+    harness's own state, not tool noise — through a throwaway index: the same content gives the same id
+    whether or not it was committed. Submodules and nested repositories add their own content tree."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    with tempfile.TemporaryDirectory() as tmp:
+        index = Path(tmp) / "index"
+        real = git(repo, "rev-parse", "--path-format=absolute", "--git-path", "index") or \
+            str(repo / (git(repo, "rev-parse", "--git-path", "index") or ".git/index"))
+        if real and Path(real).is_file():
+            shutil.copyfile(real, index)
+        env["GIT_INDEX_FILE"] = str(index)
+        run = lambda *args: subprocess.run(["git", "-C", str(repo), *args], env=env, capture_output=True, text=True)
+        added = run("add", "-A", *CODE_PATHS)
+        # tracked harness state and tool noise leave the tree too: committing them changes no code
+        run("rm", "-r", "--cached", "--quiet", "--ignore-unmatch", "--", ".harness",
+            *[f":(glob){p}" for p in NOISE])
+        tree = run("write-tree")
+        if added.returncode or tree.returncode:
+            return f"unreadable:{sha256_text(added.stderr + tree.stderr)}"
+        nested = []
+        if depth < 2:
+            for line in run("ls-files", "-s", "-z").stdout.split("\0"):
+                meta, _, path = line.partition("\t")
+                if meta.startswith("160000") and (repo / path).is_dir():
+                    nested.append(f"{path}:{_content_tree(repo / path, depth + 1)}")
+        return tree.stdout.strip() + ("\n" + "\n".join(nested) if nested else "")
+
+
 def worktree_digest(repo: Path) -> str:
-    """Fingerprint of HEAD + uncommitted changes, untracked files' content included, to tell whether evidence
-    (a verification run, a red-green proof) is still about the current code."""
-    untracked = []
-    listed = git(repo, "ls-files", "--others", "--exclude-standard", "-z", *CODE_PATHS) or ""
-    for rel in sorted(filter(None, listed.split("\0"))):
-        try:
-            info = (repo / rel).stat()
-            seen = sha256_file(repo / rel) if info.st_size <= UNTRACKED_HASH_MAX else (info.st_size, info.st_mtime)
-            untracked.append(f"{rel}:{seen}")
-        except OSError:
-            untracked.append(f"{rel}:?")
+    """Fingerprint of the code as it is now (content, not commits) and of the harness configuration that shapes
+    test runs and reviews, to tell whether evidence (a verification run, a proof, an approval) is still current."""
     inputs = [f"{p.relative_to(repo)}:{sha256_file(p)}" for name in HARNESS_INPUTS
               for p in sorted([repo / name] if (repo / name).is_file() else (repo / name).rglob("*"))
               if p.is_file()]
-    parts = [git(repo, "rev-parse", "HEAD") or "", git(repo, "status", "--porcelain", *CODE_PATHS) or "",
-             git(repo, "diff", "HEAD", *CODE_PATHS) or "", "\n".join(untracked), "\n".join(inputs)]
-    return sha256_text("\n".join(parts))[:16]
+    return sha256_text(_content_tree(repo) + "\n" + "\n".join(inputs))[:16]
 
 
 def safe_id(value: str, what: str = "id") -> str:

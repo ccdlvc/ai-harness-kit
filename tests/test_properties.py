@@ -18,7 +18,7 @@ class PropertiesCase(TempRepoCase):
         super().setUp()
         unit = f"{sys.executable} -m unittest discover -s tests -t . -q"
         self.write(".harness/harness.toml", 'version = 1\n[verify]\nsuites = ["unit", "formal"]\n[verify.commands]\n'
-                                            f'unit = "{unit}"\nformal = "true"\n')
+                                            f'unit = "{unit}"\nformal = "{sys.executable} -c pass"\n')
         self.write(".gitignore", ".harness/features/\n.harness/tmp/\n__pycache__/\n")
         self.write("calc.py", "def add(a, b):\n    raise NotImplementedError\n")
         self.write("tests/__init__.py", "")
@@ -59,9 +59,20 @@ class PropertiesTest(PropertiesCase):
         self.assertFalse(self.gate()[0])
         verify.run(self.repo, "F1")
         ok, why = self.gate()
+        self.assertFalse(ok)
+        self.assertIn("specification", why)                                  # no spec names INV-1 yet
+        self.write("specs/Ledger.tla", "---- MODULE Ledger ----\nINV_1 == balance >= 0\n====\n")
+        verify.run(self.repo, "F1")
+        ok, why = self.gate()
         self.assertTrue(ok, why)
         self.write("calc.py", "def add(a, b):\n    return b + a\n")
         self.assertFalse(self.gate()[0])                                     # the formal run is stale
+        cfg = self.repo / ".harness" / "harness.toml"
+        cfg.write_text(cfg.read_text().replace(f'formal = "{sys.executable} -c pass"', 'formal = "true"'))
+        verify.run(self.repo, "F1")
+        ok, why = self.gate()
+        self.assertFalse(ok)
+        self.assertIn("does nothing", why)
 
 
 class CheckCommandTest(PropertiesCase):

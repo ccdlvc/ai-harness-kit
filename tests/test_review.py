@@ -4,7 +4,7 @@ import subprocess
 import unittest
 
 from helpers import TempRepoCase
-from aiharness import checks, events, feature, review
+from aiharness import checks, events, evidence, feature, review
 from aiharness.judge import ledger
 
 
@@ -78,6 +78,7 @@ class RequiredReviewersTest(ReviewCase):
         self._git("commit", "-qm", "on main")
         state["base"] = None                                          # main-branch fallback would equal HEAD
         feature.save(self.repo, state)
+        (self.fdir / "evidence" / "base.json").unlink()               # no signed base either
         roles = self.roles()
         self.assertIn("security-reviewer", roles)
         self.assertIn("diff base unknown", roles["security-reviewer"])
@@ -90,6 +91,7 @@ class RequiredReviewersTest(ReviewCase):
         state["base"] = subprocess.run(["git", "-C", str(self.repo), "rev-parse", "HEAD"], capture_output=True,
                                        text=True).stdout.strip()
         feature.save(self.repo, state)
+        evidence.pin_base(self.repo, "PROJ-1", state["base"])
         (self.repo / "src" / "util").mkdir()
         self._git("mv", "src/auth/Login.java", "src/util/Helper.java")
         self.assertIn("security-reviewer", self.roles())
@@ -167,6 +169,7 @@ class DocDriftNoiseTest(ReviewCase):
         state["base"] = subprocess.run(["git", "-C", str(self.repo), "rev-parse", "HEAD"], capture_output=True,
                                        text=True).stdout.strip()
         feature.save(self.repo, state)
+        evidence.pin_base(self.repo, "PROJ-1", state["base"])
         self.write("src/util.py", "x = 1\n")
         self.write("src/main.py", "x = 1\n")
         self.assertEqual(review.status(self.repo, "PROJ-1")["drift"], [])
@@ -182,6 +185,7 @@ class DocDriftTest(ReviewCase):
         state["base"] = subprocess.run(["git", "-C", str(self.repo), "rev-parse", "HEAD"], capture_output=True,
                                        text=True).stdout.strip()
         feature.save(self.repo, state)
+        evidence.pin_base(self.repo, "PROJ-1", state["base"])
         self.write("src/OrderService.java", "class OrderService { void refund() {} }\n")
         drift = review.status(self.repo, "PROJ-1")["drift"]
         self.assertEqual([d["doc"] for d in drift], ["docs/orders.md"])

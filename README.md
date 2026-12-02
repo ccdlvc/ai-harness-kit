@@ -166,9 +166,12 @@ ahk claims PROJ-123          # every file, line and quote that verdicts and arti
   verify suite named `formal` (TLA+, Dafny, Kani, an SMT script).
 - **Claims**: reviewers quote the code they read; findings and artifacts cite paths that exist.
 
-Evidence is HMAC-signed with a key in `~/.ai-harness/keys/` and bound to the exact working tree, and
-agents cannot write the evidence folders. This stops invented and hand-edited proof; it is not a defence
-against someone deliberately forging a signature with your key.
+Evidence is HMAC-signed with a key in `~/.ai-harness/keys/`, bound to the feature, the repository and the
+exact content of the working tree (committing the same code keeps it current), and agents cannot write the
+evidence folders. Decisions only you should make — accepting findings or mutants, deciding a review,
+confirming a judge's doubt, adopting a skill — always ask you when an agent tries them, as do Python calls
+into the harness and shell writes into `.harness/`. This stops invented, copied and hand-edited proof; it is
+not a defence against someone deliberately forging a signature with your key.
 
 ## Evaluating kit changes
 

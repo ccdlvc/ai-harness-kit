@@ -15,7 +15,11 @@ from pathlib import Path
 from . import changes, config, evidence, feature
 from .util import read_json, worktree_digest
 
-DEFINITION = re.compile(r"^\s*(?:[-*]\s*)?\**((?:PROP|INV)-\d+)\**\s*[:\-—]\s*(.+?)\s*$", re.M)
+DEFINITION = re.compile(r"^\s*(?:[-*]\s*)?\**((?:PROP|INV)-\d+)\**\s*[:：\-—]\s*(.+?)\s*$", re.M)
+IDS = re.compile(r"\b(?:PROP|INV)-\d+\b")
+FORMAL_SPECS = ("**/*.tla", "**/*.cfg", "**/*.dfy", "**/*.smt2", "**/*.als", "**/*.lean", "**/*.v", "**/*.thy",
+                "**/*.pml", "**/*.ivy", "**/*.qnt")
+NO_OP = re.compile(r"^\s*(?:true|:|exit\s+0|echo\b[^|;&]*|printf\b[^|;&]*)\s*$")
 PBT = re.compile(
     r"@given\s*\(|\bfrom\s+hypothesis\b|\bimport\s+hypothesis\b"                       # Python: Hypothesis
     r"|\bfc\.(?:assert|property|asyncProperty)\s*\(|['\"]fast-check['\"]"               # JS/TS: fast-check
@@ -37,21 +41,35 @@ def definitions(repo: Path, fid: str) -> dict[str, str]:
 
 def _formal_passed(repo: Path, fid: str) -> tuple[bool, str]:
     """A verify suite named `formal` passed in the latest signed verification run of the current code."""
-    from .verify import runs
-    found = runs(feature.feature_dir(repo, fid) / "verify")
-    if not found:
-        return False, f"no verification run: ahk verify {fid} (with a verify suite named formal)"
-    result = read_json(found[-1], None)
-    if not evidence.valid(result):
-        return False, "the latest verification is not signed by this harness; run: ahk verify"
+    from .verify import latest_signed
+    result = latest_signed(repo, fid)
+    if result is None:
+        return False, f"no signed verification run: ahk verify {fid} (with a verify suite named formal)"
     if result.get("worktree") != worktree_digest(repo):
         return False, "the code changed since the latest verification; run: ahk verify"
     formal = [s for s in result.get("suites", []) if str(s.get("name", "")).split(":")[0] == "formal"]
     if not formal:
         return False, "no verify suite named formal ran (configure [verify] suites and commands)"
+    command = str((config.load(repo).get("verify", {}).get("commands") or {}).get("formal") or "")
+    if NO_OP.match(command):
+        return False, f"the formal suite's command does nothing ({command!r}): point it at the model checker or prover"
     if any(s.get("outcome") != "pass" for s in formal):
         return False, "the formal suite did not pass"
     return True, "the formal suite passed"
+
+
+def _specs_naming(repo: Path, ident: str) -> list[str]:
+    from .util import glob_match, repo_files
+    pattern = re.compile(rf"\b{re.escape(ident)}\b|\b{re.escape(ident.replace('-', '_'))}\b")
+    found = []
+    for rel in repo_files(repo):
+        if any(glob_match(rel, g) for g in FORMAL_SPECS):
+            try:
+                if pattern.search((repo / rel).read_text(errors="replace")):
+                    found.append(rel)
+            except OSError:
+                continue
+    return found
 
 
 def check(repo: Path, fid: str) -> tuple[bool, str]:
@@ -61,25 +79,27 @@ def check(repo: Path, fid: str) -> tuple[bool, str]:
         if (cfg.get("tests") or {}).get("require_properties"):
             return False, "declare at least one property (- PROP-n: … or - INV-n: …) for this feature"
         return True, "no properties declared"
-    since = changes.base(repo, fid)
-    tests = {}
-    for status, path in changes.changed(repo, since):
-        if status != "D" and changes.is_test(cfg, path) and (repo / path).is_file():
-            tests[path] = (repo / path).read_text(errors="replace")
+    from . import testaudit
+    property_based = testaudit.tagged(repo, fid, IDS, need=PBT)
+    any_test = testaudit.tagged(repo, fid, IDS)
     problems, formal = [], None
     for ident, statement in declared.items():
         if "(formal)" in statement.lower():
             if formal is None:
                 formal = _formal_passed(repo, fid)
+            specs = _specs_naming(repo, ident)
             if not formal[0]:
                 problems.append(f"{ident} is formal: {formal[1]}")
+            elif not specs:
+                problems.append(f"{ident} is formal: no formal specification names it ({', '.join(FORMAL_SPECS[:4])}…)")
             continue
-        naming = [p for p, text in tests.items() if re.search(rf"\b{re.escape(ident)}\b", text)]
-        if not naming:
-            problems.append(f"{ident}: no test the feature added or changed names it")
-        elif not any(PBT.search(tests[p]) for p in naming):
-            problems.append(f"{ident}: {', '.join(naming)} names it but is not property-based (generate inputs: "
-                            "Hypothesis, fast-check, jqwik, rapid, proptest…)")
+        if ident in property_based:
+            continue
+        if ident in any_test:
+            problems.append(f"{ident}: {', '.join(any_test[ident])} names it in a test that is not property-based "
+                            "(generate inputs: Hypothesis, fast-check, jqwik, rapid, proptest…)")
+        else:
+            problems.append(f"{ident}: no test the feature added or changed is tagged with it")
     if problems:
         return False, "; ".join(problems)
     return True, f"{len(declared)} propert{'y' if len(declared) == 1 else 'ies'} tested"

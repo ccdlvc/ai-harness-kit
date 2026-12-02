@@ -19,7 +19,7 @@ END = "<!-- harness:end -->"
 BEGIN_PREFIX = "<!-- harness:begin"
 GITIGNORE = [".harness/features/", ".harness/ledger.jsonl", ".harness/events.jsonl", ".harness/context/",
              ".harness/verify/", ".harness/active", ".harness/_proposal/", ".harness/notify.offset", ".harness/evals/last.json",
-             ".harness/evals/runs/", ".harness/tmp/",
+             ".harness/evals/runs/", ".harness/tmp/", "*.ahk-orig-*",
              ".harness/hooks.log*", ".harness/proposals/", ".harness/spec/"]
 # local_only: nothing the kit writes is committed; ignores go to .git/info/exclude
 LOCAL_EXCLUDE = ["/.harness/", "/AGENTS.md", "/CLAUDE.md", "/.mcp.json", "/.claude/agents/"]

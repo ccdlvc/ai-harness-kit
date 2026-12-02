@@ -139,8 +139,8 @@ def _feature_row(state_file: Path) -> dict:
         raise ValueError("state is not a JSON object")
     stages = state.get("stages") if isinstance(state.get("stages"), dict) else {}
     questions = state.get("questions") if isinstance(state.get("questions"), list) else []
-    runs = sorted((state_file.parent / "verify").glob("*/result.json"))
-    result = read_json(runs[-1]) if runs else None
+    from .verify import latest_signed  # only a result this harness signed tells the status
+    result = latest_signed(state_file.parents[3], state_file.parent.name)
     return {"id": state.get("id"), "title": state.get("title"), "stage": state.get("stage"),
             "size": state.get("size"), "total": len(stages),
             "done": sum(1 for s in stages.values() if isinstance(s, dict) and s.get("status") == "recorded"),

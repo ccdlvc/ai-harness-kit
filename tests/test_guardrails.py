@@ -5,7 +5,7 @@ import os
 import unittest
 
 from helpers import TempRepoCase
-from aiharness import cli, feature, guardrails, hooks, verify
+from aiharness import cli, evidence, feature, guardrails, hooks, verify
 
 RULE = """id = "no-field-injection"
 description = "Constructor injection only"
@@ -176,8 +176,8 @@ class LifecycleTest(GuardrailCase):
             run = self.repo / ".harness/verify" / f"{i + 1:03d}"
             run.mkdir(parents=True)
             rules = {"no-field-injection": {"fires": 0, "suppressed": 0}, "noisy": {"fires": 1, "suppressed": 3}}
-            (run / "result.json").write_text(json.dumps({"outcome": "pass", "suites": [
-                {"name": "guardrails", "outcome": "pass", "rules": rules}]}))
+            (run / "result.json").write_text(json.dumps(evidence.sign({"outcome": "pass", "suites": [
+                {"name": "guardrails", "outcome": "pass", "rules": rules}]})))   # runs this harness signed
         flags = {r["id"]: r["flag"] for r in guardrails.report(self.repo)}
         self.assertEqual(guardrails.report(self.repo)[1]["suppressed"], 3)   # the latest run, not 12 runs × 3
         self.assertIn("never fired", flags["no-field-injection"])

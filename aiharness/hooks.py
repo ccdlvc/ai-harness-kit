@@ -45,18 +45,23 @@ def _rel(repo: Path, file_path: str) -> str | None:
 
 
 def _gate(repo: Path, cfg: dict, command: str, intent: str) -> dict | None:
-    hit = next((g for g in cfg.get("gate_actions", []) if re.search(g["pattern"], command)), None)
-    if not hit:
+    hits = [g for g in cfg.get("gate_actions", []) if re.search(g["pattern"], command)]
+    if not hits:
         return None
-    judge = judge_mod.get(cfg)
-    if hasattr(judge, "timeout"):
-        judge.timeout = HOOK_JUDGE_TIMEOUT  # stay well inside the hook's own timeout
-    try:
-        result = judge.gate(command, intent or "no intent given")
-        if result.get("decision") not in ("allow", "ask_user", "block"):
-            raise ValueError("malformed judge reply")
-    except Exception:  # noqa: BLE001 — any judge failure fails closed: ask the human
-        result = judge_mod.none.NoneJudge().gate(command, intent)
+    # a person's decision (accepting findings, deciding a review…) is never the judge's: always ask
+    hit = next((g for g in hits if g.get("always") == "ask"), hits[0])
+    if hit.get("always") == "ask":
+        result = {"backend": "policy", "action": command, "decision": "ask_user"}
+    else:
+        judge = judge_mod.get(cfg)
+        if hasattr(judge, "timeout"):
+            judge.timeout = HOOK_JUDGE_TIMEOUT  # stay well inside the hook's own timeout
+        try:
+            result = judge.gate(command, intent or "no intent given")
+            if result.get("decision") not in ("allow", "ask_user", "block"):
+                raise ValueError("malformed judge reply")
+        except Exception:  # noqa: BLE001 — any judge failure fails closed: ask the human
+            result = judge_mod.none.NoneJudge().gate(command, intent)
     fields = sensitive_fields(cfg)
     try:
         ledger.record(repo, feature=feature.active(repo), stage=None, kind="gate",

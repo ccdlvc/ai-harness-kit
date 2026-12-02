@@ -90,6 +90,8 @@ def init_feature(repo: Path, fid: str, title: str | None = None, size: str | Non
         "questions": [], "intake": list(sources),
     }
     save(repo, state)
+    from . import evidence  # evidence imports this module
+    evidence.pin_base(repo, fid, state["base"])  # signed: editing state.json cannot move what a feature changed
     set_active(repo, fid)
     events.emit(repo, "feature_init", feature=fid, size=size)
     projects.remember(repo)  # for `ahk monitor`
@@ -337,9 +339,10 @@ def _close(repo: Path, fid: str, fdir: Path) -> None:
     from . import experience  # experience imports this module
     from .knowledge.redact import sensitive_fields
     try:
-        passed = [p for p in sorted((fdir / "verify").glob("*/result.json"))
-                  if isinstance(read_json(p), dict) and read_json(p).get("outcome") == "pass"]
-        evidence = f"shipped:{fid}@{now_iso()[:10]}" + (f" {passed[-1].relative_to(fdir)}" if passed else "")
+        from . import verify
+        last = verify.latest_signed(repo, fid)
+        shipped = last.get("started", "") if last and last.get("outcome") == "pass" else ""
+        evidence = f"shipped:{fid}@{now_iso()[:10]}" + (f" verify {shipped}" if shipped else "")
         ledger.close_feature(repo, fid, evidence, sensitive_fields(config.load(repo)))
         experience.expire_candidates(repo, fid)
     except Exception as exc:  # noqa: BLE001 — see docstring
