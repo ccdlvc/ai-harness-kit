@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from .util import harness_home, now_iso, read_json, write_json
+from .util import harness_home, in_eval, now_iso, read_json, write_json
 
 
 def registry_path() -> Path:
@@ -21,6 +21,8 @@ def _load() -> dict:
 
 
 def remember(repo: Path) -> None:
+    if in_eval():  # replay worktrees are temporary
+        return
     data = _load()
     data[str(repo)] = {"last_seen": now_iso()}  # as given; matching uses real paths
     try:  # ponytail: unlocked read-modify-write; two concurrent inits can drop an entry until the next init

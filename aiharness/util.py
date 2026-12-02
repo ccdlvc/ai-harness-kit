@@ -209,5 +209,21 @@ def safe_id(value: str, what: str = "id") -> str:
     return value
 
 
+def toml_value(value: Any) -> str:
+    """A TOML literal for a str, bool, number or list of those (enough for the files the kit writes)."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return repr(value)
+    if isinstance(value, (list, tuple)):
+        return "[" + ", ".join(toml_value(v) for v in value) + "]"
+    return json.dumps(str(value), ensure_ascii=False)  # JSON string escapes are valid TOML basic strings
+
+
+def in_eval() -> bool:
+    """True inside `ahk eval replay`: synthetic runs must not register projects or teach the kit."""
+    return bool(os.environ.get("AHK_EVAL"))
+
+
 def first(items: Iterable, default: Any = None) -> Any:
     return next(iter(items), default)

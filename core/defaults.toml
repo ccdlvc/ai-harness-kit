@@ -49,6 +49,22 @@ l0_max_tokens = 1500
 signal_max_tokens = 300
 top_per_source = 5
 
+[evals]
+# Golden-feature replay (ahk eval capture / replay). The agent gets the case prompt on stdin; {kit} is this
+# kit, {budget} is budget_usd. Only project settings and this kit's plugin load, edits are allowed, the
+# shell only through `ahk` (ahk verify runs the suites), and each trial has a dollar cap.
+agent = ["claude", "-p", "--output-format", "json", "--setting-sources", "project,local",
+         "--plugin-dir", "{kit}/plugin", "--permission-mode", "acceptEdits",
+         "--allowedTools", "Bash(ahk:*)", "--max-budget-usd", "{budget}"]
+check = "ahk verify"
+budget_usd = 5
+timeout_minutes = 45
+trials = 1
+artifact_chars = 12000
+retrieval_tolerance = 0.02
+test_globs = ["test/**", "tests/**", "**/test/**", "**/tests/**", "**/__tests__/**", "**/*_test.*",
+              "**/test_*.*", "**/*.test.*", "**/*.spec.*", "**/*Test.*", "**/*Tests.*", "**/*Spec.*"]
+
 [knowledge]
 scopes = ["company", "project", "cross", "engineering", "experience"]
 rag_version = "0.23.3"

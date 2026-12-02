@@ -157,8 +157,9 @@ def _experience(repo: Path, query: str, n: int) -> list[dict]:
 
 def prepare(repo: Path, query: str, stage: str | None = None, task_type_: str | None = None,
             feature_id: str | None = None, budget: int | None = None, light: bool = False, live: bool = False,
-            **kw) -> dict:
-    """light=True (hooks): built-in search only, no subprocesses, separate pack file."""
+            record: bool = True, **kw) -> dict:
+    """light=True (hooks): built-in search only, no subprocesses, separate pack file.
+    record=False (evals): no pack file and no log line, so measuring never moves the precision metric."""
     cfg = config.load(repo)
     ttype = task_type(cfg, explicit=task_type_ or kw.get("task_type"), stage=stage, prompt=query)
     recipe = load_toml(kit_root() / "core" / "context.toml")["recipes"][ttype]
@@ -190,6 +191,9 @@ def prepare(repo: Path, query: str, stage: str | None = None, task_type_: str | 
         lines.append(line)
         used += estimate_tokens(line)
         kept.append(item)
+    result = {"task_type": ttype, "items": kept, "tokens": used, "text": "\n".join(lines)}
+    if not record:
+        return result
     store = _store(repo) / ("pack-signal.json" if light else "pack.json")
     write_json(store, {i["id"]: {"source": i["source"], "full": i["full"], "ref": i.get("ref"),
                                  "withheld": i.get("withheld")} for i in kept})
@@ -197,7 +201,7 @@ def prepare(repo: Path, query: str, stage: str | None = None, task_type_: str | 
          injected=[i["id"] for i in kept], tokens=used)
     if recipe["shares"]["rag"] and not rag_items and ttype in ("discovery", "docs"):
         _log(repo, kind="gap", feature=fid, stage=stage, query=redact(query)[:200], scopes=scopes)
-    return {"task_type": ttype, "items": kept, "tokens": used, "text": "\n".join(lines)}
+    return result
 
 
 def expand(repo: Path, item_id: str) -> str:

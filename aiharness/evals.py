@@ -1,13 +1,19 @@
-"""Evaluation: productivity metrics from local logs, and a task regression set for harness changes."""
+"""Evaluation: productivity metrics from local logs, a task regression set, offline retrieval metrics, and
+the statistics shared with the golden-feature replay (replay.py)."""
 from __future__ import annotations
 
+import datetime as _dt
+import math
 import subprocess
 import time
 from pathlib import Path
 
-from . import context, events
+from . import config, context, events
 from .judge import ledger
-from .util import harness_home, load_toml, read_json, read_jsonl, write_json
+from .util import (harness_home, load_toml, read_json, read_jsonl, sha256_text, toml_value, write_json)
+
+Z95 = 1.96
+METRICS = ("hit_rate", "recall", "mrr")
 
 
 def metrics(repo: Path) -> dict:
@@ -35,6 +41,11 @@ def _dir(repo: Path) -> Path:
     return repo / ".harness" / "evals"
 
 
+def run_dir(repo: Path, suite: str) -> Path:
+    stamp = _dt.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    return _dir(repo) / "runs" / f"{stamp}-{suite}"
+
+
 def run(repo: Path, tasks_file: Path | None = None, timeout: int = 1800) -> dict:
     tasks = load_toml(tasks_file or _dir(repo) / "tasks.toml").get("tasks", [])
     baseline = read_json(_dir(repo) / "baseline.json", {})
@@ -56,3 +67,110 @@ def run(repo: Path, tasks_file: Path | None = None, timeout: int = 1800) -> dict
 
 def save_baseline(repo: Path, result: dict) -> None:
     write_json(_dir(repo) / "baseline.json", {r["id"]: r["passed"] for r in result["tasks"]})
+
+
+# --- statistics ---------------------------------------------------------------------------------------------
+
+def wilson(successes: int, trials: int, z: float = Z95) -> tuple[float, float]:
+    """95% Wilson score interval for a pass rate: honest at the small trial counts agent runs afford."""
+    if not trials:
+        return (0.0, 1.0)
+    p = successes / trials
+    denom = 1 + z * z / trials
+    centre = (p + z * z / (2 * trials)) / denom
+    half = z * math.sqrt(p * (1 - p) / trials + z * z / (4 * trials * trials)) / denom
+    return (round(max(0.0, centre - half), 3), round(min(1.0, centre + half), 3))
+
+
+def sign_test(better: int, worse: int) -> float:
+    """Two-sided p-value that `better` vs `worse` cases (ties dropped) is only noise."""
+    n = better + worse
+    if not n:
+        return 1.0
+    tail = sum(math.comb(n, k) for k in range(min(better, worse) + 1)) / 2 ** n
+    return round(min(1.0, 2 * tail), 4)
+
+
+def mean(values) -> float | None:
+    values = [v for v in values if isinstance(v, (int, float)) and not isinstance(v, bool)]
+    return round(sum(values) / len(values), 3) if values else None
+
+
+# --- retrieval ----------------------------------------------------------------------------------------------
+
+def _retrieval_file(repo: Path) -> Path:
+    return _dir(repo) / "retrieval.toml"
+
+
+def _matches(expected: str, item: dict) -> bool:
+    return expected == item["id"] or bool(item.get("ref")) and expected in str(item["ref"])
+
+
+def _score(repo: Path, case: dict) -> dict:
+    pack = context.prepare(repo, case["query"], stage=case.get("stage"), task_type_=case.get("task_type"),
+                           record=False)
+    expect = [str(e) for e in case.get("expect", [])]
+    ranks = [next((i + 1 for i, item in enumerate(pack["items"]) if _matches(e, item)), None) for e in expect]
+    found = [r for r in ranks if r]
+    return {"id": case.get("id") or sha256_text(case["query"])[:8], "hit": bool(found),
+            "recall": round(len(found) / len(expect), 3) if expect else None,
+            "rr": round(1 / min(found), 3) if found else 0.0, "tokens": pack["tokens"]}
+
+
+def retrieval(repo: Path, save_baseline: bool = False) -> dict:
+    """Offline retrieval metrics over .harness/evals/retrieval.toml, compared with the saved baseline."""
+    cases = load_toml(_retrieval_file(repo)).get("case", [])
+    rows = []
+    for case in cases:
+        try:
+            rows.append(_score(repo, case))
+        except (KeyError, ValueError, TypeError) as exc:  # a malformed case is reported, not fatal
+            rows.append({"id": case.get("id", "?"), "error": f"{type(exc).__name__}: {exc}"})
+    scored = [r for r in rows if r.get("recall") is not None]
+    result = {"cases": rows, "metrics": {
+        "cases": len(scored), "hit_rate": mean(float(r["hit"]) for r in scored),
+        "recall": mean(r["recall"] for r in scored), "mrr": mean(r["rr"] for r in scored),
+        "tokens": mean(r.get("tokens") for r in rows)}}
+    baseline_file = _dir(repo) / "baseline-retrieval.json"
+    baseline = read_json(baseline_file, None)
+    tolerance = float(config.load(repo).get("evals", {}).get("retrieval_tolerance", 0.02))
+    result["regressions"] = [k for k in METRICS if isinstance(baseline, dict)
+                             and isinstance((baseline.get("metrics") or {}).get(k), (int, float))
+                             and result["metrics"][k] is not None
+                             and result["metrics"][k] < baseline["metrics"][k] - tolerance]
+    write_json(run_dir(repo, "retrieval") / "result.json", result)
+    if save_baseline:
+        write_json(baseline_file, {"metrics": result["metrics"], "cases": rows})
+    return result
+
+
+def _packs_with_expansions(log: list[dict]) -> list[dict]:
+    packs: list[dict] = []
+    for e in log:
+        if e.get("kind") == "pack":
+            packs.append({"query": str(e.get("query") or ""), "stage": e.get("stage"), "task_type": e.get("task_type"),
+                          "injected": set(e.get("injected") or []), "expect": []})
+        elif e.get("kind") == "expand" and packs:
+            last = packs[-1]
+            if e.get("id") in last["injected"] and e["id"] not in last["expect"]:
+                last["expect"].append(e["id"])
+    return [p for p in packs if p["expect"] and p["query"]]
+
+
+def mine(repo: Path) -> list[dict]:
+    """Append retrieval cases from the context log: a pack whose items were then expanded."""
+    path = _retrieval_file(repo)
+    known = {c.get("query") for c in load_toml(path).get("case", [])}
+    added = []
+    for pack in _packs_with_expansions(read_jsonl(repo / ".harness" / "context" / "log.jsonl")):
+        if pack["query"] in known:
+            continue
+        known.add(pack["query"])
+        added.append({"id": f"mined-{sha256_text(pack['query'])[:8]}", "query": pack["query"],
+                      **{k: pack[k] for k in ("stage", "task_type") if pack[k]}, "expect": pack["expect"]})
+    if added:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        text = path.read_text() if path.exists() else ""
+        blocks = ["[[case]]\n" + "".join(f"{k} = {toml_value(v)}\n" for k, v in c.items()) for c in added]
+        path.write_text(text + ("\n" if text and not text.endswith("\n\n") else "") + "\n".join(blocks))
+    return added

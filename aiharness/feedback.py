@@ -9,7 +9,7 @@ import json
 import re
 from pathlib import Path
 
-from .util import append_jsonl, git, harness_home, jaccard, now_iso, read_json, read_jsonl, sha256_text, write_json
+from .util import append_jsonl, git, harness_home, in_eval, jaccard, now_iso, read_json, read_jsonl, sha256_text, write_json
 
 CORRECTION = re.compile(
     r"\b(don'?t|do not|never|stop|avoid|instead of|rather than|not like that|wrong)\b|"
@@ -41,6 +41,8 @@ def classify(text: str) -> str:
 
 def capture(repo: Path, kind: str, text: str, file: str | None = None, repo_name: str | None = None) -> dict:
     from .knowledge.redact import redact
+    if in_eval():  # a replayed run's prompts and reviews are synthetic: nothing to learn from
+        return {}
     event = {"at": now_iso(), "repo": repo_name or repo.name, "kind": kind, "text": redact(text)[:500],
              "class": classify(text), "file": file}
     append_jsonl(_dir() / "events.jsonl", event)

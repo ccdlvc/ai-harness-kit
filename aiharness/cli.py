@@ -11,7 +11,8 @@ import tomllib
 from pathlib import Path
 
 from . import (config, context, doctor, egress, evals, experience, feature, feedback, hooks, init, install,
-               components, guardrails, intake, mcp_server, monitor, notify, plan, review, stack, update, verify)
+               components, guardrails, intake, mcp_server, monitor, notify, plan, replay, review, stack, update,
+               verify)
 from . import judge as judge_mod
 from .judge import ledger
 from .knowledge.redact import sensitive_fields
@@ -19,7 +20,7 @@ from .knowledge import cross, harvest, publish, scopes, search as ksearch, wiki
 from .util import harness_home, load_toml, repo_root, safe_id
 
 KNOWN_ERRORS = (feature.FeatureError, intake.IntakeError, config.ConfigError, experience.ExperienceError,
-                guardrails.GuardrailError, update.UpdateError,
+                guardrails.GuardrailError, update.UpdateError, replay.EvalError,
                 init.InitError, install.InstallError, publish.PublishError, KeyError, ValueError, FileNotFoundError,
                 subprocess.CalledProcessError, tomllib.TOMLDecodeError, stack.StackError)
 
@@ -336,7 +337,15 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("jev"); s.add_argument("action", choices=["up", "down", "status"]); s.add_argument("--size")
     s = sub.add_parser("org"); s.add_argument("action", choices=["add"]); s.add_argument("source"); s.add_argument("--name", required=True)
     s = sub.add_parser("notify"); s.add_argument("action", choices=["flush", "test"])
-    s = sub.add_parser("eval"); s.add_argument("action", choices=["report", "run", "baseline"])
+    s = sub.add_parser("eval")
+    s.add_argument("action", choices=["report", "run", "baseline", "capture", "replay", "retrieval", "mine"])
+    s.add_argument("feature", nargs="?", help="capture: the shipped feature to turn into a golden case")
+    s.add_argument("--head", help="capture: the commit the feature ended at (default: its state, else HEAD)")
+    s.add_argument("--case", action="append", help="replay: only this case (repeatable)")
+    s.add_argument("--trials", type=int, help="replay: runs per case (default [evals] trials)")
+    s.add_argument("--keep", action="store_true", help="replay: keep the worktrees for inspection")
+    s.add_argument("--baseline", action="store_true", dest="save_baseline",
+                   help="replay/retrieval: save this run as the baseline later runs compare with")
     s = sub.add_parser("judge"); s.add_argument("action", choices=["gate", "rank"]); s.add_argument("args", nargs="+")
     s = sub.add_parser("guardrail"); s.add_argument("action", choices=["check", "new", "adopt", "retire", "report"])
     s.add_argument("id", nargs="?"); s.add_argument("--from", dest="source"); s.add_argument("--baseline", action="store_true")
@@ -399,6 +408,23 @@ def dispatch(a, repo) -> int:
     elif a.cmd == "eval":
         if a.action == "report":
             _print(evals.metrics(repo))
+        elif a.action == "capture":
+            if not a.feature:
+                raise replay.EvalError("usage: ahk eval capture <feature id> [--head REV]")
+            print(f"golden case written to {replay.capture(repo, a.feature, a.head)}")
+        elif a.action == "replay":
+            res = replay.replay(repo, a.case, a.trials, a.keep, a.save_baseline)
+            print(replay.report(res))
+            return 1 if (res.get("compare") or {}).get("regressions") else 0
+        elif a.action == "retrieval":
+            res = evals.retrieval(repo, a.save_baseline)
+            _print({"metrics": res["metrics"], "regressions": res["regressions"],
+                    "errors": [c for c in res["cases"] if c.get("error")]})
+            return 1 if res["regressions"] else 0
+        elif a.action == "mine":
+            added = evals.mine(repo)
+            print(f"{len(added)} retrieval case(s) added to .harness/evals/retrieval.toml" if added else
+                  "no new cases: the context log has no expanded packs that are not already cases")
         else:
             res = evals.run(repo)
             if a.action == "baseline":

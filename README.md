@@ -114,7 +114,9 @@ ahk guardrail check [ID] | new <id> [--from PID] | adopt <id> [--baseline] | ret
 ahk feedback review [--scope …] | decide <pid> accept|reject | scan-rework
 ahk verify [ID] [--suite …]      # exit 0 pass · 1 fail · 2 blocked
 ahk install rag|kev|graph [--dry-run]    ahk jev up|down|status    ahk org add <src> --name N
-ahk notify flush|test    ahk eval report|run|baseline    ahk judge gate|rank …
+ahk notify flush|test    ahk judge gate|rank …
+ahk eval report | run | baseline | capture <ID> [--head REV] | replay [--case ID] [--trials N] [--keep] [--baseline]
+ahk eval retrieval [--baseline] | mine        # measure kit changes: see “Evaluating kit changes”
 ahk hook <event>    ahk mcp    ahk monitor [--port N] [--no-open] [--html FILE]
 ```
 
@@ -138,6 +140,27 @@ auto = false    # true: apply fast-forward updates in the background
 Maintainers: Dependabot proposes GitHub Actions updates; the weekly `components` workflow proposes bumps
 of the pinned optional components (`ahk versions check`, releases at least 7 days old); CI fails when
 `plugin/` changes without a new version in `plugin/.claude-plugin/plugin.json`.
+
+## Evaluating kit changes
+
+Changing a skill, an agent, a hook, a context recipe or a retrieval algorithm changes what the agent does;
+`ahk eval` measures it before you adopt it.
+
+```bash
+ahk eval capture PROJ-123          # a shipped feature becomes a golden case in .harness/evals/cases/
+ahk eval replay --trials 3 --baseline   # replay with the current kit and keep it as the reference
+# ...change or update the kit...
+ahk eval replay --trials 3         # pass rate, tokens, cost and time per case, compared with the baseline
+ahk eval mine && ahk eval retrieval --baseline   # retrieval cases from real use, then hit rate / recall / MRR
+```
+
+A replay checks out the commit the feature started from in a throwaway worktree, renders it with the kit
+under test, gives the agent the feature's pre-implementation artifacts, then puts the feature's own tests
+back and runs `ahk verify`. The default agent is `claude -p` with only the project's settings and this
+kit's plugin, edits allowed, the shell only through `ahk`, and a dollar cap per trial (`[evals]` in
+`core/defaults.toml`). Pass rates come with a 95% interval and a sign test across cases, because a few
+agent runs are noisy; a case that always passed and now always fails exits 1. Replays spend real tokens:
+start with one case and one trial.
 
 ## Monitor
 
