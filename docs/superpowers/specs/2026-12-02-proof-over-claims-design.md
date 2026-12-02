@@ -178,6 +178,16 @@ in-place swaps could lose a user's work. What changed:
   out with a note; conflict copies are `<file>.ahk-orig-<time>` and ignored by git.
 - **Red's cause is recorded.** A red that comes only from build or import errors still counts (that is TDD's
   first red), says so, and leaves mutation testing to judge the tests.
+- **A third review** found spellings that slipped past the decision gate. The CLI no longer accepts
+  abbreviated options (`--acc` is not `--accept`), and the kit's own detector — code, not configuration —
+  splits a shell command into simple commands, joins line continuations, and asks the person whenever an
+  `ahk`/`aiharness` invocation carries `--accept`/`--confirm` (any abbreviation) or a decision pair (`review
+  … decide`, `skills … adopt`…) in any order. Indirect writes into `.harness/` (`cd .harness`, `os.rename`,
+  `shutil`, `sponge`, `git … checkout`) ask too; this part is best effort and the signatures stay the real
+  control. A feature whose signed base is missing or does not verify fails closed instead of falling back
+  to `state.json`. The digest writes its objects to a throwaway folder: nothing lands in the repository.
+- The prompts happen only when an agent runs these commands inside Claude Code; a person in a terminal or a
+  CI job is not asked.
 
 ## Out of scope
 

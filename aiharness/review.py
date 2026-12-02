@@ -34,6 +34,9 @@ def _base(repo: Path, state: dict) -> str | None:
     The signed record made at feature start wins over state.json, which a process could edit."""
     from . import evidence
     pinned = evidence.pinned_base(repo, state.get("id", "")) if state.get("id") else None
+    if pinned is None and state.get("id") and (state.get("base_pinned")
+                                               or evidence._signed_file(repo, state["id"], "base.json").exists()):
+        return None  # the signed base is missing or does not verify: never fall back to the editable state
     base = pinned or state.get("base")
     if isinstance(base, str) and re.fullmatch(r"[0-9a-f]{7,40}", base) and _ancestor(repo, base):
         return base

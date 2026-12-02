@@ -378,6 +378,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--evidence", default=""); s.add_argument("--out")
     s = sub.add_parser("hook"); s.add_argument("event", choices=list(hooks.HANDLERS))
     sub.add_parser("mcp")
+    for parser in (p, *sub.choices.values()):
+        parser.allow_abbrev = False  # `--acc` must not mean `--accept`: gates match what is written
     return p
 
 

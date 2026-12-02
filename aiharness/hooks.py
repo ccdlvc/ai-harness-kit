@@ -44,8 +44,42 @@ def _rel(repo: Path, file_path: str) -> str | None:
         return None
 
 
+DECISIONS = {("review", "decide"), ("skills", "adopt"), ("ledger", "label"), ("feedback", "decide"),
+             ("guardrail", "adopt"), ("guardrail", "retire")}
+DECISION_FLAG = re.compile(r"^--(?:acc|conf)")  # --accept / --confirm and any abbreviation of them
+HARNESS_WRITE = re.compile(
+    r"\bcd\s+[\"']?\S*\.harness\b|\bos\.(?:rename|replace|remove|unlink|symlink|makedirs|rmdir|truncate)\s*\("
+    r"|\bshutil\.\w+\s*\(|\bsponge\b|\bPath\([^)]*\.harness[^)]*\)\.(?:write|unlink|rename|replace|touch|symlink)"
+    r"|__import__\(\s*[\"']aiharness")
+
+
+def _simple_commands(command: str) -> list[str]:
+    """The command split into simple commands, line continuations joined: `a \\<newline>b; c` → `a b`, `c`."""
+    joined = re.sub(r"\\\r?\n", "", command)
+    return [part for part in re.split(r"\r?\n|;|&&|\|\||\||&", joined) if part.strip()]
+
+
+def _builtin_hit(command: str) -> dict | None:
+    """What the kit itself always sends to a person: a decision only the user may make (accepting findings or
+    mutants, deciding a review, confirming a judge's doubt, adopting a skill…) in any spelling or order, and
+    writes into .harness/ the configured patterns cannot see. Best effort for writes: the signatures on
+    evidence are the real control."""
+    for part in _simple_commands(command):
+        tokens = re.sub(r"[\"'`()]", " ", part).split()
+        if not any(t.rsplit("/", 1)[-1] in ("ahk", "aiharness") for t in tokens) and "aiharness" not in part:
+            continue
+        words = set(tokens)
+        if any(DECISION_FLAG.match(t) for t in tokens) or any(a in words and b in words for a, b in DECISIONS):
+            return {"name": "human-decision", "always": "ask"}
+    if HARNESS_WRITE.search(command) or (".harness" in command and re.search(r"\bgit\b.*\b(?:checkout|restore|apply)\b",
+                                                                              command)):
+        return {"name": "harness-state", "always": "ask"}
+    return None
+
+
 def _gate(repo: Path, cfg: dict, command: str, intent: str) -> dict | None:
-    hits = [g for g in cfg.get("gate_actions", []) if re.search(g["pattern"], command)]
+    builtin = _builtin_hit(command)
+    hits = ([builtin] if builtin else []) + [g for g in cfg.get("gate_actions", []) if re.search(g["pattern"], command)]
     if not hits:
         return None
     # a person's decision (accepting findings, deciding a review…) is never the judge's: always ask

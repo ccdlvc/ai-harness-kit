@@ -194,7 +194,7 @@ pattern = '\b(npm|pnpm|yarn|bun)\s+(create|init)\b|\bnpx\s+(-y\s+|--yes\s+)?(cre
 [[gate_actions]]
 name = "human-decision"             # accepting findings or mutants, deciding a review, confirming a judge's doubt,
 always = "ask"                      # adopting a skill, labelling an outcome: the person's call, never the agent's
-pattern = '\b(?:ahk|aiharness)\b[^\n;&|]*(?:--accept\b|--confirm\b|\breview\s+decide\b|\bskills\s+adopt\b|\bledger\s+label\b|\bfeedback\s+decide\b|\bguardrail\s+(?:adopt|retire)\b)'
+pattern = '\b(?:ahk|aiharness)\b[^\n;&|]*(?:--acc\w*|--conf\w*|\breview\s+decide\b|\bskills\s+adopt\b|\bledger\s+label\b|\bfeedback\s+decide\b|\bguardrail\s+(?:adopt|retire)\b)'
 [[gate_actions]]
 name = "harness-library"            # calling the harness from code skips the CLI's checks and the gates above
 always = "ask"

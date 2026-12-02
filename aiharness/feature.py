@@ -92,6 +92,9 @@ def init_feature(repo: Path, fid: str, title: str | None = None, size: str | Non
     save(repo, state)
     from . import evidence  # evidence imports this module
     evidence.pin_base(repo, fid, state["base"])  # signed: editing state.json cannot move what a feature changed
+    if state["base"]:
+        state["base_pinned"] = True
+        save(repo, state)
     set_active(repo, fid)
     events.emit(repo, "feature_init", feature=fid, size=size)
     projects.remember(repo)  # for `ahk monitor`

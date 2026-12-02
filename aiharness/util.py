@@ -259,6 +259,11 @@ def _content_tree(repo: Path, depth: int = 0) -> str:
         if real and Path(real).is_file():
             shutil.copyfile(real, index)
         env["GIT_INDEX_FILE"] = str(index)
+        objects = git(repo, "rev-parse", "--path-format=absolute", "--git-path", "objects")
+        if objects:  # new blobs and trees go to the throwaway folder; existing ones are read from the repository
+            (Path(tmp) / "objects").mkdir()
+            env["GIT_OBJECT_DIRECTORY"] = str(Path(tmp) / "objects")
+            env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = objects
         run = lambda *args: subprocess.run(["git", "-C", str(repo), *args], env=env, capture_output=True, text=True)
         added = run("add", "-A", *CODE_PATHS)
         # tracked harness state and tool noise leave the tree too: committing them changes no code

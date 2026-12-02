@@ -280,3 +280,71 @@ class MutationHonestyTest(HardeningCase):
         from aiharness import mutation
         found = {(m["before"], m["after"]) for m in mutation.mutants_of("m.py", "def f(x):\n    return x.strip()\n", None)}
         self.assertIn(("return x.strip()", "return None"), found)
+
+
+class GateSpellingTest(HardeningCase):
+    def test_abbreviated_flags_reordered_words_and_split_lines_still_ask(self):
+        for command in ("ahk tests audit F1 --acc no-tests@feature --reason r",
+                        "ahk record F1 --stage s --conf",
+                        "ahk review --reason x decide F1 code-reviewer accept",
+                        "ahk \\\nrecord F1 --stage s --co\\\nnfirm",
+                        "ahk record F1 --stage s \\\n--confirm",
+                        "bash -c 'ahk tests mutate F1 --accept x --reason y'",
+                        "python3 -m aiharness tests audit F1 --accept x --reason y",
+                        "python3 -c \"__import__('aiharness')\"",
+                        "cd .harness && echo x > features/F1/state.json",
+                        "git -C . checkout -- .harness/features/F1/state.json"):
+            with self.subTest(command=command):
+                self.assertEqual(self.bash(command), "ask")
+        for command in ("ahk review status F1", "ahk tests audit F1", "ahk skills search tdd"):
+            with self.subTest(command=command):
+                self.assertEqual(self.bash(command), "allow")
+
+    def test_the_cli_takes_no_abbreviated_options(self):
+        from aiharness import cli
+        with self.assertRaises(SystemExit):
+            cli.build_parser().parse_args(["tests", "audit", "F1", "--acc", "x"])
+        with self.assertRaises(SystemExit):
+            cli.build_parser().parse_args(["record", "F1", "--stage", "s", "--conf"])
+
+
+class PinTest(HardeningCase):
+    def test_a_deleted_pin_fails_closed_instead_of_trusting_state(self):
+        (self.fdir / "evidence" / "base.json").unlink()
+        self.write("calc.py", IMPL)
+        self.commit_all("work")
+        state = feature.load(self.repo, "F1")
+        state["base"] = subprocess.run(["git", "-C", str(self.repo), "rev-parse", "HEAD"], capture_output=True,
+                                       text=True).stdout.strip()
+        (self.fdir / "state.json").write_text(json.dumps(state))
+        ok, why = checks.run("tests_honest", self.ctx())
+        self.assertFalse(ok)
+        self.assertIn("base", why)
+
+    def test_touching_an_approval_adds_no_review_round(self):
+        rdir = self.fdir / "review"
+        rdir.mkdir()
+        verdict = rdir / "code-reviewer.json"
+        verdict.write_text(json.dumps({"verdict": "changes_requested", "findings": []}))
+        review.sync(self.repo, "F1")
+        verdict.write_text(json.dumps({"verdict": "approve", "findings": []}))
+        review.sync(self.repo, "F1")
+        for _ in range(3):
+            self.write("calc.py", (self.repo / "calc.py").read_text() + "# edit\n")
+            os.utime(verdict)
+            review.sync(self.repo, "F1")
+        self.assertEqual(review._rounds(self.fdir, "code-reviewer"), 1)
+
+
+class DigestSideEffectTest(HardeningCase):
+    def test_the_digest_leaves_no_objects_and_no_index_changes(self):
+        self.write("calc.py", IMPL)
+        self.write("new_module.py", "x = 1\n")
+        index = self.repo / ".git" / "index"
+        before_index = index.read_bytes()
+        count = lambda: subprocess.run(["git", "-C", str(self.repo), "count-objects"], capture_output=True,
+                                       text=True).stdout
+        before = count()
+        worktree_digest(self.repo)
+        self.assertEqual(count(), before)
+        self.assertEqual(index.read_bytes(), before_index)
