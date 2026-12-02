@@ -12,10 +12,9 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from . import changes, config, evidence, feature
+from . import changes, config, evidence
 from .util import read_json, worktree_digest
 
-DEFINITION = re.compile(r"^\s*(?:[-*]\s*)?\**((?:PROP|INV)-\d+)\**\s*[:：\-—]\s*(.+?)\s*$", re.M)
 IDS = re.compile(r"\b(?:PROP|INV)-\d+\b")
 FORMAL_SPECS = ("**/*.tla", "**/*.cfg", "**/*.dfy", "**/*.smt2", "**/*.als", "**/*.lean", "**/*.v", "**/*.thy",
                 "**/*.pml", "**/*.ivy", "**/*.qnt")
@@ -32,11 +31,8 @@ PBT = re.compile(
 
 def definitions(repo: Path, fid: str) -> dict[str, str]:
     """PROP-n / INV-n declared in the feature's artifacts (the first statement of each id wins)."""
-    found: dict[str, str] = {}
-    for doc in sorted(feature.feature_dir(repo, fid).glob("*.md")):
-        for ident, statement in DEFINITION.findall(doc.read_text(errors="replace")):
-            found.setdefault(ident, statement)
-    return found
+    from . import declared
+    return declared.definitions(repo, fid, "properties")
 
 
 def _formal_passed(repo: Path, fid: str) -> tuple[bool, str]:
@@ -102,8 +98,8 @@ def check(repo: Path, fid: str) -> tuple[bool, str]:
         elif ident in named:
             problems.append(f"{ident}: its test in {', '.join(named[ident])} checks nothing yet: write the property")
         else:
-            problems.append(f"{ident}: no test the feature added or changed is tagged with it "
-                            f"(ahk tests scaffold {fid} writes a failing skeleton)")
+            problems.append(f"{ident}: no test the feature added or changed is tagged with it (recording the "
+                            f"stage that declares it writes a skeleton)")
     if problems:
         return False, "; ".join(problems)
     return True, f"{len(declared)} propert{'y' if len(declared) == 1 else 'ies'} tested"

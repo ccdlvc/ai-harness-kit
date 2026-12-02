@@ -166,7 +166,7 @@ class TagsTest(HardeningCase):
         self.assertFalse(checks.run("tests_added_for_each_ac", self.ctx())[0])
 
     def test_a_prop_id_must_sit_in_a_property_based_test_function(self):
-        (self.fdir / "feature.md").write_text("## Properties\n- PROP-1: add commutes\n")
+        (self.fdir / "feature.md").write_text("## Contract [contract]\n### Properties\n- PROP-1: add commutes\n")
         self.write("calc.py", IMPL)
         self.write("tests/test_add.py", "from hypothesis import given, strategies as st\nfrom calc import add\n\n"
                                         "# PROP-1 is covered below\n\ndef test_example():\n    assert add(1, 2) == 3\n")
@@ -177,7 +177,7 @@ class TagsTest(HardeningCase):
         self.assertTrue(properties.check(self.repo, "F1")[0])
 
     def test_full_width_colons_define_ids(self):
-        (self.fdir / "feature.md").write_text("## Properties\n- PROP-1：tổng không âm\n")
+        (self.fdir / "feature.md").write_text("## Contract [contract]\n### Properties\n- PROP-1：tổng không âm\n")
         self.assertEqual(properties.definitions(self.repo, "F1"), {"PROP-1": "tổng không âm"})
 
 

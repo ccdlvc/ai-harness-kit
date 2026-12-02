@@ -1,6 +1,6 @@
 {
   "name": "ai-harness",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Spec-driven, test-driven AI harness for any repository. Requires the `ahk` CLI on PATH (run install.sh).",
   "license": "Apache-2.0"
 }

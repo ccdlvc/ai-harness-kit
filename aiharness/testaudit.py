@@ -71,7 +71,8 @@ DETECTION = P(r"[\"']pytest[\"']\s+in\s+sys\.modules|PYTEST_CURRENT_TEST|os\.(?:
               r"|process\.env\.(?:JEST_WORKER_ID|VITEST)\b|\bcfg!\(test\)|\btesting\.Testing\(\)|\bisTestEnvironment\b")
 LITERAL = P(r"\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'|\b\d+(?:\.\d+)?\b")
 AC = P(r"\bAC-\d+\b")
-SKELETON = P(r"\b(?:PROP|INV)-\d+ is not written yet\b")  # the failure `ahk tests scaffold` leaves in a skeleton
+BLOCKLESS = (RULES["py"], RULES["ruby"])  # tests end by indentation or `end`, not by a closing brace
+SKELETON = P(r"\b(?:AC|EDGE|CT|PROP|INV)-\d+ is not written yet\b")  # the failure a generated skeleton holds
 NO_TESTS = "no-tests@feature"
 WHY = {
     "test-deleted": "a test file was deleted",
@@ -83,7 +84,7 @@ WHY = {
     "expected-changed": "an existing assertion's expected value was edited",
     "test-detection": "production code that checks whether it runs under test",
     "no-tests": "production code changed and no test did",
-    "skeleton": "a scaffolded property test that is not written yet",
+    "skeleton": "a generated test skeleton that is not written yet",
 }
 
 
@@ -190,7 +191,7 @@ def _test_file(repo: Path, since: str, status: str, path: str, renamed_from: str
         return [_finding("test-deleted", path, path)]
     family = _family(path)
     try:
-        now = (repo / path).read_text(errors="replace")
+        now = (repo / path).read_text(encoding="utf-8", errors="replace")
     except OSError:
         return []
     if not family:
@@ -238,7 +239,7 @@ def audit(repo: Path, fid: str) -> list[dict]:
             continue  # moved, not deleted: its new path is audited against the old content
         found += _test_file(repo, since, "M" if path in renames else status, path, renames.get(path))
     for status, path in code:
-        lines = (repo / path).read_text(errors="replace").split("\n") if (repo / path).is_file() else []
+        lines = (repo / path).read_text(encoding="utf-8", errors="replace").split("\n") if (repo / path).is_file() else []
         for number in sorted(changes.added_lines(repo, since, path)):
             text = lines[number - 1] if number <= len(lines) else ""
             if DETECTION.search(text):
@@ -266,30 +267,78 @@ def accept(repo: Path, fid: str, ids: list[str], reason: str) -> None:
                   candidates=list(ids), human={"choice": "accept", "reason": reason[:300]})
 
 
-def tagged(repo: Path, fid: str, pattern: re.Pattern, need: re.Pattern | None = None,
-           asserted: bool = True) -> dict[str, list[str]]:
-    """Ids (AC-n, PROP-n…) that tag a test the feature added or changed: written in the test or within three
-    lines above it, where the test's own lines changed and hold an assertion outside line comments (and, in
-    Python, outside strings) and are no unwritten skeleton — unless not `asserted` — and match `need` outside
-    line comments, when given (a property-based framework). id → files."""
+def _body_end(code: list[str], marker: int, end: int) -> int | None:
+    """The line where the test's first brace block closes (brace languages), read outside strings and comments."""
+    depth, opened = 0, False
+    for n in range(marker, end + 1):
+        for ch in code[n - 1]:
+            if ch == "{":
+                depth, opened = depth + 1, True
+            elif ch == "}":
+                depth -= 1
+                if opened and depth <= 0:
+                    return n
+    return None
+
+
+def _spans_of(lines: list[str], code: list[str], found: list[tuple[int, int, int]],
+              braces: bool) -> list[tuple[int, int, int, int]]:
+    """(window start, start, own end, end) per test. Its own lines end where its body closes (brace languages)
+    or at its last code line, so what follows — the next test's comment or `describe` — is not its; its window
+    adds up to three lines above it that belong to no earlier test (a comment, an enclosing `describe("AC-1")`,
+    a class docstring)."""
+    out, previous = [], 0
+    for start, end, marker in found:
+        own = (_body_end(code, marker, end) if braces else None) or \
+            next((n for n in range(end, start - 1, -1) if _code_line(lines[n - 1])), end)
+        top = start
+        while top - 1 > previous and start - top < 3:
+            top -= 1
+        out.append((top, start, max(own, marker), end))
+        previous = max(own, marker)
+    return out
+
+
+def _tagged_regions(repo: Path, fid: str, pattern: re.Pattern, need: re.Pattern | None = None,
+                    asserted: bool = True):
+    """(id, file, the test's own lines) for each id (AC-n, PROP-n…) that tags a test the feature added or
+    changed: written in the test or in the comments just above it, where the test's own lines changed and
+    hold an assertion outside line comments (and, in Python, outside strings) and are no unwritten skeleton —
+    unless not `asserted` — and match `need` outside line comments, when given (a property-based framework)."""
     cfg = config.load(repo)
     since = changes.base(repo, fid)
-    found: dict[str, list[str]] = {}
     for status, path in changes.changed(repo, since):
         family = _family(path)
         if status == "D" or not family or not changes.is_test(cfg, path) or not (repo / path).is_file():
             continue
-        text = (repo / path).read_text(errors="replace")
+        text = (repo / path).read_text(encoding="utf-8", errors="replace")
         lines, added = text.split("\n"), changes.added_lines(repo, since, path)
         uncommented, code = _views(text, path)
-        for start, end, marker in regions(text, family, path):
+        bodies = code_text(text, Path(path).suffix.lower(), blocks=False).split("\n")
+        for top, start, own, end in _spans_of(lines, bodies, regions(text, family, path), family not in BLOCKLESS):
             changed_code = [n for n in added & set(range(start, end + 1)) if _code_line(lines[n - 1])]
             if not changed_code or (asserted and not family["assert"].search("\n".join(code[start - 1:end]))) \
                     or (need is not None and not need.search("\n".join(uncommented[start - 1:end]))) \
                     or (asserted and SKELETON.search("\n".join(lines[start - 1:end]))):
                 continue
-            for ident in pattern.findall("\n".join(lines[max(0, start - 4):end])):
-                found.setdefault(ident, []).append(path)
+            for ident in dict.fromkeys(pattern.findall("\n".join(lines[top - 1:own]))):
+                yield ident, path, (start, own)
+
+
+def tagged(repo: Path, fid: str, pattern: re.Pattern, need: re.Pattern | None = None,
+           asserted: bool = True) -> dict[str, list[str]]:
+    """id → files of the tests it tags (see _tagged_regions)."""
+    found: dict[str, list[str]] = {}
+    for ident, path, _ in _tagged_regions(repo, fid, pattern, need, asserted):
+        found.setdefault(ident, []).append(path)
+    return found
+
+
+def tagged_texts(repo: Path, fid: str, pattern: re.Pattern) -> dict[str, list[tuple[str, int, int]]]:
+    """id → (file, first line, last line) of the own lines of each written test it tags."""
+    found: dict[str, list[tuple[str, int, int]]] = {}
+    for ident, path, (start, own) in _tagged_regions(repo, fid, pattern):
+        found.setdefault(ident, []).append((path, start, own))
     return found
 
 

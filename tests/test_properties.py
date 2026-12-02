@@ -28,7 +28,7 @@ class PropertiesCase(TempRepoCase):
         self.write("calc.py", "def add(a, b):\n    return a + b\n")
 
     def declare(self, *lines):
-        (self.fdir / "feature.md").write_text("## story\n## Properties\n" + "\n".join(lines) + "\n")
+        (self.fdir / "feature.md").write_text("## Contract [contract]\n### Properties\n" + "\n".join(lines) + "\n")
 
     def gate(self):
         return checks.run("properties_tested", {"repo": self.repo, "feature_dir": self.fdir, "text": ""})

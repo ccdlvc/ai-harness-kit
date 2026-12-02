@@ -1,5 +1,5 @@
-"""Property tests for PROJ-1, started with `ahk tests scaffold PROJ-1`: what must hold for every input, checked
-on generated ones (Hypothesis shrinks a failure to the smallest example)."""
+"""Property tests for PROJ-1, written from the skeletons the harness generated from the contract's properties:
+what must hold for every input, checked on generated ones (Hypothesis shrinks a failure to the smallest one)."""
 import unittest
 
 from hypothesis import given, strategies as st

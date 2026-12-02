@@ -14,11 +14,12 @@ import datetime as _dt
 import hashlib
 import os
 import re
+import shlex
 from pathlib import Path
 
 from . import changes, config, evidence, inplace
 from .judge import ledger
-from .util import worktree_digest
+from .util import git_out, worktree_digest
 
 MIN_TIMEOUT = 30  # seconds a mutant may run at least; a hanging mutant counts as killed
 NO_MUTANTS = "no-mutants@feature"
@@ -157,26 +158,72 @@ def _status(outcome: str, tail: str) -> str:
     return "error"
 
 
-def _native(repo: Path, fid: str, cfg: dict, tests: dict) -> dict:
-    from .verify import _execute
+def _tool(tests: dict) -> dict | None:
+    """A project's own mutation command, or None for the built-in mutator. The built-in one is the default on
+    purpose: the harness picks the mutants and reads only exit codes, while a native tool's report also prints
+    what the agent controls (test names, file names, opt-out comments)."""
+    if not tests.get("mutation_command"):
+        return None
+    return {"name": "command", "command": tests["mutation_command"],
+            "pattern": tests.get("mutation_score_pattern") or "", "scale": tests.get("mutation_score_scale", "percent")}
+
+
+def _measure(output: str, tool: dict) -> tuple[float | None, int | None, int | None]:
+    """(score, killed, survived) from the tool's own output: one pattern holding either a `score` group or
+    `killed` and `survived` groups, taken from its first match (or its last, `pick = "last"`, for tools that
+    print progress lines first)."""
     try:
-        pattern = re.compile(str(tests.get("mutation_score_pattern") or ""))
+        pattern = re.compile(str(tool.get("pattern") or ""))
     except re.error as exc:
-        raise ValueError(f"mutation_score_pattern is not a valid regular expression: {exc}") from exc
-    if "score" not in pattern.groupindex:
-        raise ValueError("mutation_score_pattern needs a named group: (?P<score>…)")
+        raise ValueError(f"mutation tool {tool.get('name')}: pattern is not a valid regular expression: {exc}") from exc
+    groups = set(pattern.groupindex)
+    if "score" not in groups and not {"killed", "survived"} <= groups:
+        raise ValueError(f"mutation tool {tool.get('name')}: pattern needs (?P<score>…) or (?P<killed>…) and "
+                         "(?P<survived>…)")
+    found = list(pattern.finditer(output))
+    if not found:
+        return None, None, None
+    match = found[-1] if str(tool.get("pick", "first")) == "last" else found[0]
+    if "score" in groups and match.group("score") is not None:
+        value = float(match.group("score")) / (100 if str(tool.get("scale", "percent")) == "percent" else 1)
+        return round(value, 4), None, None
+    killed, survived = match.group("killed"), match.group("survived")
+    if killed is None and survived is None:
+        return None, None, None
+    k, s = int(killed or 0), int(survived or 0)
+    return (round(k / (k + s), 4) if k + s else None), k, s
+
+
+def _diff(repo: Path, since: str, files: list[str]) -> str:
+    """The feature's diff of its production files, new (untracked) ones included."""
+    text = git_out(repo, "diff", since, "--", *files) or "" if files else ""
+    tracked = set((git_out(repo, "ls-files", "--", *files) or "").split("\n")) if files else set()
+    for path in (f for f in files if f not in tracked):
+        text += git_out(repo, "diff", "--no-index", "--", "/dev/null", path, codes=(0, 1)) or ""
+    return text
+
+
+def _native(repo: Path, fid: str, cfg: dict, tool: dict, files: list[str], since: str) -> dict:
+    from .verify import _execute
     logs = evidence.folder(repo, fid, "mutation") / "logs" / _dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     logs.mkdir(parents=True, exist_ok=True)
+    diff = logs / "feature.diff"
+    diff.write_text(_diff(repo, since, files))
+    command = str(tool["command"]).replace("{files}", ",".join(shlex.quote(f) for f in files)) \
+        .replace("{diff}", shlex.quote(str(diff)))
+    log = logs / "native.log"
     with inplace.session(repo):  # the tool mutates the tree too: nothing else may run meanwhile
-        tail, rc = _execute(tests["mutation_command"], repo, dict(os.environ),
-                            int(cfg.get("verify", {}).get("timeout_seconds", 3600)), logs / "native.log")
-    found = pattern.search(tail)
-    if not found:
-        raise ValueError(f"mutation_command ran (exit {rc}) but mutation_score_pattern found no score: see {logs}")
-    value = float(found.group("score"))
-    value = value / 100 if str(tests.get("mutation_score_scale", "percent")) == "percent" else value
-    record = {"native": tests["mutation_command"], "exit": rc, "score": round(value, 4), "results": [],
-              "survived": [], "killed": None, "logs": str(logs.relative_to(repo))}
+        _, rc = _execute(command, repo, dict(os.environ), int(cfg.get("verify", {}).get("timeout_seconds", 3600)), log)
+    if rc in (124, 126, 127):
+        raise ValueError(f"the mutation tool did not run to the end (exit {rc}: timed out, not installed or not "
+                         f"executable): see {log}")
+    output = log.read_text(errors="replace").removeprefix(f"$ {command}\n")  # its own words, not our command line
+    value, killed, survived = _measure(output, tool)
+    if value is None:
+        raise ValueError(f"the mutation tool ran (exit {rc}) but its output held no score: see {log}")
+    record = {"native": command, "tool": tool.get("name"), "exit": rc, "score": value, "results": [],
+              "survived": [], "killed": killed, "survivors": survived, "code_files": files,
+              "logs": str(logs.relative_to(repo))}
     evidence.write(repo, fid, "mutation", record)
     return record
 
@@ -184,11 +231,12 @@ def _native(repo: Path, fid: str, cfg: dict, tests: dict) -> dict:
 def run(repo: Path, fid: str) -> dict:
     cfg = config.load(repo)
     tests = cfg.get("tests") or {}
-    if tests.get("mutation_command"):
-        return _native(repo, fid, cfg, tests)
     since = changes.base(repo, fid)
     files = [p for s, p in changes.changed(repo, since)
              if s != "D" and changes.is_code(p) and not changes.is_test(cfg, p) and changes.regular(repo, p)]
+    tool = _tool(tests)
+    if tool:
+        return _native(repo, fid, cfg, tool, files, since)
     candidates = []
     for path in files:
         text = (repo / path).read_text(errors="replace")

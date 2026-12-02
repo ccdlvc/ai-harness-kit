@@ -1,4 +1,4 @@
-"""`ahk tests scaffold`: a failing property-test skeleton for each declared property no test names yet."""
+"""Spec-first test skeletons: written for every declared id when a feature enters implementation."""
 import io
 import os
 import subprocess
@@ -7,64 +7,89 @@ from contextlib import redirect_stdout
 
 from helpers import KIT
 from test_properties import PropertiesCase
-from aiharness import cli, properties, scaffold, testaudit
+from aiharness import checks, cli, declared, feature, properties, scaffold, testaudit
 
 SHIMS = KIT / "tests" / "shims"  # a tiny stand-in for Hypothesis (the kit's tests have no dependencies)
+BASE_CALC = "def add(a, b):\n    raise NotImplementedError\n"
 
 
 class ScaffoldCase(PropertiesCase):
+    def spec(self, acs=(), examples=(), edges=(), cts=(), props=(), interfaces="none"):
+        """A small feature's story and contract sections (only what recording pins counts)."""
+        (self.fdir / "feature.md").write_text("\n".join(
+            ["## Stories [story]", "### Acceptance Criteria", *acs, "### Examples", *examples,
+             "## Contract [contract]", "### Interfaces", interfaces, "### Edge Cases", *edges,
+             "### Contract Tests", *cts, "### Properties", *props]) + "\n")
+
+    def use(self, language):
+        (self.repo / "calc.py").write_text(BASE_CALC)          # no changed code: the stack decides
+        cfg = self.repo / ".harness" / "harness.toml"
+        cfg.write_text(cfg.read_text().split("[stack]")[0] + f'[stack]\nlanguages = ["Markdown", "{language}"]\n')
+
+    def gate(self, name):
+        return checks.run(name, {"repo": self.repo, "feature_dir": self.fdir, "text": ""})
+
     def run_unit(self):
         env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(SHIMS), str(KIT / "tests"), str(self.repo)])}
         return subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-t", "."],
                               cwd=self.repo, env=env, capture_output=True, text=True)
 
 
-class PythonScaffoldTest(ScaffoldCase):
-    def test_a_skeleton_per_property_that_fails_until_written(self):
-        self.declare("- PROP-1: add(a, b) == add(b, a) for all integers",
-                     "- PROP-2: adding zero changes nothing",
-                     "- INV-1: the ledger never goes negative (formal)")
-        result = scaffold.scaffold(self.repo, "F1")
-        self.assertEqual(result["path"], "tests/test_f1_properties.py")
-        self.assertEqual(result["ids"], ["PROP-1", "PROP-2"])
-        self.assertIn("INV-1", result["skipped"])
-        text = (self.repo / result["path"]).read_text()
-        compile(text, result["path"], "exec")
-        for expected in ("from hypothesis import given", "@given(", "# PROP-1", "# PROP-2",
-                         'raise NotImplementedError("PROP-1 is not written yet")'):
-            self.assertIn(expected, text)
-        self.assertNotIn("INV-1", text)
+class PythonSkeletonsTest(ScaffoldCase):
+    def test_one_failing_file_per_kind_that_counts_for_nothing(self):
+        self.spec(acs=["- AC-1: adding two numbers gives their sum"], examples=["AC-1: 2 and 3 → 5"],
+                  edges=["- EDGE-1: add(0, 0) → 0", "| EDGE-2 | add(None, 1) | raises TypeError |"],
+                  cts=["- CT-1: the calculator service answers POST /add with the sum"],
+                  props=["- PROP-1: add(a, b) == add(b, a) for all integers", "- INV-1: never negative (formal)"])
+        results = {r["kind"]: r for r in scaffold.generate(self.repo, "F1")}
+        self.assertEqual({k: (r["path"], r["ids"]) for k, r in results.items()}, {
+            "acceptance": ("tests/test_f1_acceptance.py", ["AC-1"]),
+            "edges": ("tests/test_f1_edges.py", ["EDGE-1", "EDGE-2"]),
+            "contract": ("tests/test_f1_contract.py", ["CT-1"]),
+            "properties": ("tests/test_f1_properties.py", ["PROP-1"])})
+        self.assertIn("INV-1", results["properties"]["skipped"])
+        text = {k: (self.repo / r["path"]).read_text() for k, r in results.items()}
+        for kind, body in text.items():
+            compile(body, kind, "exec")
+        self.assertIn("# example: 2 and 3 → 5", text["acceptance"])
+        self.assertIn("with self.assertRaises(<Error>)", text["edges"])          # EDGE-2 is a negative case
+        self.assertIn("no mock of what the contract is about", text["contract"])
+        self.assertIn("@given(", text["properties"])
         done = self.run_unit()
-        self.assertNotEqual(done.returncode, 0, done.stderr)
-        self.assertIn("PROP-1 is not written yet", done.stderr)
-        ok, why = properties.check(self.repo, "F1")                          # a skeleton proves nothing
-        self.assertFalse(ok)
-        self.assertIn("checks nothing yet", why)
-        self.assertIn("no-assertion", {f["rule"] for f in testaudit.audit(self.repo, "F1")})
+        self.assertNotEqual(done.returncode, 0)
+        for ident in ("AC-1", "EDGE-1", "EDGE-2", "CT-1", "PROP-1"):
+            self.assertIn(f"{ident} is not written yet", done.stderr)
+        for gate in ("tests_added_for_each_ac", "edges_tested", "contracts_tested", "properties_tested", "tests_honest"):
+            self.assertFalse(self.gate(gate)[0], gate)
+        self.assertIn("checks nothing yet", self.gate("edges_tested")[1])
+        self.assertIn("skeleton", {f["rule"] for f in testaudit.audit(self.repo, "F1")})
 
-    def test_written_properties_pass_and_a_rerun_adds_only_new_ids(self):
+    def test_written_tests_pass_and_a_new_id_gets_its_own_file(self):
         self.declare("- PROP-1: add(a, b) == add(b, a) for all integers")
-        path = self.repo / scaffold.scaffold(self.repo, "F1")["path"]
+        path = self.repo / scaffold.generate(self.repo, "F1")[0]["path"]
         path.write_text(path.read_text().replace(
             'raise NotImplementedError("PROP-1 is not written yet")', "self.assertEqual(add(a, a), a + a)")
-            .replace("import unittest\n", "import unittest\n\nfrom calc import add\n")
+            .replace("import unittest\n", "import unittest\n\nfrom calc import add\n", 1)
             .replace("(self, value)", "(self, a)"))
         done = self.run_unit()
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertTrue(properties.check(self.repo, "F1")[0], properties.check(self.repo, "F1")[1])
-        again = scaffold.scaffold(self.repo, "F1")
-        self.assertEqual((again["ids"], again["path"]), ([], None))
+        self.assertEqual([r["path"] for r in scaffold.generate(self.repo, "F1")], [None])   # nothing left
         self.declare("- PROP-1: add(a, b) == add(b, a) for all integers", "- PROP-2: add(a, 0) == a")
-        more = scaffold.scaffold(self.repo, "F1")
+        [more] = [r for r in scaffold.generate(self.repo, "F1") if r["path"]]
         self.assertEqual((more["ids"], more["path"]), (["PROP-2"], "tests/test_f1_properties_2.py"))
         self.assertIn("class F1Properties2(", (self.repo / more["path"]).read_text())
 
-    def test_dry_run_writes_nothing_and_no_properties_means_nothing_to_do(self):
-        self.assertEqual(scaffold.scaffold(self.repo, "F1")["ids"], [])
-        self.declare("- PROP-1: add(a, b) == add(b, a) for all integers")
-        result = scaffold.scaffold(self.repo, "F1", dry_run=True)
-        self.assertIn("@given(", result["text"])
-        self.assertFalse((self.repo / result["path"]).exists())
+    def test_nothing_declared_nothing_written(self):
+        self.assertEqual(scaffold.generate(self.repo, "F1"), [])
+        self.assertEqual(sorted(p.name for p in (self.repo / "tests").iterdir()), ["__init__.py"])
+
+    def test_declarations_read_lists_and_table_rows(self):
+        self.spec(acs=["- AC-1: adds"], edges=["| EDGE-1 | prices | [] | 0 |", "|---|---|---|---|",
+                                               "- **EDGE-2**: a negative price → ValueError"])
+        self.assertEqual(declared.definitions(self.repo, "F1", "edges"),
+                         {"EDGE-1": "prices | [] | 0", "EDGE-2": "a negative price → ValueError"})
+        self.assertEqual(declared.definitions(self.repo, "F1", "acceptance"), {"AC-1": "adds"})
 
     def test_it_never_writes_outside_the_repository(self):
         self.declare("- PROP-1: add(a, b) == add(b, a) for all integers")
@@ -73,128 +98,165 @@ class PythonScaffoldTest(ScaffoldCase):
         (self.repo / "tests").rename(self.repo / "tests-real")
         (self.repo / "tests").symlink_to(outside, target_is_directory=True)
         with self.assertRaises(scaffold.ScaffoldError):
-            scaffold.scaffold(self.repo, "F1")
+            scaffold.generate(self.repo, "F1")
         self.assertEqual(list(outside.iterdir()), [])
         (self.repo / "tests").unlink()
+        (self.repo / "tests").symlink_to(self.tmp / "missing")                  # a dangling link
+        with self.assertRaises(scaffold.ScaffoldError):
+            scaffold.generate(self.repo, "F1")
+        (self.repo / "tests").unlink()
         (self.repo / "tests").mkdir()
-        (self.repo / "tests" / "test_f1_properties.py").symlink_to(outside / "planted.py")   # dangling link
-        result = scaffold.scaffold(self.repo, "F1")
+        (self.repo / "tests" / "test_f1_properties.py").symlink_to(outside / "planted.py")
+        [result] = scaffold.generate(self.repo, "F1")
         self.assertEqual(result["path"], "tests/test_f1_properties_2.py")
         self.assertFalse((outside / "planted.py").exists())
 
-    def test_the_cli_writes_and_reports(self):
-        self.declare("- PROP-1: add(a, b) == add(b, a) for all integers")
+
+class EnteringImplementationTest(ScaffoldCase):
+    def record_contract(self):
+        state = feature.load(self.repo, "F1")
+        stages = list(state["stages"])
+        for sid in stages[:stages.index("contract")]:
+            state["stages"][sid] = {"status": "recorded", "artifacts": [], "pins": []}
+        feature.save(self.repo, state)
         cwd = os.getcwd()
         os.chdir(self.repo)
         try:
             with redirect_stdout(io.StringIO()) as out:
-                self.assertEqual(cli.main(["tests", "scaffold", "F1"]), 0, out.getvalue())
+                code = cli.main(["record", "F1", "--stage", "contract", "--confirm"])
         finally:
             os.chdir(cwd)
-        self.assertIn("tests/test_f1_properties.py", out.getvalue())
-        self.assertIn("PROP-1", out.getvalue())
-        self.assertIn("hypothesis", out.getvalue())                         # not in the project's dependencies
+        return code, out.getvalue()
+
+    def test_recording_the_last_design_stage_writes_the_skeletons(self):
+        self.spec(acs=["- AC-1: adding two numbers gives their sum"], examples=["AC-1: 2 and 3 → 5"],
+                  edges=["- EDGE-1: add(a=0, b=0) → 0"], props=["- PROP-1: add(a, b) == add(b, a)"],
+                  interfaces="`add(a: int, b: int) -> int`")
+        code, out = self.record_contract()
+        self.assertEqual(code, 0, out)
+        self.assertIn("spec-first tests written", out)
+        for path in ("tests/test_f1_acceptance.py", "tests/test_f1_edges.py", "tests/test_f1_properties.py"):
+            self.assertIn(path, out)
+            self.assertTrue((self.repo / path).is_file(), path)
+
+    def test_a_contract_with_happy_paths_only_is_refused(self):
+        self.spec(acs=["- AC-1: adds"], examples=["AC-1: 2 and 3 → 5"], edges=["- EDGE-1: a = 0 → the other number"],
+                  interfaces="`add(a: int, b: int) -> int`")
+        code, out = self.record_contract()
+        self.assertEqual(code, 1, out)
+        self.assertIn("add(b): try 0, negative", out)
+        self.assertFalse((self.repo / "tests" / "test_f1_acceptance.py").exists())
+
+    def test_a_skeleton_problem_never_blocks_the_record(self):
+        self.spec(acs=["- AC-1: adds"], examples=["AC-1: 2 and 3 → 5"])
+        (self.repo / "calc.py").write_text(BASE_CALC)                          # no language to go on
+        code, out = self.record_contract()
+        self.assertEqual(code, 0, out)
+        self.assertIn("warning: no test skeletons written: cannot tell the feature's language", out)
+
+    def test_a_stack_without_templates_is_told_to_write_the_tests(self):
+        self.spec(acs=["- AC-1: adds"], examples=["AC-1: 2 and 3 → 5"])
+        self.use("C#")
+        code, out = self.record_contract()
+        self.assertEqual(code, 0, out)
+        self.assertIn("no skeletons for Markdown, C# yet: write the tests yourself", out)
 
 
 class LanguagesTest(ScaffoldCase):
-    WRITTEN = {
-        "ts": "fc.assert(fc.property(fc.array(fc.integer()), (values) => values.length >= 0));",
-        "js": "fc.assert(fc.property(fc.array(fc.integer()), (values) => values.length >= 0));",
-        "java": "assertTrue(values.size() >= 0);",
-        "kotlin": "assertTrue(values.size >= 0)",
-        "go": "if err := quick.Check(func(values []int) bool { return len(values) >= 0 }, nil); err != nil { t.Error(err) }",
-        "rust": "prop_assert!(values.len() >= 0);",
+    PROPERTY = {  # language → (path, library, failure, a written property)
+        "TypeScript": ("tests/f1.properties.test.ts", 'import fc from "fast-check";',
+                       'throw new Error("PROP-1 is not written yet");',
+                       "fc.assert(fc.property(fc.array(fc.integer()), (values) => values.length >= 0));"),
+        "JavaScript": ("tests/f1.properties.test.js", 'import fc from "fast-check";',
+                       'throw new Error("PROP-1 is not written yet");',
+                       "fc.assert(fc.property(fc.array(fc.integer()), (values) => values.length >= 0));"),
+        "Java": ("src/test/java/properties/F1PropertiesTest.java", "import net.jqwik.api.Property;",
+                 'throw new UnsupportedOperationException("PROP-1 is not written yet");',
+                 "assertTrue(values.size() >= 0);"),
+        "Kotlin": ("src/test/kotlin/properties/F1PropertiesTest.kt", "import net.jqwik.api.Property",
+                   'TODO("PROP-1 is not written yet")', "assertTrue(values.size >= 0)"),
+        "Go": ("f1_properties_test.go", '"testing/quick"', 'panic("PROP-1 is not written yet")',
+               "if err := quick.Check(func(values []int) bool { return len(values) >= 0 }, nil); err != nil { t.Error(err) }"),
+        "Rust": ("tests/f1_properties.rs", "use proptest::prelude::*;", 'panic!("PROP-1 is not written yet");',
+                 "prop_assert!(values.len() >= 0);"),
     }
-    EXPECT = {
-        "ts": ("tests/f1.properties.test.ts", 'import fc from "fast-check";', 'throw new Error("PROP-1 is not written yet");'),
-        "js": ("tests/f1.properties.test.js", 'import fc from "fast-check";', 'throw new Error("PROP-1 is not written yet");'),
-        "java": ("src/test/java/properties/F1PropertiesTest.java", "import net.jqwik.api.Property;",
-                 'throw new UnsupportedOperationException("PROP-1 is not written yet");'),
-        "kotlin": ("src/test/kotlin/properties/F1PropertiesTest.kt", "import net.jqwik.api.Property",
-                   'TODO("PROP-1 is not written yet")'),
-        "go": ("f1_properties_test.go", '"testing/quick"', 'panic("PROP-1 is not written yet")'),
-        "rust": ("tests/f1_properties.rs", "use proptest::prelude::*;", 'panic!("PROP-1 is not written yet");'),
+    ACCEPTANCE = {  # language → (path, a marker, failure, a written test)
+        "TypeScript": ("tests/f1.acceptance.test.ts", 'describe("F1 acceptance"',
+                       'throw new Error("AC-1 is not written yet");', "expect(total([2, 3])).toBe(5);"),
+        "Java": ("src/test/java/properties/F1AcceptanceTest.java", "import org.junit.jupiter.api.Test;",
+                 'throw new UnsupportedOperationException("AC-1 is not written yet");', "assertEquals(5, total(2, 3));"),
+        "Kotlin": ("src/test/kotlin/properties/F1AcceptanceTest.kt", "import org.junit.jupiter.api.Test",
+                   'TODO("AC-1 is not written yet")', "assertEquals(5, total(2, 3))"),
+        "Go": ("f1_acceptance_test.go", 'import "testing"', 'panic("AC-1 is not written yet")',
+               'if total(2, 3) != 5 { t.Error("not 5") }'),
+        "Rust": ("tests/f1_acceptance.rs", "#[test]", 'panic!("AC-1 is not written yet");', "assert_eq!(total(2, 3), 5);"),
     }
 
-    def test_each_stack_gets_its_library_and_a_skeleton_that_counts_for_nothing(self):
-        self.declare("- PROP-1: the total of the prices list equals their sum")
-        for lang, (path, library, failing) in self.EXPECT.items():
-            with self.subTest(lang=lang):
-                result = scaffold.scaffold(self.repo, "F1", lang=lang)
+    def check_kind(self, table, pattern, need=None):
+        for language, (path, marker, failing, written) in table.items():
+            with self.subTest(language=language):
+                self.use(language)
+                [result] = [r for r in scaffold.generate(self.repo, "F1") if r["path"]]
                 self.assertEqual(result["path"], path)
                 text = (self.repo / path).read_text()
-                self.assertIn(library, text)
-                self.assertIn(failing, text)
-                self.assertIn("PROP-1", text)
-                self.assertNotIn("PROP-1", testaudit.tagged(self.repo, "F1", properties.IDS))   # checks nothing
-                (self.repo / path).write_text(text.replace(failing, self.WRITTEN[lang]))         # written now
-                self.assertIn("PROP-1", testaudit.tagged(self.repo, "F1", properties.IDS, need=properties.PBT))
+                for expected in (marker, failing):
+                    self.assertIn(expected, text)
+                self.assertNotIn(result["ids"][0], testaudit.tagged(self.repo, "F1", pattern))    # checks nothing
+                (self.repo / path).write_text(text.replace(failing, written))                      # written now
+                self.assertIn(result["ids"][0], testaudit.tagged(self.repo, "F1", pattern, need=need))
                 (self.repo / path).unlink()
 
-    def test_the_language_comes_from_the_changed_code_then_the_stack(self):
-        self.declare("- PROP-1: add(a, b) == add(b, a) for all integers")
-        self.assertEqual(scaffold.scaffold(self.repo, "F1", dry_run=True)["lang"], "python")   # calc.py changed
-        (self.repo / "calc.py").write_text("def add(a, b):\n    raise NotImplementedError\n")
-        cfg = self.repo / ".harness" / "harness.toml"
-        cfg.write_text(cfg.read_text() + '[stack]\nlanguages = ["Markdown", "Go"]\n')
-        self.assertEqual(scaffold.scaffold(self.repo, "F1", dry_run=True)["lang"], "go")
-        cfg.write_text(cfg.read_text().replace('"Markdown", "Go"', '"Markdown"'))
-        with self.assertRaises(scaffold.ScaffoldError):
-            scaffold.scaffold(self.repo, "F1", dry_run=True)
-        with self.assertRaises(scaffold.ScaffoldError):
-            scaffold.scaffold(self.repo, "F1", lang="cobol", dry_run=True)
+    def test_property_skeletons_in_each_stack_library(self):
+        self.declare("- PROP-1: the total of the prices list equals their sum")
+        self.check_kind(self.PROPERTY, properties.IDS, need=properties.PBT)
+
+    def test_plain_skeletons_in_each_stack(self):
+        self.spec(acs=["- AC-1: the total is the sum of the prices"], examples=["AC-1: 2 and 3 → 5"])
+        self.check_kind(self.ACCEPTANCE, declared.ids_of("acceptance"))
 
     def test_hints_never_hold_a_property_that_is_always_true(self):
         self.declare("- PROP-1: the total of the prices list equals their sum")
-        for lang in ("ts", "go", "rust"):
-            text = scaffold.scaffold(self.repo, "F1", lang=lang, dry_run=True)["text"]
+        for language in ("TypeScript", "Go", "Rust"):
+            self.use(language)
+            [result] = scaffold.generate(self.repo, "F1")
+            text = (self.repo / result["path"]).read_text()
             self.assertIn("<the property>", text)
             self.assertNotRegex(text, r"=>\s*true|return true")
+            (self.repo / result["path"]).unlink()
+
+    def test_the_language_comes_from_changed_then_cited_code_then_the_stack(self):
+        self.declare("- PROP-1: add(a, b) == add(b, a) for all integers")
+        self.assertEqual(scaffold.generate(self.repo, "F1")[0]["lang"], "python")   # calc.py changed
+        (self.repo / "tests" / "test_f1_properties.py").unlink()
+        (self.repo / "calc.py").write_text(BASE_CALC)
+        self.write("pkg/calc/calc.go", "package calc\n\nfunc Add(a, b int) int { return a + b }\n")
+        self.commit_all("go code")
+        text = (self.fdir / "feature.md").read_text()
+        (self.fdir / "feature.md").write_text(text + "## Impact [impact]\n`pkg/calc/calc.go`: Add\n")
+        [result] = scaffold.generate(self.repo, "F1")
+        self.assertEqual((result["lang"], result["path"]), ("go", "pkg/calc/f1_properties_test.go"))
+        self.assertTrue((self.repo / result["path"]).read_text().startswith("package calc\n"))
 
     def test_skeletons_land_in_the_module_and_package_of_the_changed_code(self):
-        self.declare("- PROP-1: add(a, b) == add(b, a) for all integers")
-        (self.repo / "calc.py").write_text("def add(a, b):\n    raise NotImplementedError\n")   # back to the base
+        self.spec(cts=["- CT-1: POST /receipts answers 201 with a body valid against the schema"])
+        (self.repo / "calc.py").write_text(BASE_CALC)
         self.write("services/api/build.gradle.kts", "plugins { kotlin(\"jvm\") }\n")
         self.write("services/api/src/main/kotlin/com/example/calc/Calc.kt", "package com.example.calc\n\nfun add(a: Int, b: Int) = a + b\n")
-        self.write("services/legacy/pom.xml", "<project/>\n")
-        self.write("services/legacy/src/main/java/com/example/old/Old.java", "package com.example.old;\n\nclass Old {}\n")
-        self.write("crates/calc/Cargo.toml", "[package]\nname = \"calc\"\n")
-        self.write("crates/calc/src/lib.rs", "pub fn add(a: i64, b: i64) -> i64 { a + b }\n")
-        self.write("services/py/pyproject.toml", "[project]\nname = \"py\"\n")
-        self.write("services/py/src/py/calc.py", "def add(a, b):\n    return a + b\n")
-        self.write("web/package.json", '{"devDependencies": {"vitest": "1", "fast-check": "3"}}\n')
-        self.write("web/src/calc.ts", "export const add = (a: number, b: number) => a + b;\n")
-        expect = {"kotlin": ("services/api/src/test/kotlin/com/example/calc/F1PropertiesTest.kt", "package com.example.calc\n"),
-                  "java": ("services/legacy/src/test/java/com/example/old/F1PropertiesTest.java", "package com.example.old;\n"),
-                  "rust": ("crates/calc/tests/f1_properties.rs", "// Property tests for F1"),
-                  "python": ("services/py/tests/test_f1_properties.py", '"""Property tests for F1'),
-                  "ts": ("web/tests/f1.properties.test.ts", "// Property tests for F1")}
-        for lang, (path, start) in expect.items():
-            with self.subTest(lang=lang):
-                result = scaffold.scaffold(self.repo, "F1", lang=lang, dry_run=True)
-                self.assertEqual(result["path"], path)
-                self.assertTrue(result["text"].startswith(start), result["text"][:80])
-        result = scaffold.scaffold(self.repo, "F1", lang="ts", dry_run=True)
-        self.assertIn('import { describe, it } from "vitest";', result["text"])
-        self.assertEqual(result["notes"], [])                                # fast-check is in web/package.json
+        self.write("services/api/src/integrationTest/kotlin/.keep", "")
+        self.write("services/api/openapi.yaml", "openapi: 3.0.0\n")
+        [result] = scaffold.generate(self.repo, "F1")
+        self.assertEqual(result["path"],
+                         "services/api/src/integrationTest/kotlin/com/example/calc/F1ContractTest.kt")
+        text = (self.repo / result["path"]).read_text()
+        self.assertTrue(text.startswith("package com.example.calc\n"))
+        self.assertIn("services/api/openapi.yaml (swagger-request-validator or RestAssured)", text)
 
     def test_statements_cannot_break_the_build_and_go_names_carry_the_feature(self):
-        self.declare("- PROP-1: paths like C:\\users\\x keep their drive letter")
-        self.assertIn("C:\\\\users", scaffold.scaffold(self.repo, "F1", lang="java", dry_run=True)["text"])
-        self.assertIn("func TestF1Prop1Paths", scaffold.scaffold(self.repo, "F1", lang="go", dry_run=True)["text"])
-
-    def test_a_dangling_tests_link_is_reported_not_a_traceback(self):
-        self.declare("- PROP-1: add(a, b) == add(b, a) for all integers")
-        (self.repo / "tests").rename(self.repo / "tests-real")
-        (self.repo / "tests").symlink_to(self.tmp / "missing")
-        with self.assertRaises(scaffold.ScaffoldError):
-            scaffold.scaffold(self.repo, "F1")
-
-    def test_go_uses_the_package_of_the_changed_code(self):
-        self.declare("- PROP-1: add(a, b) == add(b, a) for all integers")
-        self.write("pkg/calc/calc.go", "package calc\n\nfunc Add(a, b int) int { return a + b }\n")
-        result = scaffold.scaffold(self.repo, "F1", dry_run=True)
-        self.assertEqual((result["lang"], result["path"]), ("python", "tests/test_f1_properties.py"))
-        result = scaffold.scaffold(self.repo, "F1", lang="go", dry_run=True)
-        self.assertEqual(result["path"], "pkg/calc/f1_properties_test.go")
-        self.assertTrue(result["text"].startswith("package calc\n"))
+        self.spec(edges=["- EDGE-1: paths like C:\\users\\x keep their drive letter"])
+        self.use("Java")
+        [java] = scaffold.generate(self.repo, "F1")
+        self.assertIn("C:\\\\users", (self.repo / java["path"]).read_text())
+        (self.repo / java["path"]).unlink()
+        self.use("Go")
+        [go] = scaffold.generate(self.repo, "F1")
+        self.assertIn("func TestF1Edge1Paths", (self.repo / go["path"]).read_text())

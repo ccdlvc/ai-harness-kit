@@ -254,6 +254,14 @@ class AuditLanguagesTest(TempRepoCase):
         self.assertIn("PROP-1", self.tags(need=properties.PBT))
 
 
+class FileNamesTest(TestsCase):
+    def test_a_carriage_return_in_a_file_name_keeps_the_file_in_view(self):
+        self.write("hidden\rcalc.py", "def f():\n    return 1\n")
+        changed = [p for _, p in changes.changed(self.repo, changes.base(self.repo, "F1"))]
+        self.assertIn("hidden\rcalc.py", changed)
+        self.assertTrue((self.repo / "hidden\rcalc.py").is_file())
+
+
 class AcTraceTest(TestsCase):
     def test_ac_ids_must_be_in_a_test_the_feature_changed(self):
         (self.fdir / "story.md").write_text("## Acceptance Criteria\n- AC-1: adds\n")

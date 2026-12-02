@@ -30,14 +30,22 @@ See also `.harness/invariants.md`.
 1. Read the feature brief: `ahk status`, the contract and the acceptance criteria you were given.
 2. Pull context only as needed: `ahk context prepare "<task>"`, then `ahk context expand <id>`;
    use `graphify query|explain|path` for code relationships before grep.
-3. **RED:** write the test first, with the AC id (e.g. `AC-2`) on the test's line or just above it. Run it;
-   it must fail for the right reason. Each assertion must be able to fail: no `assert True`, no test
-   without an assertion.
-   For each `PROP-n` / `INV-n` in the brief, write a property-based test that names the id and checks the
-   statement for generated inputs (Hypothesis, fast-check, jqwik or Kotest, rapid or testing/quick,
-   proptest, SwiftCheck, Eris, FsCheck — whichever this stack uses). `ahk tests scaffold <ID>` writes a
-   failing skeleton per property to start from: replace each failure with the real property and narrow
-   the generators to the real inputs. A skeleton left as it is fails every gate.
+3. **RED:** the harness already wrote a failing skeleton for every id in the spec when the feature entered
+   implementation (`ahk record` listed the files; in a stack it has no templates for, write them yourself,
+   one per id): acceptance tests for each `AC-n`, boundary and negative
+   tests for each `EDGE-n`, contract and integration tests for each `CT-n`, property tests for each
+   `PROP-n` / `INV-n`. Write each one: replace the failure with the real test, keeping the id on the test's
+   line or just above it. Run it; it must fail for the right reason. Each assertion must be able to fail:
+   no `assert True`, no test without an assertion, no property that always holds.
+   - An acceptance test states its AC example's expected values exactly as the ticket gives them; a value
+     that merely passes is refused.
+   - A negative edge case checks the exact error; a boundary case the exact result.
+   - A contract test exercises the real boundary (the service, the database with its migrations, the
+     queue), never a mock of the thing the contract is about.
+   - A property test checks the statement for generated inputs (Hypothesis, fast-check, jqwik or Kotest,
+     rapid or testing/quick, proptest — whichever this stack uses), with generators narrowed to the real
+     inputs.
+   A skeleton left as it is fails every gate.
 4. **GREEN:** the minimal change that makes it pass.
 5. **REFACTOR:** clean up. Remove everything the change superseded — code, tests, fixtures, config.
    Deleting a test or feature file goes through the action gate and needs the behaviour to be gone.

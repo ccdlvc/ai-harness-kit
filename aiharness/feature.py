@@ -333,7 +333,20 @@ def record(repo: Path, fid: str, sid: str, artifacts: list[str] | None = None,
     if nxt is None:
         events.emit(repo, "feature_done", feature=fid)
         _close(repo, fid, fdir)
+    elif stages_mod.get(stage_list, nxt).get("task_type") == "implement":
+        state["skeletons"] = _skeletons(repo, fid)  # reported by the caller, not saved
     return state
+
+
+def _skeletons(repo: Path, fid: str) -> list[dict]:
+    """Spec-first tests: entering implementation writes a failing skeleton for every declared id (AC, EDGE, CT,
+    PROP, INV) no test names yet. A problem is reported, never a reason to refuse the record."""
+    from . import scaffold
+    try:
+        return scaffold.generate(repo, fid)
+    except Exception as exc:  # noqa: BLE001 — the stage is recorded already; say what went wrong instead
+        return [{"error": str(exc) if isinstance(exc, (scaffold.ScaffoldError, FeatureError, OSError))
+                 else f"{type(exc).__name__}: {exc}"}]
 
 
 def _close(repo: Path, fid: str, fdir: Path) -> None:

@@ -78,9 +78,16 @@ review_min_evidence = 3              # changed files an approving reviewer must 
 mutation_min_score = 0.6
 mutation_max_mutants = 15
 mutation_timeout_factor = 3          # × the clean run's duration, at least 30 s
-mutation_command = ""                # a native tool instead (mutmut, Stryker, PIT, cargo-mutants…) …
-mutation_score_pattern = ""          # … with a regex holding a named group "score" (percent or fraction)
+mutation_command = ""                # a native tool instead of the built-in mutator ({files}: the changed production
+                                     # files, {diff}: a file with the feature's diff) — it trusts the tool's report …
+mutation_score_pattern = ""          # … read with a regex holding a named group "score" (percent or fraction)
 require_properties = false           # true: every feature declares at least one PROP-n / INV-n
+require_edges = true                 # the contract names an edge case (EDGE-n) for every interface parameter
+require_contract_tests = true        # interfaces across a service or database boundary declare CT-n
+require_example_values = true        # an acceptance test states the expected values of its AC's example
+boundary_globs = ["**/openapi*.yaml", "**/openapi*.yml", "**/openapi*.json", "**/swagger*.*", "**/asyncapi*.*",
+                  "**/*.proto", "**/*.avsc", "**/*.graphql", "**/*.graphqls", "**/migrations/**",
+                  "**/db/changelog/**", "**/*.sql", "**/pacts/**"]   # a change here needs a CT-n
 
 [evals]
 # Golden-feature replay (ahk eval capture / replay). The agent gets the case prompt on stdin; {kit} is this

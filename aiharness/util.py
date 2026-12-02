@@ -73,15 +73,22 @@ def today() -> _dt.date:
     return _dt.date.today()
 
 
+def _run_git(repo: Path, args: tuple) -> tuple[int, str]:
+    """git's exit code and stdout, decoded as UTF-8 without newline translation: a file in another encoding must
+    not crash a gate, and a `\r` in a file name must not turn into a different name."""
+    result = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, check=False)
+    return result.returncode, result.stdout.decode("utf-8", "replace")
+
+
 def git(repo: Path, *args: str) -> str | None:
-    result = subprocess.run(["git", "-C", str(repo), *args], text=True, capture_output=True, check=False)
-    return result.stdout.strip() if result.returncode == 0 else None
+    code, out = _run_git(repo, args)
+    return out.strip() if code == 0 else None
 
 
 def git_out(repo: Path, *args: str, codes: tuple = (0,)) -> str | None:
     """git stdout as is (git() strips it, which corrupts patches); None unless the exit code is in `codes`."""
-    result = subprocess.run(["git", "-C", str(repo), *args], text=True, capture_output=True, check=False)
-    return result.stdout if result.returncode in codes else None
+    code, out = _run_git(repo, args)
+    return out if code in codes else None
 
 
 def repo_root(start: Path) -> Path:

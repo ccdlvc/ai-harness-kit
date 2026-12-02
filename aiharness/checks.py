@@ -87,6 +87,14 @@ def _properties_tested(ctx: dict) -> tuple[bool, str]:
     return properties.check(Path(ctx["repo"]), Path(ctx["feature_dir"]).name)
 
 
+def _spec(gate: str, with_text: bool = False) -> Callable[[dict], tuple[bool, str]]:
+    def run(ctx: dict) -> tuple[bool, str]:
+        from . import spectests
+        args = (Path(ctx["repo"]), Path(ctx["feature_dir"]).name) + ((ctx.get("text") or "",) if with_text else ())
+        return getattr(spectests, gate)(*args)
+    return run
+
+
 def _mutation_score_met(ctx: dict) -> tuple[bool, str]:
     from . import mutation
     return mutation.verdict(Path(ctx["repo"]), Path(ctx["feature_dir"]).name)
@@ -169,6 +177,11 @@ REGISTRY: dict[str, Callable[[dict], tuple[bool, str]]] = {
     "mutation_score_met": _fail_closed(_mutation_score_met),
     "properties_tested": _fail_closed(_properties_tested),
     "tests_added_for_each_ac": _fail_closed(_tests_added_for_each_ac),
+    "edges_declared": _spec("edges_declared", with_text=True),
+    "contract_tests_declared": _spec("contract_tests_declared", with_text=True),
+    "edges_tested": _fail_closed(_spec("edges_tested")),
+    "contracts_tested": _fail_closed(_spec("contracts_tested")),
+    "acceptance_examples_tested": _fail_closed(_spec("acceptance_examples_tested")),
     "all_active_reviewers_approve": _all_active_reviewers_approve,
     "verification_passed": _verification_passed,
     "citations_resolve": _citations_resolve,

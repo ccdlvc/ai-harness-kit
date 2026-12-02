@@ -128,3 +128,41 @@ class MutationRunTest(MutationRunCase):
         self.write(".harness/harness.toml", script)
         self.assertEqual(mutation.run(self.repo, "F1")["score"], 0.825)
         self.assertTrue(checks.run("mutation_score_met", self.ctx())[0])
+
+
+
+class NativeCommandTest(MutationRunCase):
+    def command(self, command, pattern=r"score: (?P<score>[0-9.]+)%"):
+        self.write("tests/test_calc.py", STRONG)
+        self.write(".harness/harness.toml", textwrap.dedent(f'''
+            version = 1
+            [verify]
+            suites = ["unit"]
+            [verify.commands]
+            unit = "true"
+            [tests]
+            mutation_command = "{command}"
+            mutation_score_pattern = '{pattern}'
+        '''))
+
+    def test_it_gets_the_changed_files_and_the_diff(self):
+        self.command("echo mutating {files} with {diff}; echo score: 66.67%")
+        record = mutation.run(self.repo, "F1")
+        self.assertEqual(record["score"], 0.6667)
+        log = next((self.repo / record["logs"]).glob("*.log")).read_text()
+        self.assertIn("mutating calc.py with ", log)
+        self.assertTrue(checks.run("mutation_score_met", self.ctx())[0])
+
+    def test_only_the_tools_own_output_counts(self):
+        self.command("true {files}")                              # prints nothing: a file name is the only match
+        self.write("score: 100% of it.py", "X = 1\n")
+        with self.assertRaisesRegex(ValueError, "held no score"):
+            mutation.run(self.repo, "F1")
+        self.command("no-such-mutation-tool {files}")             # not installed
+        with self.assertRaisesRegex(ValueError, "did not run"):
+            mutation.run(self.repo, "F1")
+        self.assertFalse(checks.run("mutation_score_met", self.ctx())[0])
+
+    def test_it_keeps_reading_the_first_score(self):
+        self.command("echo score: 55.0%; echo zzz.js score: 100.0%")
+        self.assertEqual(mutation.run(self.repo, "F1")["score"], 0.55)

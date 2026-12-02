@@ -116,7 +116,6 @@ ahk verify [ID] [--suite …]      # exit 0 pass · 1 fail · 2 blocked
 ahk install rag|kev|graph [--dry-run]    ahk jev up|down|status    ahk org add <src> --name N
 ahk notify flush|test    ahk judge gate|rank … | calibrate [--backend kev|llm]   # thresholds vs labelled outcomes
 ahk tests audit | prove | properties | mutate | check [ID] [--accept ID --reason …]   ahk claims [ID]
-ahk tests scaffold [ID] [--lang L] [--dry-run]   # failing property-test skeletons for each PROP-n / INV-n
 ahk eval report | run | baseline | capture <ID> [--head REV] | replay [--case ID] [--trials N] [--keep] [--baseline]
 ahk eval retrieval [--baseline] | mine        # measure kit changes: see “Evaluating kit changes”
 ahk hook <event>    ahk mcp    ahk monitor [--port N] [--no-open] [--html FILE]
@@ -153,6 +152,25 @@ ahk tests check PROJ-123     # audit, red/green proof, properties, mutation test
 ahk claims PROJ-123          # every file, line and quote that verdicts and artifacts cite must exist
 ```
 
+**Spec-first tests, generated.** Each kind of test catches a blind spot of AI-written code, and each case has
+an id in the spec: `AC-n` in the story (with `AC-n: <input> → <expected>` under Examples), `EDGE-n`
+(boundary and negative cases) and `CT-n` (contract and integration checks) in the contract, `PROP-n` /
+`INV-n` anywhere in the design — as list items or as rows of a markdown table. When `ahk record` moves a
+feature into implementation, the harness writes a failing skeleton for every id no test names yet, without
+any command: one file per kind (acceptance, edges, contract, properties) in the stack's frameworks (Python,
+TypeScript/JavaScript, Java, Kotlin, Go, Rust), in the module of the code the feature changes or cites. Each
+carries the spec's words (the AC and its example, whether an edge case expects an error, the contract's
+tools: OpenAPI validators, Pact, Testcontainers) and fails until someone writes it, so no gate accepts a
+skeleton. The sample service shows the filled result in `examples/sample-service/tests/`.
+
+| Test | Blind spot | Gate |
+|---|---|---|
+| Acceptance, from the spec first | logic drift, reward hacking | `tests_added_for_each_ac`, `acceptance_examples_tested`: the test states the example's expected values |
+| Mutation | phantom coverage: tests that cannot fail | `mutation_score_met` (the harness's mutator; a native tool through `mutation_command`) |
+| Boundary and negative | happy-path bias | `edges_declared` at the contract (every interface parameter has an `EDGE-n`), `edges_tested` |
+| Contract and integration | hallucinated APIs, mismatched schemas | `contract_tests_declared` (service or database boundaries need `CT-n`), `contracts_tested` (also when the diff changes a schema, migration or pact) |
+| Property | rules that must hold for every input | `properties_tested` |
+
 - **Red/green proof** (`ahk tests prove`): the suites pass with the change, and fail with the production
   files swapped back to the base commit and the new tests kept. Swaps happen in place (dependencies and
   build caches keep working), journaled and undone even after a crash.
@@ -162,13 +180,13 @@ ahk claims PROJ-123          # every file, line and quote that verdicts and arti
   accepted by id with a reason.
 - **Mutation testing** (`ahk tests mutate`): small wrong changes to the lines the feature changed — flipped
   comparisons, swapped operators, off-by-one literals, negated conditions — must make the tests fail
-  (company score ≥ 0.6, indie ≥ 0.5; a native tool such as mutmut, Stryker or PIT can score instead).
+  (company score ≥ 0.6, indie ≥ 0.5). The harness's own mutator works for every stack and is the default
+  on purpose: it picks the mutants itself and reads only exit codes. `[tests] mutation_command` runs a native
+  tool instead (Stryker, mutmut, cargo-mutants, PIT; `{files}` and `{diff}` scope it to the feature), but its
+  report also prints what an agent controls — test names, opt-out comments — so the score is the tool's word.
 - **Properties** (`ahk tests properties`): `- PROP-n:` / `- INV-n:` statements in the feature's artifacts
   are tested with generated inputs (Hypothesis, fast-check, jqwik…), or marked `(formal)` and proved by a
-  verify suite named `formal` (TLA+, Dafny, Kani, an SMT script). `ahk tests scaffold` writes a skeleton
-  per untested property in the stack's library (Python, TypeScript/JavaScript, Java, Kotlin, Go, Rust);
-  each fails until the property is written, so a skeleton never passes a gate. The sample service shows
-  the result: `examples/sample-service/tests/test_proj_1_properties.py`.
+  verify suite named `formal` (TLA+, Dafny, Kani, an SMT script).
 - **Claims**: reviewers quote the code they read; findings and artifacts cite paths that exist.
 
 Evidence is HMAC-signed with a key in `~/.ai-harness/keys/`, bound to the feature, the repository and the

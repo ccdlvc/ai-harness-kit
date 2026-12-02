@@ -19,10 +19,10 @@ class GoldenReplayTest(TempRepoCase):
         shutil.rmtree(self.repo)
         shutil.copytree(SAMPLE, self.repo, ignore=shutil.ignore_patterns("golden"))
         # the feature's own work: the base has a stub and no tests; the implementation step brings them back
-        self.code = {rel: (self.repo / rel).read_text() for rel in
-                     ("src/receipts/__init__.py", "tests/test_receipts.py", "tests/test_proj_1_properties.py")}
-        (self.repo / "tests" / "test_receipts.py").unlink()
-        (self.repo / "tests" / "test_proj_1_properties.py").unlink()
+        self.tests = [f"tests/test_proj_1_{kind}.py" for kind in ("acceptance", "edges", "properties")]
+        self.code = {rel: (self.repo / rel).read_text() for rel in ["src/receipts/__init__.py", *self.tests]}
+        for rel in self.tests:
+            (self.repo / rel).unlink()
         (self.repo / "src" / "receipts" / "__init__.py").write_text(
             "def receipt_total(prices):\n    raise NotImplementedError\n\n\n"
             "def render_receipt(prices, currency='EUR'):\n    raise NotImplementedError\n")
@@ -43,6 +43,8 @@ class GoldenReplayTest(TempRepoCase):
         with redirect_stdout(io.StringIO()) as buf:
             code = cli.main(list(args))
         self.last = buf.getvalue()
+        if args[0] == "record":
+            self.last_record = self.last
         return code
 
     def test_full_feature(self):
@@ -64,11 +66,13 @@ class GoldenReplayTest(TempRepoCase):
             shutil.copyfile(GOLDEN / f"{sid}.md", fdir / f"{sid}.md")
             self.assertEqual(self.h("record", "--stage", sid, "--confirm"), 0, self.last)
         self.assertEqual(self.h("check", "--before", "implementation"), 0, self.last)
-
-        self.assertEqual(self.h("tests", "scaffold"), 0, self.last)            # skeletons for PROP-1 and PROP-2
-        self.assertIn("tests/test_proj_1_properties.py", self.last)
+        for rel in self.tests:                         # entering implementation wrote the spec-first skeletons
+            self.assertIn(rel, self.last_record)
+        skeletons = {rel: (self.repo / rel).read_text() for rel in self.tests}
+        self.assertIn("# example: prices 250 and 750 → total 1000.", skeletons["tests/test_proj_1_acceptance.py"])
+        self.assertIn('raise NotImplementedError("EDGE-3 is not written yet")', skeletons["tests/test_proj_1_edges.py"])
         self.assertIn('raise NotImplementedError("PROP-2 is not written yet")',
-                      (self.repo / "tests" / "test_proj_1_properties.py").read_text())
+                      skeletons["tests/test_proj_1_properties.py"])
         self.assertEqual(self.h("tests", "properties"), 1)                    # a skeleton proves nothing
         self.assertIn("checks nothing yet", self.last)
         for rel, text in self.code.items():                                   # RED → GREEN, done by the engineer
