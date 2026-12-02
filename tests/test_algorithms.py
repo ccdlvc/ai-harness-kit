@@ -18,6 +18,8 @@ class SimilarityTest(unittest.TestCase):
         for word in ("bus", "status", "analysis", "speed", "family"):
             self.assertEqual(util.stem(word), word)                          # left alone
         self.assertEqual(util.stem("business"), util.stem("businesses"))
+        self.assertNotEqual(util.stem("mission"), util.stem("missing"))
+        self.assertEqual(util.stem("functions"), util.stem("function"))
 
     def test_similarity_sees_variants_that_exact_words_miss(self):
         a, b = "refunds rounded on partial cancellation", "refund rounding partial cancel"
@@ -40,6 +42,12 @@ class ExperienceRankingTest(TempRepoCase):
         self._record("exp-proven", uses=3)
         hits = experience.recall(self.repo, "refunds rounded on partial cancellation")
         self.assertEqual([h["id"] for h in hits], ["exp-proven", "exp-fresh", "exp-a-wrong"])
+
+    def test_promote_merges_only_on_exact_words(self):
+        a = {"trigger": "cache invalidation after deploy", "root_cause": "", "resolution": ""}
+        b = {"trigger": "cache invalidations before deploys", "root_cause": "", "resolution": ""}
+        self.assertGreaterEqual(util.similarity(experience._key(a), experience._key(b)), 0.6)
+        self.assertFalse(experience._same_lesson(a, b, 0.6))
 
     def test_feedback_clusters_paraphrases(self):
         events = [{"class": "style", "text": "stop adding comments to every function"},
@@ -71,6 +79,14 @@ class PackAssemblyTest(unittest.TestCase):
         self.assertEqual([i["id"] for i in kept], ["rag:a#0", "exp:1"])
         self.assertLessEqual(used, 200)
 
+    def test_rules_and_incidents_are_never_deduplicated(self):
+        trace = ["Traceback", "charge", "AssertionError", "expected", "pay"]
+        items = [_item("runtime:1", "runtime", trace), _item("runtime:2", "runtime", trace),
+                 _item("exp:1", "experience", ["boiler"] * 3), _item("exp:2", "experience", ["boiler"] * 3)]
+        items[2]["summary"], items[3]["summary"] = "refund rounding → round half even", "slow login → add index"
+        kept, _, _ = context.fill(items, budget=500, header="Context", duplicate=0.8)
+        self.assertEqual([i["id"] for i in kept], ["runtime:1", "runtime:2", "exp:1", "exp:2"])
+
 
 class LearnedSharesTest(TempRepoCase):
     SHARES = {"rules": 20, "rag": 15, "code": 40, "experience": 5, "reserve": 20}
@@ -88,8 +104,19 @@ class LearnedSharesTest(TempRepoCase):
         shares = context.learned_shares(self.repo, "implement", self.SHARES, {})
         self.assertGreater(shares["rag"], self.SHARES["rag"])
         self.assertLess(shares["code"], self.SHARES["code"])
-        self.assertAlmostEqual(shares["rag"] + shares["code"] + shares["experience"], 60, delta=0.2)
+        self.assertAlmostEqual(shares["rag"] + shares["code"] + shares["experience"], 60, places=6)
         self.assertEqual((shares["rules"], shares["reserve"]), (20, 20))
+
+    def test_expansions_count_for_the_pack_that_injected_them(self):
+        log = self.repo / ".harness" / "context" / "log.jsonl"
+        for _ in range(25):
+            append_jsonl(log, {"kind": "pack", "task_type": "discovery", "query": "line\u2028separator",
+                               "injected": ["graph:cross", "exp:e1"]})
+            append_jsonl(log, {"kind": "pack", "task_type": "implement", "injected": ["graph:query"]})
+            append_jsonl(log, {"kind": "expand", "id": "graph:cross"})      # from the discovery pack before
+        stats = context._pack_stats(self.repo, "discovery")
+        self.assertEqual(len(stats), 25)
+        self.assertEqual(stats[0][1], {"rag": 1, "code": 0, "experience": 0})   # graph:cross is a rag item
 
     def test_nothing_moves_before_enough_packs_or_when_off(self):
         self._packs(10, ["rag:a#0"])
@@ -127,12 +154,30 @@ class CalibrationTest(TempRepoCase):
         ledger_path.write_text("\n".join(ledger_path.read_text().splitlines()[:10]) + "\n")
         self.assertIsNone(calibrate.report(self.repo)["kev"]["suggested"])
 
-    def test_evaluate_checks_count_by_whether_the_verdict_was_right(self):
-        entry = ledger.record(self.repo, feature="F1", stage="story", kind="evaluate", task="t", result={
-            "backend": "kev", "checks": [{"check": "a", "yes": 0.3, "verdict": "reject"},
-                                         {"check": "b", "yes": 0.9, "verdict": "auto-approve"}]})
-        ledger.label_outcome(self.repo, entry["id"], "bad", "overridden")
-        self.assertEqual(sorted(calibrate.pairs(ledger.read(self.repo))["kev"]), [(0.3, 1), (0.9, 0)])
+    def _evaluate(self, stage, checks, label):
+        entry = ledger.record(self.repo, feature="F1", stage=stage, kind="evaluate", task="t", result={
+            "backend": "kev", "checks": [{"check": c, "yes": p, "verdict": v} for c, p, v in checks]})
+        ledger.label_outcome(self.repo, entry["id"], label, "test")
+
+    def test_a_bad_label_blames_the_failing_checks_or_else_the_passing_ones(self):
+        self._evaluate("story", [("a", 0.3, "reject"), ("b", 0.9, "auto-approve")], "bad")   # overridden catch
+        self._evaluate("hld", [("c", 0.95, "auto-approve")], "bad")                           # a wrong pass
+        self._evaluate("impact", [("d", 0.2, "reject")], "good")                              # a correct catch
+        self.assertEqual(sorted(calibrate.pairs(ledger.read(self.repo))["kev"]),
+                         [(0.2, 0, 0), (0.3, 1, 1), (0.9, 1, 0), (0.95, 0, 1)])
+
+    def test_correct_catches_are_not_wrong_decisions(self):
+        self.write(".harness/harness.toml", "version = 1\n[judge.thresholds.kev]\nreview = 0.5\nkeep = 0.95\n"
+                                            "auto = 0.99\n")
+        for i in range(30):
+            self._evaluate(f"s{i}", [("x", 0.2, "reject")] if i < 6 else [("x", 0.9, "auto-approve")], "good")
+        result = calibrate.report(self.repo)["kev"]
+        self.assertEqual(result["wrong"], 0)
+        self.assertEqual((result["suggested"]["keep"], result["suggested"]["auto"]), (0.95, 0.99))  # not lowered
+
+    def test_thresholds_round_up(self):
+        self.assertEqual(calibrate._ceil2(0.834), 0.84)
+        self.assertEqual(calibrate._ceil2(0.7), 0.7)
 
 
 if __name__ == "__main__":

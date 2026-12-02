@@ -26,7 +26,7 @@ PATH_TOKEN = re.compile(r"[\w./-]+\.\w{1,8}")
 COCHANGE_TASKS = ("debug", "refactor", "review")
 FIRST = ("rules", "runtime")                 # invariants and live incidents always lead a pack
 ADAPTIVE = ("rag", "code", "experience")     # sources whose share is learned from expansions (rules are fixed)
-ID_SOURCE = {"rag": "rag", "graph": "code", "cochange": "code", "exp": "experience"}
+ID_SOURCE = {"rag": "rag", "graph": "code", "graph:cross": "rag", "cochange": "code", "exp": "experience"}
 MIN_PACKS, RECENT_PACKS, PRIOR = 20, 500, 20  # learned shares: data needed, window, pseudo-observations
 LOG_TAIL_BYTES = 4_000_000
 KEYWORDS = [("refactor", re.compile(r"\b(refactor|rename|extract|restructure)\b", re.I)),
@@ -180,12 +180,19 @@ def _line(item: dict) -> str:
     return f"- {item['id']} — {item['title']}: {item['summary']}{note}"
 
 
+def _dedupe_words(item: dict) -> set[str]:
+    """What two items are compared on: an experience record's lesson, not its metadata; others' full text."""
+    text = item.get("summary") if item.get("source") == "experience" else item.get("full")
+    return stem_words(str(text or "")[:4000])
+
+
 def fill(items: list[dict], budget: int, header: str, duplicate: float) -> tuple[list[dict], list[str], int]:
     """Pointers in order within the token budget. A near-duplicate of a kept item is dropped (MMR with a hard
-    threshold); an item too long for what is left is skipped, and shorter ones after it still get in."""
+    threshold) — never rules or live incidents; an item too long for what is left is skipped, and shorter ones
+    after it still get in."""
     lines, used, kept, seen = [header], estimate_tokens(header), [], []
     for item in items:
-        words = stem_words(str(item.get("full") or "")[:4000])
+        words = set() if item.get("source") in FIRST else _dedupe_words(item)
         if duplicate and words and any(overlap(words, other) >= duplicate for other in seen):
             continue
         line = _line(item)
@@ -209,7 +216,7 @@ def _tail(path: Path, limit: int = LOG_TAIL_BYTES) -> list[dict]:
         return read_jsonl(path)
     with path.open("rb") as handle:
         handle.seek(size - limit)
-        lines = handle.read().decode("utf-8", "replace").splitlines()[1:]
+        lines = handle.read().decode("utf-8", "replace").split("\n")[1:]
     out = []
     for line in lines:
         try:
@@ -224,17 +231,20 @@ def _tail(path: Path, limit: int = LOG_TAIL_BYTES) -> list[dict]:
 def _pack_stats(repo: Path, ttype: str) -> list[tuple[dict, dict]]:
     """Per recent pack of this task type: items injected and expanded, counted by adaptive source."""
     packs: list[tuple[str, set, set]] = []
+    latest: dict[str, int] = {}  # item id → the last pack that injected it: an expansion counts for that pack
     for e in _tail(_store(repo) / "log.jsonl"):
         if e.get("kind") == "pack":
-            packs.append((str(e.get("task_type")), set(e.get("injected") or []), set()))
-        elif e.get("kind") == "expand" and packs and e.get("id") in packs[-1][1]:
-            packs[-1][2].add(e["id"])
+            injected = {str(i) for i in e.get("injected") or []}
+            packs.append((str(e.get("task_type")), injected, set()))
+            latest.update(dict.fromkeys(injected, len(packs) - 1))
+        elif e.get("kind") == "expand" and str(e.get("id")) in latest:
+            packs[latest[str(e["id"])]][2].add(str(e["id"]))
     return [(_by_source(injected), _by_source(expanded))
             for kind, injected, expanded in [p for p in packs if p[0] == ttype][-RECENT_PACKS:]]
 
 
 def _by_source(ids: set) -> dict[str, int]:
-    found = [ID_SOURCE.get(str(i).split(":", 1)[0]) for i in ids]
+    found = [ID_SOURCE.get(i, ID_SOURCE.get(i.split(":", 1)[0])) for i in ids]
     return {s: found.count(s) for s in ADAPTIVE}
 
 
@@ -256,7 +266,7 @@ def learned_shares(repo: Path, ttype: str, shares: dict, cfg: dict) -> dict:
     raw = {s: float(shares[s]) * min(2.0, max(0.5, (expanded[s] + overall * PRIOR) / (injected[s] + PRIOR) / overall))
            for s in active}
     scale = sum(float(shares[s]) for s in active) / sum(raw.values())
-    return {**shares, **{s: round(raw[s] * scale, 1) for s in active}}
+    return {**shares, **{s: raw[s] * scale for s in active}}
 
 
 def prepare(repo: Path, query: str, stage: str | None = None, task_type_: str | None = None,

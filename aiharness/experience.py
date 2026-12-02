@@ -14,7 +14,7 @@ from . import config, egress, events, feature, graph
 from . import judge as judge_mod
 from .judge.kev import JudgeUnavailable
 from .knowledge import frontmatter
-from .util import git, harness_home, kit_root, load_toml, now_iso, safe_id, similarity, slugify, today
+from .util import git, harness_home, jaccard, kit_root, load_toml, now_iso, safe_id, similarity, slugify, today
 
 PROMOTE_CHECKS = ["Is this lesson reusable beyond the task where it was learned?",
                   "Is it specific and actionable?",
@@ -149,12 +149,12 @@ def promote(repo: Path, fid: str, name: str, approve: bool = False) -> Path:
     sim = _defaults().get("dedupe_similarity", 0.6)
     records = [r for r in _all_records() if r[1].get("status", "active") == "active"]
     if meta.get("reuse_scope") in ("stack", "org"):
-        projects = {r[1].get("project") for r in records if similarity(_key(r[1]), _key(meta)) >= sim}
+        projects = {r[1].get("project") for r in records if _same_lesson(r[1], meta, sim)}
         if len(projects | {meta.get("project")}) < 2:
             meta["reuse_scope"] = "project"
             meta["scope_note"] = "seen in one project only; widen after it recurs elsewhere"
     for path, other, body in records:
-        if similarity(_key(other), _key(meta)) >= sim and other.get("type") == meta.get("type"):
+        if _same_lesson(other, meta, sim) and other.get("type") == meta.get("type"):
             other["evidence"] = list(dict.fromkeys(other.get("evidence", []) + evidence))
             other.update(use_count=int(other.get("use_count", 0)) + 1, last_used=str(today()))  # same lesson again
             path.write_text(frontmatter.dump(other, body))
@@ -230,6 +230,12 @@ def recall(repo: Path, query: str, top: int = 5) -> list[dict]:
                          "summary": f"{meta.get('trigger')} → {meta.get('resolution')} ({_trust(meta, uses)})",
                          "full": frontmatter.dump(meta, body)})
     return sorted(hits, key=lambda h: -h["score"])[:top]
+
+
+def _same_lesson(a: dict, b: dict, threshold: float) -> bool:
+    """Merging discards the new lesson's wording, so it needs the same words: exact-word Jaccard, not the
+    stemmed similarity recall uses ("invalidation after deploy" must not absorb "invalidations before")."""
+    return jaccard(_key(a), _key(b)) >= threshold
 
 
 def _count(value) -> int:

@@ -115,7 +115,7 @@ class ProgressTest(TempRepoCase):
         text = plan.progress_text(p)
         self.assertIn("1/3 shipped", text)
         self.assertIn("move client-list, pdf-export to M2", text)
-        self.assertIn("Forecast (21 days of history): M1 on time", text)
+        self.assertIn("Forecast (21 days, 1 shipped): M1 on time", text)
 
     def test_on_track_has_no_advice_and_unknown_velocity_says_so(self):
         p = plan.progress(self.repo, today=dt.date(2026, 12, 5))
@@ -162,6 +162,11 @@ class ProgressTest(TempRepoCase):
         self.assertLessEqual(p["forecast"]["p85"], dt.date(2026, 12, 14))
         self.assertIsNone(p["advice"])
         self.assertEqual(plan.progress(self.repo, today=dt.date(2026, 12, 10))["forecast"], p["forecast"])
+
+    def test_forecast_edges(self):
+        self.assertIsNone(plan.forecast([1] * 10, 3, 0, 3, 30, "x"))            # due today: nothing to forecast
+        far = plan.forecast([1] * 10, 3, 400, 400, 450, "x")                  # beyond a year is still simulated
+        self.assertEqual((far["on_time"], far["goal"]), (1.0, 1.0))
 
     def test_no_forecast_from_too_little_history(self):
         self._ship("invoice-create", "2026-12-02")

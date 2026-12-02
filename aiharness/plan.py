@@ -133,16 +133,17 @@ def forecast(history: list[int], remaining: int, due_in: int, goal_remaining: in
     its due date, the dates it ships by in 50% and 85% of futures (days from today; None = beyond a year),
     how many of its features ship by the due date in 85% of futures, and the probability the whole goal ships
     by the deadline. Seeded, so the same day gives the same answer."""
-    if len(history) < MIN_HISTORY or not sum(history) or due_in < 0:
+    if len(history) < MIN_HISTORY or not sum(history) or due_in <= 0:  # due today: nothing left to forecast
         return None
     rng = random.Random(seed)
+    horizon = min(3 * HORIZON, max(HORIZON, due_in, deadline_in))
     finish, by_due, goal_ok = [], [], 0
     for _ in range(RUNS):
-        shipped = list(accumulate(rng.choices(history, k=HORIZON)))
+        shipped = list(accumulate(rng.choices(history, k=horizon)))
         finish.append(bisect_left(shipped, remaining) + 1 if shipped[-1] >= remaining else None)
-        by_due.append(shipped[min(due_in, HORIZON) - 1] if due_in > 0 else 0)
-        goal_ok += deadline_in > 0 and shipped[min(deadline_in, HORIZON) - 1] >= goal_remaining
-    return {"days": len(history), "on_time": round(sum(1 for d in finish if d is not None and d <= due_in) / RUNS, 3),
+        by_due.append(shipped[min(due_in, horizon) - 1])
+        goal_ok += deadline_in > 0 and shipped[min(deadline_in, horizon) - 1] >= goal_remaining
+    return {"days": len(history), "shipped": sum(history), "on_time": round(sum(1 for d in finish if d is not None and d <= due_in) / RUNS, 3),
             "p50": _percentile(finish, 0.5), "p85": _percentile(finish, 0.85),
             "fits85": min(remaining, _percentile(by_due, 0.15)), "goal": round(goal_ok / RUNS, 3)}
 
@@ -217,7 +218,7 @@ def progress_text(p: dict) -> str:
     f, cur = p.get("forecast"), p["current"]
     if f:
         by = f["p85"].isoformat() if f["p85"] else "beyond a year"
-        lines.append(f"Forecast ({f['days']} days of history): {cur['id']} on time {f['on_time']:.0%} · "
+        lines.append(f"Forecast ({f['days']} days, {f['shipped']} shipped): {cur['id']} on time {f['on_time']:.0%} · "
                      f"85% by {by} · goal {f['goal']:.0%}")
     elif p["velocity"] is not None and cur and not p["overdue"]:
         lines.append(f"Forecast: too early to forecast (fewer than {MIN_HISTORY} days of history)")

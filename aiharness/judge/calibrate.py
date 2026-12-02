@@ -3,6 +3,7 @@
 configuration."""
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 from .. import config
@@ -19,10 +20,12 @@ def _number(value) -> float | None:
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 1 else None
 
 
-def pairs(entries: list[dict]) -> dict[str, list[tuple[float, int]]]:
-    """(probability, held) per backend. An evaluate check "held" when its verdict passed and the decision was
-    right, or failed and the decision was wrong; a rank call held when the decision was right."""
-    out: dict[str, list[tuple[float, int]]] = {}
+def pairs(entries: list[dict]) -> dict[str, list[tuple[float, int, int]]]:
+    """(probability, held, wrong) per backend: whether what the probability asserts was true, and whether the
+    judge's verdict on it was wrong. A rank call is wrong when its entry is labelled bad. In an evaluate entry
+    labelled bad, the failing checks were wrong (a person overrode the catch: the check held); with no failing
+    check, the passing ones were wrong (a bad pass). A failing check in a good entry is a correct catch."""
+    out: dict[str, list[tuple[float, int, int]]] = {}
     for entry in entries:
         if not isinstance(entry, dict) or not isinstance(entry.get("jev"), dict):
             continue
@@ -32,15 +35,16 @@ def pairs(entries: list[dict]) -> dict[str, list[tuple[float, int]]]:
             continue
         right = label == "good"
         if entry.get("kind") == "evaluate":
-            for check in jev.get("checks") or []:
-                p = _number(check.get("yes")) if isinstance(check, dict) else None
-                if p is not None:
-                    passed = check.get("verdict") in ledger.OK_VERDICTS
-                    out.setdefault(str(backend), []).append((p, int(passed == right)))
+            checks = [c for c in jev.get("checks") or [] if isinstance(c, dict) and _number(c.get("yes")) is not None]
+            any_failed = any(c.get("verdict") not in ledger.OK_VERDICTS for c in checks)
+            for check in checks:
+                passed = check.get("verdict") in ledger.OK_VERDICTS
+                wrong = not right and (not passed if any_failed else passed)
+                out.setdefault(str(backend), []).append((_number(check["yes"]), int(passed != wrong), int(wrong)))
         elif entry.get("kind") == "rank":
             p = _number(jev.get("best_probability"))
             if p is not None:
-                out.setdefault(str(backend), []).append((p, int(right)))
+                out.setdefault(str(backend), []).append((p, int(right), int(not right)))
     return out
 
 
@@ -80,6 +84,11 @@ def reliability(points: list[tuple[float, int]]) -> tuple[list[dict], float, flo
     return rows, round(ece, 4), round(brier, 4)
 
 
+def _ceil2(value: float) -> float:
+    """Round a threshold up to 2 decimals, so it never lets in probabilities below what the data supports."""
+    return math.ceil(round(value * 100, 6)) / 100
+
+
 def _threshold(fit: list[tuple[float, float]], points: list[tuple[float, int]], target: float) -> float | None:
     above = [p for p, rate in fit if rate >= target]
     if not above:
@@ -88,8 +97,9 @@ def _threshold(fit: list[tuple[float, float]], points: list[tuple[float, int]], 
     return lowest if sum(1 for p, _ in points if p >= lowest) >= MIN_SUPPORT else None
 
 
-def _suggest(points: list[tuple[float, int]], current: dict) -> tuple[dict, list[str]]:
-    fit, wrong = isotonic(points), sum(1 for _, held in points if not held)
+def _suggest(labelled: list[tuple[float, int, int]], current: dict) -> tuple[dict, list[str]]:
+    points, wrong = [(p, held) for p, held, _ in labelled], sum(w for _, _, w in labelled)
+    fit = isotonic(points)
     suggested, notes = {}, []
     for band, target in TARGETS.items():
         now = float(current.get(band, 0))
@@ -102,7 +112,7 @@ def _suggest(points: list[tuple[float, int]], current: dict) -> tuple[dict, list
             notes.append(f"{band}: the data would lower it to {found:.2f}, but only {wrong} wrong decision(s) are "
                          f"labelled (need {MIN_WRONG_TO_LOWER}); kept at {now}")
         else:
-            suggested[band] = round(found, 2)
+            suggested[band] = _ceil2(found)
     suggested["keep"] = max(suggested["keep"], suggested["review"])  # bands stay ordered
     suggested["auto"] = max(suggested["auto"], suggested["keep"])
     return suggested, notes
@@ -111,18 +121,19 @@ def _suggest(points: list[tuple[float, int]], current: dict) -> tuple[dict, list
 def report(repo: Path, backend: str | None = None) -> dict:
     thresholds = config.load(repo).get("judge", {}).get("thresholds", {})
     out = {}
-    for name, points in sorted(pairs(ledger.read(repo)).items()):
+    for name, labelled in sorted(pairs(ledger.read(repo)).items()):
         if backend and name != backend:
             continue
+        points = [(p, held) for p, held, _ in labelled]
         rows, ece, brier = reliability(points)
         current = {k: thresholds.get(name, {}).get(k) for k in TARGETS}
-        result = {"labelled": len(points), "wrong": sum(1 for _, held in points if not held), "ece": ece,
+        result = {"labelled": len(points), "wrong": sum(w for _, _, w in labelled), "ece": ece,
                   "brier": brier, "bins": rows, "current": current, "suggested": None, "notes": []}
         if len(points) < MIN_LABELLED:
             result["notes"] = [f"{len(points)} labelled decisions; at least {MIN_LABELLED} are needed to suggest "
                                "thresholds — label shipped decisions with `ahk ledger label`"]
         elif all(isinstance(v, (int, float)) for v in current.values()):
-            result["suggested"], result["notes"] = _suggest(points, current)
+            result["suggested"], result["notes"] = _suggest(labelled, current)
         out[name] = result
     return out
 

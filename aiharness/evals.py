@@ -46,8 +46,9 @@ def learned_shares(repo: Path) -> dict | None:
     for ttype, recipe in load_toml(kit_root() / "core" / "context.toml").get("recipes", {}).items():
         shares = deep_merge(recipe, cfg.get("context", {}).get("recipes", {}).get(ttype, {}))["shares"]
         moved = context.learned_shares(repo, ttype, shares, cfg)
-        if moved != shares:
-            learned[ttype] = {k: {"recipe": shares[k], "learned": moved[k]} for k in context.ADAPTIVE if k in shares}
+        if any(abs(float(moved[k]) - float(shares[k])) >= 0.05 for k in context.ADAPTIVE if k in shares):
+            learned[ttype] = {k: {"recipe": shares[k], "learned": round(float(moved[k]), 1)}
+                              for k in context.ADAPTIVE if k in shares}
     return learned or None
 
 

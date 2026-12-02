@@ -34,10 +34,12 @@ decisions good or bad (Group A), so the kit can check how well a judge's probabi
   wrong (label bad), so "the check really held" = verdict passed XOR label bad;
 - a `rank` call: p = the best candidate's probability, truth = label good.
 
-It reports per backend: the number of labelled decisions and wrong ones, Brier score, expected calibration
+A decision is wrong when its entry is labelled bad: for an evaluate entry, the failing checks when a
+person overrode a catch, else the passing ones; a failing check in a good entry is a correct catch, not a
+wrong decision. It reports per backend: the number of labelled decisions and wrong ones, Brier score, expected calibration
 error over 10 bins with the reliability table, and suggested thresholds from an isotonic fit
 (pool-adjacent-violators): the lowest p whose calibrated rate reaches 0.95 (`auto`), 0.85 (`keep`) and 0.5
-(`review`), each with at least 10 decisions at or above it.
+(`review`), each with at least 10 decisions at or above it, rounded up to two decimals.
 
 Labels are lopsided: a wrong "pass" is only labelled when a person marks it (`ahk ledger label … bad`).
 So a suggestion that would *lower* a threshold is held back unless the data has at least 5 wrong
@@ -50,7 +52,9 @@ Today a pack is rules, then runtime items, then every knowledge hit, then code, 
 token budget with a `break`: a few long knowledge chunks can starve code and experience entirely, and two
 chunks of the same document can both get in.
 
-- Rules (invariants) and live runtime items stay first.
+- Rules (invariants) and live runtime items stay first and are never dropped as duplicates (two
+  incidents with the same stack are two incidents). Experience items are compared on their lesson, not
+  their metadata.
 - The rest is fused by reciprocal rank: an item's place is its rank within its own source; ties go to the
   source with the larger share in the task's recipe. Each source's best item comes before any source's
   second.
@@ -75,10 +79,12 @@ were injected and which the agent then expanded — the agent saying "this one w
 
 Word-set Jaccard misses morphological variants ("refunds rounded" vs "refund rounding").
 
-- `util.similarity`: Jaccard over lightly stemmed words (plural, -ing, -ed, -ion, -ment, -ly…; a doubled
-  final consonant is folded). Used for experience recall, experience dedupe on promote, feedback
-  clustering and D3's duplicate check. Not used for the judge's confirmation reuse
-  (`carry_min_similarity`) or precedents, whose thresholds are security-relevant and stay on exact words.
+- `util.similarity`: Jaccard over lightly stemmed words (plural, -ing, -ed, -ation, -ment…; a doubled
+  final consonant is folded). Used for experience recall, feedback clustering (both only rank or group
+  for a person to review) and D3's duplicate check. Not used where a match destroys or grants something:
+  merging a promoted lesson into an existing one (it discards the new wording, so "invalidation after
+  deploy" must not absorb "invalidations before deploys"), the judge's confirmation reuse
+  (`carry_min_similarity`) and precedents keep exact words.
 - Experience ranking weighs past outcomes as a Beta posterior: similarity × (0.5 + (1 + used_ok) /
   (2 + used_ok + wrong)). A lesson that was wrong once ranks below an equally similar untested one;
   repeated successes help with diminishing returns.
