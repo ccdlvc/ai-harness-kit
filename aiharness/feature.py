@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from . import checks, config, events, stages as stages_mod
+from . import checks, config, events, projects, stages as stages_mod
 from . import judge as judge_mod
 from .judge import ledger
 from .judge.kev import JudgeUnavailable
@@ -92,6 +92,7 @@ def init_feature(repo: Path, fid: str, title: str | None = None, size: str | Non
     save(repo, state)
     set_active(repo, fid)
     events.emit(repo, "feature_init", feature=fid, size=size)
+    projects.remember(repo)  # for `ahk monitor`
     return state
 
 

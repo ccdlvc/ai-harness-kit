@@ -11,7 +11,7 @@ import tomllib
 from pathlib import Path
 
 from . import (config, context, doctor, egress, evals, experience, feature, feedback, hooks, init, install,
-               components, guardrails, intake, mcp_server, notify, plan, review, stack, update, verify)
+               components, guardrails, intake, mcp_server, monitor, notify, plan, review, stack, update, verify)
 from . import judge as judge_mod
 from .judge import ledger
 from .knowledge.redact import sensitive_fields
@@ -282,6 +282,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="ahk", description="Spec-driven, test-driven AI harness for any repo.")
     p.add_argument("--version", action="version", version=f"ahk {update.version()}")
     sub = p.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("monitor"); s.add_argument("--port", type=int, default=8765)
+    s.add_argument("--no-open", action="store_true"); s.add_argument("--html", metavar="FILE")
     s = sub.add_parser("update"); s.add_argument("--check", action="store_true")
     s.add_argument("--refresh-cache", action="store_true", help=argparse.SUPPRESS)
     s = sub.add_parser("versions"); s.add_argument("action", choices=["check"]); s.add_argument("--write", action="store_true")
@@ -406,6 +408,11 @@ def dispatch(a, repo) -> int:
     elif a.cmd == "judge":
         _print(mcp_server.call(f"judge_{a.action}", {"action": a.args[0], "intent": " ".join(a.args[1:])}
                                if a.action == "gate" else {"task": a.args[0], "candidates": a.args[1:]}, repo=repo))
+    elif a.cmd == "monitor":
+        if a.html:
+            print(f"written {monitor.snapshot(Path(a.html))}")
+        else:
+            monitor.serve(a.port, open_browser=not a.no_open)
     elif a.cmd == "update":
         if a.refresh_cache:  # the detached daily check started by the session-start hook
             update.refresh_cache()

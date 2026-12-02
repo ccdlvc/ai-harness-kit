@@ -8,7 +8,7 @@ import os
 import shutil
 from pathlib import Path
 
-from . import config, intake
+from . import config, intake, projects
 from . import stages as stages_mod
 from .knowledge import scopes
 from .util import glob_match, harness_home, kit_root, load_toml, repo_files
@@ -397,6 +397,8 @@ def _mcp(repo: Path, cfg: dict) -> str:
 
 def render(repo: Path, dry_run: bool = False) -> list[tuple[Path, str]]:
     cfg = config.load(repo)
+    if not dry_run:
+        projects.remember(repo)  # for `ahk monitor`
     results = []
     layers = active_layers(repo, cfg)
     generated = [_agent(cfg, name, layer) for name, layer in layers.items()]

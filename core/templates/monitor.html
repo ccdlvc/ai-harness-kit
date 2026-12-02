@@ -1,0 +1,395 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ahk monitor</title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f7; --surface: #fcfcfb; --ink: #0b0b0b; --ink-2: #52514e; --muted: #898781;
+  --grid: #e1e0d9; --axis: #c3c2b7; --ring: rgba(11,11,11,0.10); --wash: rgba(11,11,11,0.04);
+  --series-1: #2a78d6; --track: #cde2fb; --neutral: #c3c2b7;
+  --good: #0ca30c; --warning: #fab219; --serious: #ec835a; --critical: #d03b3b; --good-text: #006300;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 14px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --page: #0d0d0d; --surface: #1a1a19; --ink: #f0efec; --ink-2: #c3c2b7; --muted: #898781;
+    --grid: #2c2c2a; --axis: #383835; --ring: rgba(255,255,255,0.10); --wash: rgba(255,255,255,0.05);
+    --series-1: #3987e5; --track: #184f95; --neutral: #383835; --good-text: #0ca30c;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0d0d0d; --surface: #1a1a19; --ink: #f0efec; --ink-2: #c3c2b7; --muted: #898781;
+  --grid: #2c2c2a; --axis: #383835; --ring: rgba(255,255,255,0.10); --wash: rgba(255,255,255,0.05);
+  --series-1: #3987e5; --track: #184f95; --neutral: #383835; --good-text: #0ca30c;
+}
+body { margin: 0; background: var(--page); color: var(--ink); }
+main { max-width: 1180px; margin: 0 auto; padding: 20px 16px 48px; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; margin-bottom: 16px; }
+h1 { font-size: 20px; margin: 0; font-weight: 600; }
+h2 { font-size: 15px; margin: 0 0 12px; font-weight: 600; }
+h3 { font-size: 14px; margin: 16px 0 8px; font-weight: 600; }
+.sub { color: var(--ink-2); }
+.muted { color: var(--muted); }
+.filters { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin: 0 0 16px; }
+.seg { display: inline-flex; border: 1px solid var(--ring); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; background: transparent; color: var(--ink-2); padding: 6px 12px; font: inherit; cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--wash); color: var(--ink); font-weight: 600; }
+select, .btn { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--ring); border-radius: 8px; padding: 6px 10px; }
+.btn { cursor: pointer; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.card { background: var(--surface); border: 1px solid var(--ring); border-radius: 12px; padding: 16px; }
+.tile .label { color: var(--ink-2); }
+.tile .value { font-size: 28px; font-weight: 600; margin-top: 4px; }
+.tile .note { color: var(--muted); margin-top: 2px; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.card-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.linkish { border: 0; background: none; color: var(--ink-2); font: inherit; cursor: pointer; text-decoration: underline; padding: 0; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+td.project { max-width: 340px; }
+td.project div { overflow: hidden; text-overflow: ellipsis; }
+th { color: var(--ink-2); font-weight: 600; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+tbody tr.pick { cursor: pointer; }
+tbody tr.pick:hover, tbody tr.pick:focus-visible { background: var(--wash); outline: none; }
+tbody tr[aria-selected="true"] { background: var(--wash); }
+.status { display: inline-flex; align-items: center; gap: 6px; }
+.status svg { flex: none; }
+.meter-list { display: grid; grid-template-columns: minmax(120px, 1.2fr) 2fr auto; gap: 10px; align-items: center; }
+.meter-row { display: contents; }   /* every row shares the list's columns: bars start on one baseline */
+.meter-list > .empty { grid-column: 1 / -1; }
+.meter { height: 8px; border-radius: 4px; background: var(--track); overflow: hidden; }
+.meter > span { display: block; height: 100%; border-radius: 4px; background: var(--series-1); }
+.split { display: flex; height: 8px; gap: 2px; border-radius: 4px; overflow: hidden; margin: 6px 0; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--ink-2); }
+.key { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+.tip { position: fixed; pointer-events: none; background: var(--surface); border: 1px solid var(--ring); border-radius: 8px;
+       padding: 8px 10px; box-shadow: 0 4px 16px rgba(0,0,0,0.12); z-index: 10; }
+.tip strong { display: block; font-size: 15px; }
+.tip span { color: var(--ink-2); }
+.loading { opacity: 0.6; transition: opacity 0.2s; }
+.empty { color: var(--muted); padding: 8px 0; }
+/* narrow: name and figure share a line, the bar drops under them (dense flow pulls the figure up beside the name) */
+@media (max-width: 560px) { .meter-list { grid-template-columns: 1fr auto; grid-auto-flow: row dense; row-gap: 4px; }
+  .meter-row .meter { grid-column: 1 / -1; margin-bottom: 8px; } }
+</style>
+</head>
+<body>
+<main id="app" aria-live="polite">
+  <header>
+    <h1>ahk monitor</h1>
+    <span class="sub" id="generated"></span>
+  </header>
+  <div class="filters" role="group" aria-label="Filters">
+    <div class="seg" id="range" role="group" aria-label="Date range">
+      <button data-days="7">7 days</button><button data-days="30" aria-pressed="true">30 days</button>
+      <button data-days="90">90 days</button><button data-days="0">All</button>
+    </div>
+    <label class="sub">Tokens
+      <select id="metric">
+        <option value="all">all (incl. cache reads)</option>
+        <option value="output">output</option>
+        <option value="input">input</option>
+        <option value="cache_write">cache writes</option>
+        <option value="cache_read">cache reads</option>
+      </select>
+    </label>
+    <button class="btn" id="refresh" type="button">Refresh</button>
+  </div>
+  <section class="kpis" id="kpis"></section>
+  <section class="grid2">
+    <div class="card">
+      <div class="card-head"><h2 id="daily-title">Tokens per day</h2><button class="linkish" data-table="daily">Table</button></div>
+      <div id="daily"></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Tokens by project</h2><button class="linkish" data-table="byproject">Table</button></div>
+      <div id="byproject"></div>
+    </div>
+  </section>
+  <section class="card" style="margin-bottom:16px">
+    <h2>Projects</h2>
+    <div class="scroll"><table id="projects"></table></div>
+  </section>
+  <section class="card" id="detail" hidden></section>
+</main>
+<div class="tip" id="tip" hidden></div>
+<script>window.__AHK_DATA__ = /*AHK_DATA*/null;</script>
+<script>
+(function () {
+  "use strict";
+  const FIELDS = ["input", "output", "cache_write", "cache_read"];
+  const state = { data: null, days: 30, metric: "all", selected: null, tables: {} };
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, attrs, ...kids) => {
+    const n = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (k === "class") n.className = v; else if (k === "text") n.textContent = v; else n.setAttribute(k, v);
+    }
+    for (const k of kids) if (k != null) n.append(k);
+    return n;
+  };
+  const svg = (tag, attrs) => {
+    const n = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [k, v] of Object.entries(attrs || {})) n.setAttribute(k, v);
+    return n;
+  };
+  const compact = (v) => {
+    const a = Math.abs(v);
+    if (a >= 1e9) return (v / 1e9).toFixed(1).replace(/\.0$/, "") + "B";
+    if (a >= 1e6) return (v / 1e6).toFixed(1).replace(/\.0$/, "") + "M";
+    if (a >= 1e4) return (v / 1e3).toFixed(1).replace(/\.0$/, "") + "K";
+    return v.toLocaleString();
+  };
+  const tokens = (t) => state.metric === "all" ? FIELDS.reduce((s, f) => s + (t[f] || 0), 0) : (t[state.metric] || 0);
+  const since = () => {
+    if (!state.days) return "";
+    const d = new Date(Date.now() - state.days * 86400000);
+    return d.toISOString().slice(0, 10);
+  };
+  const inRange = (day) => !state.days || day >= since();
+  const projectTokens = (p) => Object.entries(p.tokens.days || {}).filter(([d]) => inRange(d)).reduce((s, [, t]) => s + tokens(t), 0);
+
+  // tooltip: values lead, labels follow
+  const tip = $("tip");
+  const showTip = (evt, value, label) => {
+    tip.replaceChildren(el("strong", { text: value }), el("span", { text: label }));
+    tip.hidden = false;
+    const r = evt.target.getBoundingClientRect ? evt.target.getBoundingClientRect() : { left: evt.clientX, top: evt.clientY, width: 0 };
+    const x = (evt.clientX || r.left + r.width / 2) + 12, y = (evt.clientY || r.top) - 12;
+    tip.style.left = Math.min(x, innerWidth - tip.offsetWidth - 8) + "px";
+    tip.style.top = Math.max(8, y - tip.offsetHeight) + "px";
+  };
+  const hideTip = () => { tip.hidden = true; };
+
+  function statusOf(p) {
+    if (!p.harness) return null;
+    const ev = p.events || {};
+    const failing = (p.features || []).some((f) => f.verify === "fail") || ev.review_escalated || ev.gate_block;
+    const waiting = (p.features || []).some((f) => f.open_questions || f.verify === "blocked") || ev.gate_ask;
+    if (p.error) return ["critical", "config error"];
+    if (failing) return ["critical", "needs attention"];
+    if (waiting) return ["warning", "waiting"];
+    return ["good", "on track"];
+  }
+  function statusBadge(s) {
+    if (!s) return el("span", { class: "muted", text: "Claude Code only" });
+    const [kind, text] = s;
+    const icon = svg("svg", { width: 12, height: 12, viewBox: "0 0 12 12", "aria-hidden": "true" });
+    if (kind === "good") icon.append(svg("circle", { cx: 6, cy: 6, r: 5, fill: "var(--good)" }));
+    else if (kind === "warning") icon.append(svg("path", { d: "M6 1 L11 11 L1 11 Z", fill: "var(--warning)" }));
+    else icon.append(svg("rect", { x: 1, y: 1, width: 10, height: 10, rx: 2, fill: "var(--critical)" }));
+    return el("span", { class: "status" }, icon, el("span", { text }));
+  }
+
+  function tile(label, value, note) {
+    return el("div", { class: "card tile" }, el("div", { class: "label", text: label }),
+      el("div", { class: "value", text: value }), note ? el("div", { class: "note", text: note }) : null);
+  }
+  function renderKpis(projects) {
+    const harness = projects.filter((p) => p.harness);
+    const inFlight = harness.flatMap((p) => p.features || []).filter((f) => f.stage && f.stage !== "done").length;
+    const total = projects.reduce((s, p) => s + projectTokens(p), 0);
+    const attention = harness.filter((p) => (statusOf(p) || [])[0] === "critical").length;
+    $("kpis").replaceChildren(
+      tile("Harness projects", String(harness.length), `${projects.length} with Claude Code activity`),
+      tile("Features in flight", String(inFlight), "not yet shipped"),
+      tile("Tokens", compact(total), state.days ? `last ${state.days} days` : "all time"),
+      tile("Need attention", String(attention), "failing verify, escalation or blocked gate"));
+  }
+
+  function tableView(host, columns, rows) {
+    const head = el("tr", {}, ...columns.map((c) => el("th", { class: c.num ? "num" : "", text: c.label })));
+    const body = rows.map((r) => el("tr", {}, ...columns.map((c, i) => el("td", { class: c.num ? "num" : "", text: r[i] }))));
+    host.replaceChildren(el("div", { class: "scroll" }, el("table", {}, el("thead", {}, head), el("tbody", {}, ...body))));
+  }
+
+  function renderDaily(projects) {
+    const host = $("daily");
+    const days = {};
+    for (const p of projects) for (const [d, t] of Object.entries(p.tokens.days || {})) if (inRange(d)) days[d] = (days[d] || 0) + tokens(t);
+    const rows = Object.entries(days).sort(([a], [b]) => a.localeCompare(b));
+    if (state.tables.daily) return tableView(host, [{ label: "Day" }, { label: "Tokens", num: true }], rows.map(([d, v]) => [d, v.toLocaleString()]));
+    if (!rows.length) return host.replaceChildren(el("div", { class: "empty", text: "No Claude Code activity in this range." }));
+    const W = Math.max(320, host.clientWidth || 520), H = 220, padL = 48, padB = 26, padT = 8;
+    const max = Math.max(...rows.map(([, v]) => v)), step = niceStep(max);
+    const top = Math.ceil(max / step) * step || 1;
+    const chart = svg("svg", { width: "100%", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Tokens per day" });
+    for (let v = 0; v <= top; v += step) {
+      const y = padT + (H - padT - padB) * (1 - v / top);
+      chart.append(svg("line", { x1: padL, x2: W - 4, y1: y, y2: y, stroke: v ? "var(--grid)" : "var(--axis)", "stroke-width": 1 }));
+      const t = svg("text", { x: padL - 6, y: y + 4, "text-anchor": "end", fill: "var(--muted)", "font-size": 11 });
+      t.textContent = compact(v); chart.append(t);
+    }
+    const band = (W - padL - 4) / rows.length, bw = Math.min(24, Math.max(2, band - 2));
+    rows.forEach(([d, v], i) => {
+      const x = padL + i * band + (band - bw) / 2, h = (H - padT - padB) * (v / top), y = H - padB - h;
+      const r = Math.min(4, bw / 2, h);
+      chart.append(svg("path", { d: barPath(x, y, bw, h, r), fill: "var(--series-1)" }));
+      const hit = svg("rect", { x: padL + i * band, y: padT, width: band, height: H - padT - padB, fill: "transparent", tabindex: 0 });
+      const label = `${d}`;
+      hit.addEventListener("pointermove", (e) => showTip(e, v.toLocaleString() + " tokens", label));
+      hit.addEventListener("focus", (e) => showTip(e, v.toLocaleString() + " tokens", label));
+      hit.addEventListener("pointerleave", hideTip); hit.addEventListener("blur", hideTip);
+      chart.append(hit);
+    });
+    const ticks = [0, Math.floor(rows.length / 2), rows.length - 1].filter((v, i, a) => a.indexOf(v) === i);
+    for (const i of ticks) {
+      const t = svg("text", { x: padL + i * band + band / 2, y: H - 8, "text-anchor": "middle", fill: "var(--muted)", "font-size": 11 });
+      t.textContent = rows[i][0].slice(5); chart.append(t);
+    }
+    host.replaceChildren(chart);
+  }
+  function niceStep(max) {
+    if (max <= 0) return 1;
+    const raw = max / 4, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+    return [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw);
+  }
+  function barPath(x, y, w, h, r) {  // rounded data-end, square at the baseline
+    if (h <= 0) return "";
+    return `M${x},${y + h} L${x},${y + r} Q${x},${y} ${x + r},${y} L${x + w - r},${y} Q${x + w},${y} ${x + w},${y + r} L${x + w},${y + h} Z`;
+  }
+
+  function rankedBars(host, rows, emptyText) {  // ranked horizontal bars, one hue, value at the tip
+    if (!rows.length) return host.replaceChildren(el("div", { class: "empty", text: emptyText }));
+    const max = Math.max(...rows.map((r) => r.value)) || 1;
+    const list = el("div", { class: "meter-list" });
+    for (const r of rows) {
+      const bar = el("div", { class: "meter", style: "background: transparent" }, el("span", { style: `width:${Math.max(1, 100 * r.value / max)}%` }));
+      bar.tabIndex = 0;
+      bar.addEventListener("pointermove", (e) => showTip(e, r.value.toLocaleString() + " tokens", r.label));
+      bar.addEventListener("focus", (e) => showTip(e, r.value.toLocaleString() + " tokens", r.label));
+      bar.addEventListener("pointerleave", hideTip); bar.addEventListener("blur", hideTip);
+      list.append(el("div", { class: "meter-row" }, el("span", { text: r.label }), bar, el("span", { class: "num", text: compact(r.value) })));
+    }
+    host.replaceChildren(list);
+  }
+
+  function renderByProject(projects) {
+    const rows = projects.map((p) => ({ label: p.name, value: projectTokens(p) })).filter((r) => r.value > 0)
+      .sort((a, b) => b.value - a.value);
+    const shown = rows.slice(0, 8), rest = rows.slice(8).reduce((s, r) => s + r.value, 0);
+    if (rest) shown.push({ label: `Other (${rows.length - 8})`, value: rest });
+    if (state.tables.byproject) return tableView($("byproject"), [{ label: "Project" }, { label: "Tokens", num: true }], rows.map((r) => [r.label, r.value.toLocaleString()]));
+    rankedBars($("byproject"), shown, "No tokens in this range.");
+  }
+
+  function renderProjects(projects) {
+    const cols = ["Project", "Status", "Mode", "Features", "Tokens", "Last activity"];
+    const head = el("thead", {}, el("tr", {}, ...cols.map((c, i) => el("th", { class: i === 4 ? "num" : "", text: c }))));
+    const body = el("tbody");
+    projects.forEach((p, i) => {
+      const feats = p.features || [];
+      const row = el("tr", { class: "pick", tabindex: 0, "aria-selected": String(state.selected === i) },
+        el("td", { class: "project", title: p.path }, el("div", { text: p.name }), el("div", { class: "muted", text: p.path })),
+        el("td", {}, statusBadge(statusOf(p))),
+        el("td", { text: p.harness ? [p.mode, p.profile].filter(Boolean).join(" · ") : "—" }),
+        el("td", { text: p.harness ? `${feats.filter((f) => f.stage !== "done").length} in flight / ${feats.length}` : "—" }),
+        el("td", { class: "num", text: compact(projectTokens(p)) }),
+        el("td", { text: (p.tokens.last || "").replace("T", " ").slice(0, 16) || "—" }));
+      const pick = () => { state.selected = i; render(); $("detail").scrollIntoView({ behavior: "smooth", block: "start" }); };
+      row.addEventListener("click", pick);
+      row.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } });
+      body.append(row);
+    });
+    $("projects").replaceChildren(head, body);
+  }
+
+  function renderDetail(projects) {
+    const host = $("detail");
+    const p = projects[state.selected];
+    if (!p) { host.hidden = true; return; }
+    host.hidden = false;
+    const kids = [el("div", { class: "card-head" }, el("h2", { text: p.name }), statusBadge(statusOf(p))),
+                  el("div", { class: "muted", text: p.path })];
+    if (p.harness) {
+      if (p.goal) kids.push(el("h3", { text: "Goal" }), el("pre", { class: "sub", style: "white-space:pre-wrap;margin:0", text: p.goal }));
+      kids.push(el("h3", { text: "Features" }));
+      const list = el("div", { class: "meter-list" });
+      for (const f of p.features || []) {
+        const pct = f.total ? Math.round(100 * f.done / f.total) : 0;
+        const notes = [f.stage === "done" ? "shipped" : `at ${f.stage}`, f.open_questions ? `${f.open_questions} open question(s)` : "",
+                       f.verify ? `verify ${f.verify}` : ""].filter(Boolean).join(" · ");
+        list.append(el("div", { class: "meter-row" },
+          el("span", {}, el("div", { text: `${f.id} — ${f.title || ""}` }), el("div", { class: "muted", text: notes })),
+          el("div", { class: "meter", role: "meter", "aria-valuemin": 0, "aria-valuemax": f.total, "aria-valuenow": f.done,
+                      "aria-label": `${f.id} stages recorded` }, el("span", { style: `width:${pct}%` })),
+          el("span", { class: "num", text: `${f.done}/${f.total} stages` })));
+      }
+      if (!(p.features || []).length) list.append(el("div", { class: "empty", text: "No features yet." }));
+      kids.push(list);
+      const ev = p.events || {};
+      kids.push(el("h3", { text: "Last 7 days" }), el("div", { class: "legend" },
+        ...Object.entries(ev).sort().map(([k, v]) => el("span", { text: `${k.replaceAll("_", " ")}: ${v}` })),
+        Object.keys(ev).length ? null : el("span", { text: "no events" })));
+      const led = p.ledger || {}, good = led.good || 0, bad = led.bad || 0, unknown = led.unknown || 0, all = good + bad + unknown;
+      kids.push(el("h3", { text: "Decision outcomes (ledger)" }));
+      if (all) {
+        const split = el("div", { class: "split", role: "img", "aria-label": `good ${good}, bad ${bad}, unknown ${unknown}` });
+        for (const [n, c] of [[good, "var(--good)"], [bad, "var(--critical)"], [unknown, "var(--neutral)"]]) if (n) split.append(el("span", { style: `flex:${n};background:${c}` }));
+        kids.push(split, el("div", { class: "legend" },
+          el("span", {}, el("span", { class: "key", style: "background:var(--good)" }), `good ${good}`),
+          el("span", {}, el("span", { class: "key", style: "background:var(--critical)" }), `bad ${bad}`),
+          el("span", {}, el("span", { class: "key", style: "background:var(--neutral)" }), `unknown ${unknown}`)));
+      } else kids.push(el("div", { class: "empty", text: "No ledger entries yet." }));
+      kids.push(el("h3", { text: "Tokens by feature and stage (all time, approximate)" }));
+      const stages = el("div");
+      rankedBars(stages, (p.by_stage || []).slice(0, 10).map((r) => ({ label: `${r.feature} · ${r.stage}`, value: tokens(r) })).filter((r) => r.value > 0),
+                 "No attributed tokens yet.");
+      kids.push(stages);
+    }
+    const models = Object.entries(p.tokens.models || {});
+    kids.push(el("h3", { text: "Models (all time)" }));
+    const mt = el("div");
+    tableView(mt, [{ label: "Model" }, ...FIELDS.map((f) => ({ label: f.replace("_", " "), num: true }))],
+              models.map(([m, t]) => [m, ...FIELDS.map((f) => (t[f] || 0).toLocaleString())]));
+    kids.push(mt);
+    if (p.tokens.cost != null) kids.push(el("p", { class: "sub", text: `Estimated cost (your configured prices): ${p.tokens.cost.toLocaleString()}` }));
+    host.replaceChildren(...kids);
+  }
+
+  function render() {
+    const projects = state.data.projects;
+    $("generated").textContent = "updated " + new Date(state.data.generated_at).toLocaleString();
+    $("daily-title").textContent = "Tokens per day" + (state.metric === "all" ? "" : ` (${$("metric").selectedOptions[0].text})`);
+    renderKpis(projects); renderDaily(projects); renderByProject(projects); renderProjects(projects); renderDetail(projects);
+  }
+
+  async function load() {
+    if (window.__AHK_DATA__) { state.data = window.__AHK_DATA__; $("refresh").hidden = true; return render(); }
+    $("app").classList.add("loading");  // keep the previous frame while refetching
+    try {
+      const resp = await fetch("/api/summary", { cache: "no-store" });
+      state.data = await resp.json();
+      render();
+    } catch (err) {
+      $("generated").textContent = "could not load data: " + err;
+    } finally {
+      $("app").classList.remove("loading");
+    }
+  }
+
+  for (const b of document.querySelectorAll("#range button")) b.addEventListener("click", () => {
+    state.days = Number(b.dataset.days);
+    for (const o of document.querySelectorAll("#range button")) o.setAttribute("aria-pressed", String(o === b));
+    render();
+  });
+  $("metric").addEventListener("change", (e) => { state.metric = e.target.value; render(); });
+  $("refresh").addEventListener("click", load);
+  for (const b of document.querySelectorAll("[data-table]")) b.addEventListener("click", () => {
+    const key = b.dataset.table; state.tables[key] = !state.tables[key];
+    b.textContent = state.tables[key] ? "Chart" : "Table"; render();
+  });
+  addEventListener("resize", () => state.data && renderDaily(state.data.projects));
+  load();
+  if (!window.__AHK_DATA__) setInterval(load, 30000);
+})();
+</script>
+</body>
+</html>
