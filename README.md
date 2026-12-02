@@ -115,7 +115,7 @@ ahk feedback review [--scope …] | decide <pid> accept|reject | scan-rework
 ahk verify [ID] [--suite …]      # exit 0 pass · 1 fail · 2 blocked
 ahk install rag|kev|graph [--dry-run]    ahk jev up|down|status    ahk org add <src> --name N
 ahk notify flush|test    ahk eval report|run|baseline    ahk judge gate|rank …
-ahk hook <event>    ahk mcp
+ahk hook <event>    ahk mcp    ahk monitor [--port N] [--no-open] [--html FILE]
 ```
 
 ## Updating
@@ -138,6 +138,30 @@ auto = false    # true: apply fast-forward updates in the background
 Maintainers: Dependabot proposes GitHub Actions updates; the weekly `components` workflow proposes bumps
 of the pinned optional components (`ahk versions check`, releases at least 7 days old); CI fails when
 `plugin/` changes without a new version in `plugin/.claude-plugin/plugin.json`.
+
+## Monitor
+
+```bash
+ahk monitor                 # http://127.0.0.1:8765 — every project, its flow, and Claude Code token usage
+ahk monitor --html out.html # static snapshot, no server
+```
+
+One page for all your repositories: harness mode and features in flight, the current stage, the goal, the
+last week's verify failures, escalations and blocked gates, ledger outcomes, and tokens per day, per
+project and per feature stage. Projects come from `ahk init` / `ahk feature-init` and from the working
+directories in Claude Code transcripts (`~/.claude/projects`), so repos without the harness show up too.
+The server listens on loopback only, answers only requests addressed to `127.0.0.1` or `localhost`, and
+changes nothing. Token counts include cache reads, which dominate long sessions; pick a token type in the
+page to see only output or input. Cost appears only when you set prices (USD per million tokens, longest
+model-name prefix wins) in `~/.ai-harness/config.toml`:
+
+```toml
+[monitor.prices.claude-opus]
+input = 5
+output = 25
+cache_write = 6.25
+cache_read = 0.5
+```
 
 ## Optional components
 

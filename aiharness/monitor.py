@@ -3,13 +3,17 @@ outcomes and token usage (from Claude Code transcripts). Read-only, served on 12
 """
 from __future__ import annotations
 
+import bisect
 import datetime as _dt
 import json
 import os
+import threading
+import time
+import traceback
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import urlparse
 
 from . import config, events, feature, plan, projects, usage
 from .judge import ledger
@@ -17,8 +21,13 @@ from .util import kit_root, read_json
 
 remember = projects.remember
 EVENT_WINDOW = _dt.timedelta(days=7)
+SUMMARY_TTL = 10.0  # seconds a computed summary is reused by the server (tabs poll every 30 s)
 WATCHED_EVENTS = ("verify_failed", "verify_blocked", "gate_ask", "gate_block", "review_changes_requested",
                   "review_escalated", "feature_done", "stage_recorded", "close_failed")
+HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+           "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+                                      "connect-src 'self'; img-src 'self' data:; base-uri 'none'; "
+                                      "form-action 'none'; frame-ancestors 'none'"}
 
 
 def _real(path: str) -> str:
@@ -27,26 +36,47 @@ def _real(path: str) -> str:
 
 def _when(stamp: str) -> _dt.datetime | None:
     try:
-        when = _dt.datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+        when = _dt.datetime.fromisoformat(str(stamp))
     except ValueError:
         return None
     return when if when.tzinfo else when.replace(tzinfo=_dt.timezone.utc)
 
 
+def _owner(git_file: Path) -> Path | None:
+    """The repository a `.git` file points into: `<owner>/.git/modules/…` for a submodule,
+    `<owner>/.git/worktrees/…` for a linked worktree."""
+    try:
+        text = git_file.read_text(errors="replace").strip()
+    except OSError:
+        return None
+    if not text.startswith("gitdir:"):
+        return None
+    parts = Path(os.path.normpath(git_file.parent / text[len("gitdir:"):].strip())).parts
+    return next((Path(*parts[:i]) for i in range(1, len(parts) - 1)
+                 if parts[i] == ".git" and parts[i + 1] in ("modules", "worktrees")), None)
+
+
 def _repo_of(cwd: str) -> str:
-    """The repository a working directory belongs to: agents `cd` into subdirectories and worktrees, so take
-    the outermost ancestor holding `.git` or `.harness` (submodules fold into their parent), never climbing
-    to or above the home directory; worktrees under `.claude/worktrees/` belong to the repository above."""
+    """The repository a working directory belongs to: the nearest ancestor holding `.git` or a harness
+    config, never the home directory or above. Submodules and linked worktrees (whose `.git` is a file
+    pointing into another repository) belong to that repository, as do agent worktrees in .claude/worktrees."""
     path = Path(cwd)
-    if ".claude" in path.parts and "worktrees" in path.parts:
-        path = Path(*path.parts[: path.parts.index(".claude")])
-    home, found = Path.home(), None
+    parts = path.parts
+    for i in range(len(parts) - 1):
+        if parts[i] == ".claude" and parts[i + 1] == "worktrees":
+            path = Path(*parts[:i])
+            break
+    home = Path.home()
     for candidate in [path, *path.parents]:
         if candidate == home or candidate == candidate.parent:
             break
-        if (candidate / ".git").exists() or (candidate / ".harness" / "harness.toml").is_file():
-            found = candidate
-    return str(found) if found else cwd
+        git = candidate / ".git"
+        if git.is_file():
+            owner = _owner(git)
+            return _repo_of(str(owner)) if owner and owner != candidate else str(candidate)
+        if git.is_dir() or (candidate / ".harness" / "harness.toml").is_file():
+            return str(candidate)
+    return cwd
 
 
 def _root_of(cwd: str, roots: dict[str, str], seen: dict[str, str]) -> str:
@@ -77,43 +107,63 @@ def projects_list() -> list[dict]:
 
 
 def attribute(repo: Path, messages: list[dict]) -> dict[tuple[str, str], dict]:
-    """Tokens per (feature, stage): a message belongs to the first stage recorded at or after it; later
-    messages belong to the active feature's current stage (an approximation)."""
-    records = sorted((w, e.get("feature", "-"), e.get("stage", "-")) for e in events.read(repo)
-                     if e.get("type") == "stage_recorded" and (w := _when(e.get("at", ""))))
-    fid, stage = feature.current(repo)
+    """Tokens per (feature, stage), an approximation: a message belongs to the first stage recorded at or
+    after it, if that feature existed by then; after the last record, to the active feature's current stage.
+    Everything else — work before a feature existed, or outside any — is ("", "")."""
+    log = events.read(repo)
+    records = sorted(((w, str(e.get("feature") or "-"), str(e.get("stage") or "-")) for e in log
+                      if e.get("type") == "stage_recorded" and (w := _when(e.get("at", "")))), key=lambda r: r[0])
+    created: dict[str, _dt.datetime] = {}
+    for e in log:
+        if e.get("type") == "feature_init" and (w := _when(e.get("at", ""))):
+            created.setdefault(str(e.get("feature")), w)
+    times = [r[0] for r in records]
+    active, current = feature.current(repo)
     out: dict[tuple[str, str], dict] = {}
     for m in messages:
-        at = _when(m["at"])
-        key = next(((f, s) for w, f, s in records if at and w >= at), (fid or "-", stage or "-"))
+        at, key = _when(m["at"]), ("", "")
+        if at:
+            i = bisect.bisect_left(times, at)
+            fid, stage = records[i][1:] if i < len(records) else (active, current)
+            if fid and (fid not in created or at >= created[fid]):
+                key = (fid, stage or "-")
         bucket = out.setdefault(key, {k: 0 for k in usage.FIELDS})
         for k in usage.FIELDS:
             bucket[k] += m[k]
     return out
 
 
+def _feature_row(state_file: Path) -> dict:
+    state = read_json(state_file)
+    if not isinstance(state, dict):
+        raise ValueError("state is not a JSON object")
+    stages = state.get("stages") if isinstance(state.get("stages"), dict) else {}
+    questions = state.get("questions") if isinstance(state.get("questions"), list) else []
+    runs = sorted((state_file.parent / "verify").glob("*/result.json"))
+    result = read_json(runs[-1]) if runs else None
+    return {"id": state.get("id"), "title": state.get("title"), "stage": state.get("stage"),
+            "size": state.get("size"), "total": len(stages),
+            "done": sum(1 for s in stages.values() if isinstance(s, dict) and s.get("status") == "recorded"),
+            "open_questions": sum(1 for q in questions if isinstance(q, dict) and q.get("status") == "open"),
+            "verify": result.get("outcome") if isinstance(result, dict) else None, "created": state.get("created")}
+
+
 def _features(repo: Path) -> list[dict]:
     rows = []
     for state_file in sorted((repo / ".harness" / "features").glob("*/state.json")):
-        state = read_json(state_file)
-        if not isinstance(state, dict):
-            continue
-        stages = state.get("stages", {})
-        runs = sorted((state_file.parent / "verify").glob("*/result.json"))
-        verdict = (read_json(runs[-1]) or {}).get("outcome") if runs else None
-        rows.append({"id": state.get("id"), "title": state.get("title"), "stage": state.get("stage"),
-                     "size": state.get("size"), "total": len(stages),
-                     "done": sum(1 for s in stages.values() if isinstance(s, dict) and s.get("status") == "recorded"),
-                     "open_questions": sum(1 for q in state.get("questions", []) if q.get("status") == "open"),
-                     "verify": verdict, "created": state.get("created")})
+        try:
+            rows.append(_feature_row(state_file))
+        except (OSError, ValueError) as exc:
+            rows.append({"id": state_file.parent.name, "title": None, "stage": None, "total": 0, "done": 0,
+                         "open_questions": 0, "verify": None, "error": f"unreadable state.json: {exc}"})
     return rows
 
 
 def _flow(repo: Path) -> dict:
     try:
         cfg = config.load(repo)
-    except config.ConfigError as exc:
-        return {"error": str(exc)}
+    except (config.ConfigError, OSError, ValueError) as exc:
+        return {"error": f"harness config: {exc}"}
     since = _dt.datetime.now(_dt.timezone.utc) - EVENT_WINDOW
     counts: dict[str, int] = {}
     for e in events.read(repo):
@@ -129,26 +179,42 @@ def _flow(repo: Path) -> dict:
             "goal": plan.progress_text(progress) if progress else None, "events": counts, "ledger": outcomes}
 
 
+def _prices() -> dict:
+    try:
+        prices = (config.load_user().get("monitor") or {}).get("prices") or {}
+    except (config.ConfigError, OSError, ValueError, AttributeError):
+        return {}
+    return prices if isinstance(prices, dict) else {}
+
+
+def _row(p: dict, msgs: list[dict], prices: dict) -> dict:
+    row = {**p, "tokens": usage.aggregate(msgs, prices)}
+    if p["harness"]:
+        repo = Path(p["path"])
+        row.update(_flow(repo))
+        row["by_stage"] = sorted(({"feature": f, "stage": s, **t} for (f, s), t in attribute(repo, msgs).items()),
+                                 key=lambda r: -sum(r[k] for k in usage.FIELDS))
+    return row
+
+
 def summary() -> dict:
     found, grouped = projects_and_messages()
-    prices = (config.load_user().get("monitor", {}) or {}).get("prices", {})
+    prices = _prices()
     out = []
     for p in found:
         msgs = grouped.get(p["path"], [])
-        row = {**p, "tokens": usage.aggregate(msgs, prices)}
-        if p["harness"]:
-            repo = Path(p["path"])
-            row.update(_flow(repo))
-            row["by_stage"] = sorted(({"feature": f, "stage": s, **t} for (f, s), t in attribute(repo, msgs).items()),
-                                     key=lambda r: -sum(r[k] for k in usage.FIELDS))
-        out.append(row)
+        try:
+            out.append(_row(p, msgs, prices))
+        except Exception as exc:  # noqa: BLE001 — one unreadable project must not blank the page; its row says why
+            out.append({**p, "tokens": usage.aggregate(msgs), "error": f"{type(exc).__name__}: {exc}"})
     out.sort(key=lambda r: r["tokens"]["last"] or "", reverse=True)
     return {"generated_at": _dt.datetime.now(_dt.timezone.utc).isoformat(), "projects": out}
 
 
 def _page(data: dict | None = None) -> str:
     html = (kit_root() / "core" / "templates" / "monitor.html").read_text()
-    embedded = "null" if data is None else json.dumps(data).replace("</", "<\\/")  # no early </script>
+    # no "<" at all in the embedded JSON: neither </script> nor <!-- can change how the page parses
+    embedded = "null" if data is None else json.dumps(data).replace("<", "\\u003c")
     return html.replace("/*AHK_DATA*/null", embedded)
 
 
@@ -158,37 +224,62 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", f"{kind}; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
+        for name, value in HEADERS.items():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(data)
 
-    def do_GET(self):  # noqa: N802 — http.server API
+    def _route(self) -> None:
         port = self.server.server_address[1]
         if self.headers.get("Host") not in (f"127.0.0.1:{port}", f"localhost:{port}"):
             return self._send(403, json.dumps({"error": "local requests only"}))  # DNS rebinding
-        url = urlparse(self.path)
-        if url.path == "/":
+        path = urlparse(self.path).path
+        if path == "/":
             return self._send(200, _page(), "text/html")
-        if url.path == "/api/summary":
-            return self._send(200, json.dumps(summary()))
-        if url.path == "/api/project":
-            rows = summary()["projects"]
-            try:
-                return self._send(200, json.dumps(rows[int(parse_qs(url.query).get("id", ["-1"])[0])]))
-            except (ValueError, IndexError):
-                return self._send(404, json.dumps({"error": "unknown project"}))
+        if path == "/api/summary":
+            return self._send(200, self.server.summary_json())
         return self._send(404, json.dumps({"error": "not found"}))
+
+    def do_GET(self):  # noqa: N802 — http.server API
+        try:
+            self._route()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception:  # noqa: BLE001 — answer; the trace goes to the terminal, never to the page
+            traceback.print_exc()
+            self._send(500, json.dumps({"error": "internal error, see the terminal running ahk monitor"}))
 
     def log_message(self, *args):  # quiet
         pass
 
 
-def make_server(port: int) -> ThreadingHTTPServer:
-    return ThreadingHTTPServer(("127.0.0.1", port), _Handler)
+class _Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, port: int):
+        super().__init__(("127.0.0.1", port), _Handler)
+        self._lock = threading.Lock()
+        self._cached: tuple[float, str | None] = (0.0, None)
+
+    def summary_json(self) -> str:
+        """One computation at a time, reused for SUMMARY_TTL seconds."""
+        with self._lock:
+            made, body = self._cached
+            if body is None or time.monotonic() - made > SUMMARY_TTL:
+                body = json.dumps(summary())
+                self._cached = (time.monotonic(), body)
+            return body
+
+
+def make_server(port: int) -> _Server:
+    return _Server(port)
 
 
 def serve(port: int = 8765, open_browser: bool = True) -> None:
-    server = make_server(port)
+    try:
+        server = make_server(port)
+    except OSError as exc:
+        raise SystemExit(f"ahk monitor: cannot listen on 127.0.0.1:{port} ({exc.strerror}); try --port {port + 1}")
     url = f"http://127.0.0.1:{server.server_address[1]}/"
     print(f"ahk monitor: {url} (Ctrl+C to stop)")
     if open_browser:

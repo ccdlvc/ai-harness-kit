@@ -169,11 +169,11 @@ tbody tr[aria-selected="true"] { background: var(--wash); }
   const hideTip = () => { tip.hidden = true; };
 
   function statusOf(p) {
+    if (p.error) return ["critical", "error"];
     if (!p.harness) return null;
     const ev = p.events || {};
-    const failing = (p.features || []).some((f) => f.verify === "fail") || ev.review_escalated || ev.gate_block;
+    const failing = (p.features || []).some((f) => f.verify === "fail" || f.error) || ev.review_escalated || ev.gate_block;
     const waiting = (p.features || []).some((f) => f.open_questions || f.verify === "blocked") || ev.gate_ask;
-    if (p.error) return ["critical", "config error"];
     if (failing) return ["critical", "needs attention"];
     if (waiting) return ["warning", "waiting"];
     return ["good", "on track"];
@@ -308,6 +308,7 @@ tbody tr[aria-selected="true"] { background: var(--wash); }
     host.hidden = false;
     const kids = [el("div", { class: "card-head" }, el("h2", { text: p.name }), statusBadge(statusOf(p))),
                   el("div", { class: "muted", text: p.path })];
+    if (p.error) kids.push(el("p", { class: "note", text: p.error }));
     if (p.harness) {
       if (p.goal) kids.push(el("h3", { text: "Goal" }), el("pre", { class: "sub", style: "white-space:pre-wrap;margin:0", text: p.goal }));
       kids.push(el("h3", { text: "Features" }));
@@ -340,7 +341,7 @@ tbody tr[aria-selected="true"] { background: var(--wash); }
       } else kids.push(el("div", { class: "empty", text: "No ledger entries yet." }));
       kids.push(el("h3", { text: "Tokens by feature and stage (all time, approximate)" }));
       const stages = el("div");
-      rankedBars(stages, (p.by_stage || []).slice(0, 10).map((r) => ({ label: `${r.feature} · ${r.stage}`, value: tokens(r) })).filter((r) => r.value > 0),
+      rankedBars(stages, (p.by_stage || []).slice(0, 10).map((r) => ({ label: r.feature ? `${r.feature} · ${r.stage}` : "outside any feature", value: tokens(r) })).filter((r) => r.value > 0),
                  "No attributed tokens yet.");
       kids.push(stages);
     }
