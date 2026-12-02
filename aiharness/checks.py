@@ -82,6 +82,11 @@ def _red_green_proven(ctx: dict) -> tuple[bool, str]:
     return redgreen.verdict(Path(ctx["repo"]), Path(ctx["feature_dir"]).name)
 
 
+def _properties_tested(ctx: dict) -> tuple[bool, str]:
+    from . import properties
+    return properties.check(Path(ctx["repo"]), Path(ctx["feature_dir"]).name)
+
+
 def _mutation_score_met(ctx: dict) -> tuple[bool, str]:
     from . import mutation
     return mutation.verdict(Path(ctx["repo"]), Path(ctx["feature_dir"]).name)
@@ -150,6 +155,7 @@ REGISTRY: dict[str, Callable[[dict], tuple[bool, str]]] = {
     "red_green_proven": _red_green_proven,
     "tests_honest": _tests_honest,
     "mutation_score_met": _mutation_score_met,
+    "properties_tested": _properties_tested,
     "tests_added_for_each_ac": _tests_added_for_each_ac,
     "all_active_reviewers_approve": _all_active_reviewers_approve,
     "verification_passed": _verification_passed,

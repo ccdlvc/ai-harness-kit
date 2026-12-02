@@ -33,12 +33,16 @@ See also `.harness/invariants.md`.
 3. **RED:** write the test first, with the AC id (e.g. `AC-2`) on the test's line or just above it. Run it;
    it must fail for the right reason. Each assertion must be able to fail: no `assert True`, no test
    without an assertion.
+   For each `PROP-n` / `INV-n` in the brief, write a property-based test that names the id and checks the
+   statement for generated inputs (Hypothesis, fast-check, jqwik or Kotest, rapid or testing/quick,
+   proptest, SwiftCheck, Eris, FsCheck — whichever this stack uses).
 4. **GREEN:** the minimal change that makes it pass.
 5. **REFACTOR:** clean up. Remove everything the change superseded — code, tests, fixtures, config.
    Deleting a test or feature file goes through the action gate and needs the behaviour to be gone.
-6. Prove it: `ahk tests prove <ID>` — the harness runs the tests with and without your change and signs
-   what it saw — and `ahk tests audit <ID>`. Do not write logs or evidence files yourself: they prove nothing
-   and the evidence folder is protected.
+6. Prove it: `ahk tests check <ID>` — the harness audits the tests, runs them with and without your change,
+   checks the properties and runs mutants of your change, and signs what it saw. Do not write logs or
+   evidence files yourself: they prove nothing and the evidence folder is protected. A surviving mutant
+   means a test is missing: add it.
 7. Run the suites for your layer: `{{verify}}`.
 8. Report: files changed, AC ids covered, what `ahk tests prove` printed, anything left for another layer.
    Report only what you ran and saw; never claim a result you did not observe.

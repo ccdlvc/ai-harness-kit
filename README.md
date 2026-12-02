@@ -115,6 +115,7 @@ ahk feedback review [--scope …] | decide <pid> accept|reject | scan-rework
 ahk verify [ID] [--suite …]      # exit 0 pass · 1 fail · 2 blocked
 ahk install rag|kev|graph [--dry-run]    ahk jev up|down|status    ahk org add <src> --name N
 ahk notify flush|test    ahk judge gate|rank … | calibrate [--backend kev|llm]   # thresholds vs labelled outcomes
+ahk tests audit | prove | properties | mutate | check [ID] [--accept ID --reason …]   ahk claims [ID]
 ahk eval report | run | baseline | capture <ID> [--head REV] | replay [--case ID] [--trials N] [--keep] [--baseline]
 ahk eval retrieval [--baseline] | mine        # measure kit changes: see “Evaluating kit changes”
 ahk hook <event>    ahk mcp    ahk monitor [--port N] [--no-open] [--html FILE]
@@ -141,6 +142,33 @@ auto = false    # true: apply fast-forward updates in the background
 Maintainers: Dependabot proposes GitHub Actions updates; the weekly `components` workflow proposes bumps
 of the pinned optional components (`ahk versions check`, releases at least 7 days old); CI fails when
 `plugin/` changes without a new version in `plugin/.claude-plugin/plugin.json`.
+
+## Proof over claims
+
+Gates rest on what the harness ran and saw, never on what an agent wrote:
+
+```bash
+ahk tests check PROJ-123     # audit, red/green proof, properties, mutation testing — signed evidence
+ahk claims PROJ-123          # every file, line and quote that verdicts and artifacts cite must exist
+```
+
+- **Red/green proof** (`ahk tests prove`): the suites pass with the change, and fail with the production
+  files swapped back to the base commit and the new tests kept. Swaps happen in place (dependencies and
+  build caches keep working), journaled and undone even after a crash.
+- **Test audit** (`ahk tests audit`): deleted or fewer tests and assertions, skips and `.only`, tests
+  without assertions, assertions that cannot fail, edited expected values, production code that detects
+  tests, production changes without tests. Each finding is fixed or accepted by id with a reason.
+- **Mutation testing** (`ahk tests mutate`): small wrong changes to the lines the feature changed — flipped
+  comparisons, swapped operators, off-by-one literals, negated conditions — must make the tests fail
+  (company score ≥ 0.6, indie ≥ 0.5; a native tool such as mutmut, Stryker or PIT can score instead).
+- **Properties** (`ahk tests properties`): `- PROP-n:` / `- INV-n:` statements in the feature's artifacts
+  are tested with generated inputs (Hypothesis, fast-check, jqwik…), or marked `(formal)` and proved by a
+  verify suite named `formal` (TLA+, Dafny, Kani, an SMT script).
+- **Claims**: reviewers quote the code they read; findings and artifacts cite paths that exist.
+
+Evidence is HMAC-signed with a key in `~/.ai-harness/keys/` and bound to the exact working tree, and
+agents cannot write the evidence folders. This stops invented and hand-edited proof; it is not a defence
+against someone deliberately forging a signature with your key.
 
 ## Evaluating kit changes
 

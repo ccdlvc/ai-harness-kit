@@ -11,7 +11,7 @@ import tomllib
 from pathlib import Path
 
 from . import (changes, claims, config, context, doctor, egress, evals, experience, feature, feedback, hooks,
-               init, inplace, install, mutation, redgreen, testaudit,
+               init, inplace, install, mutation, properties, redgreen, testaudit,
                components, guardrails, intake, mcp_server, monitor, notify, plan, replay, review, skills, stack,
                update, verify)
 from . import judge as judge_mod
@@ -421,7 +421,30 @@ def cmd_tests(a, repo) -> int:
         ok, why = mutation.verdict(repo, fid)
         print(("met: " if ok else "not met: ") + why)
         return 0 if ok else 1
-    raise ValueError(f"ahk tests {a.action}: not available yet")
+    if a.action == "properties":
+        ok, why = properties.check(repo, fid)
+        for ident, statement in properties.definitions(repo, fid).items():
+            print(f"  {ident}: {statement}")
+        print(("tested: " if ok else "not tested: ") + why)
+        return 0 if ok else 1
+    return _tests_check(repo, fid)
+
+
+def _tests_check(repo, fid) -> int:
+    """Every proof in order, cheapest first; mutation testing only once red/green is proven."""
+    found = testaudit.open_findings(repo, fid)
+    steps = [("audit", not found, f"{len(found)} open finding(s): ahk tests audit {fid}" if found else "nothing open")]
+    redgreen.prove(repo, fid)
+    steps.append(("red/green", *redgreen.verdict(repo, fid)))
+    steps.append(("properties", *properties.check(repo, fid)))
+    if steps[1][1]:
+        mutation.run(repo, fid)
+        steps.append(("mutation", *mutation.verdict(repo, fid)))
+    else:
+        steps.append(("mutation", False, "skipped until red/green is proven"))
+    for name, ok, why in steps:
+        print(f"{'✓' if ok else '✗'} {name}: {why}")
+    return 0 if all(ok for _, ok, _ in steps) else 1
 
 
 def cmd_skills(a, repo) -> int:

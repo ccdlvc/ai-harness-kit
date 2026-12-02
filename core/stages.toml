@@ -97,7 +97,7 @@ after = ["contract"]
 gate_before = true
 artifact = "implementation.md"
 required_sections = ["Changes", "Evidence"]
-exit.checks = ["red_green_proven", "tests_added_for_each_ac", "tests_honest", "citations_resolve"]
+exit.checks = ["red_green_proven", "tests_added_for_each_ac", "tests_honest", "properties_tested", "citations_resolve"]
 retrieval.scopes = ["project", "engineering", "experience"]
 retrieval.graph = true
 

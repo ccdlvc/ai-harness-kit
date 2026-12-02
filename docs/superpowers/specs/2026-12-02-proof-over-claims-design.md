@@ -128,7 +128,10 @@ a test file the feature changed.
 
 ### E7. One command, prompts and stages
 
-- `ahk tests check [ID]`: audit, prove, properties and mutate in order, a summary, exit 1 on any failure.
+- `ahk tests check [ID]`: audit, prove, properties and mutate in order (mutation only once red/green is
+  proven), a summary, exit 1 on any failure.
+- Swapped and restored files get fresh, increasing modification times, so bytecode caches and mtime-based
+  builds never run a stale mutant or keep a mutant's compiled output after the original is back.
 - Stage exit checks: implementation `red_green_proven`, `tests_added_for_each_ac`, `tests_honest`,
   `properties_tested`, `citations_resolve`; review adds claims checking inside
   `all_active_reviewers_approve`; verification `verification_passed`, `mutation_score_met`; planning

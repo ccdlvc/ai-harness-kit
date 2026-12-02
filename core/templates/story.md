@@ -14,6 +14,11 @@
 
 AC-1: <!-- concrete input → expected output -->
 
+## Properties
+
+<!-- optional: rules that must hold for every input, tested with generated inputs.
+- PROP-1: the total equals the sum of the item prices, for any list of non-negative prices -->
+
 ## Open Questions
 
 <!-- ahk question add {{id}} "..." --owner product --affects impact -->
