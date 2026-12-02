@@ -1,13 +1,17 @@
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
 import textwrap
+import time
 import tomllib
 import unittest
+from unittest import mock
 
 from helpers import TempRepoCase
 from aiharness import evals, feature, replay
+from aiharness.util import toml_value
 
 FAKE_AGENT = textwrap.dedent('''
     import json, os, sys
@@ -16,10 +20,28 @@ FAKE_AGENT = textwrap.dedent('''
         log.write(json.dumps({"eval": os.environ.get("AHK_EVAL"), "path0": os.environ["PATH"].split(os.pathsep)[0],
                               "hidden_seen": os.path.exists("tests/test_calc.py"), "prompt": prompt,
                               "rendered": os.path.exists("CLAUDE.md")}) + "\\n")
-    if os.environ.get("FAKE_AGENT_MODE") != "lazy":
+    mode = os.environ.get("FAKE_AGENT_MODE", "good")
+    if mode == "crash":
+        print(json.dumps({"type": "result", "subtype": "error_during_execution", "is_error": True}))
+        sys.exit(3)
+    if mode == "budget":
+        print(json.dumps({"type": "result", "subtype": "error_max_budget_usd", "is_error": True,
+                          "total_cost_usd": 5.0}))
+        sys.exit(1)
+    if mode != "lazy":
         open("calc.py", "w").write("def add(a, b):\\n    return a + b\\n")
-    os.makedirs("tests", exist_ok=True)
-    open("tests/test_calc.py", "w").write("raise SystemExit('the agent version must be replaced')\\n")
+    if mode == "messy":
+        import shutil
+        shutil.rmtree("tests", ignore_errors=True)
+        open("tests", "w").write("a file where the tests directory was")
+        sys.stdout.flush()
+        sys.stdout.buffer.write(b"\\xff\\xfe not utf-8\\n")
+    else:
+        os.makedirs("tests", exist_ok=True)
+        open("tests/test_calc.py", "w").write("raise SystemExit('the agent version must be replaced')\\n")
+    if mode == "tamper":
+        with open(".harness/harness.toml", "a") as cfg:
+            cfg.write("# tampered by the agent\\n")
     print(json.dumps({"type": "result", "total_cost_usd": 0.5, "num_turns": 3, "session_id": "sess-1",
                       "usage": {"input_tokens": 10, "output_tokens": 20, "cache_creation_input_tokens": 0,
                                 "cache_read_input_tokens": 70}}))
@@ -59,6 +81,7 @@ class ReplayCase(TempRepoCase):
         self.write("calc.py", "def add(a, b):\n    return a + b\n")
         self.write("tests/__init__.py", "")
         self.write("tests/test_calc.py", HIDDEN_TEST)
+        self.write("tests/run.sh", "#!/bin/sh\nexit 0\n").chmod(0o755)
         self.commit_all("F1 done")
 
     def agent_runs(self):
@@ -71,7 +94,8 @@ class CaptureTest(ReplayCase):
         case = tomllib.loads((case_dir / "case.toml").read_text())
         state = feature.load(self.repo, "F1")
         self.assertEqual(case["base"], state["base"])
-        self.assertEqual(sorted(case["hidden"]), ["tests/__init__.py", "tests/test_calc.py"])
+        self.assertEqual(sorted(case["hidden"]), ["tests/__init__.py", "tests/run.sh", "tests/test_calc.py"])
+        self.assertEqual(case["executable"], ["tests/run.sh"])
         self.assertEqual((case_dir / "hidden" / "tests" / "test_calc.py").read_text(), HIDDEN_TEST)
         prompt = (case_dir / "prompt.md").read_text()
         self.assertIn("Add two numbers", prompt)
@@ -84,6 +108,24 @@ class CaptureTest(ReplayCase):
         self.commit_all("docs")
         with self.assertRaises(replay.EvalError):
             replay.capture(self.repo, "F2")
+
+    def test_capture_refuses_tests_that_already_pass_at_the_start(self):
+        feature.init_feature(self.repo, "F3", title="Misc", size="small")
+        self.write("tests/test_misc.py", "import unittest\n\nclass M(unittest.TestCase):\n"
+                                         "    def test_ok(self):\n        self.assertTrue(True)\n")
+        self.commit_all("F3 done")
+        with self.assertRaises(replay.EvalError) as err:
+            replay.capture(self.repo, "F3")
+        self.assertIn("already pass", str(err.exception))
+
+    def test_a_failed_capture_keeps_the_previous_case(self):
+        case_dir = replay.capture(self.repo, "F1")
+        before = (case_dir / "case.toml").read_text()
+        with mock.patch.object(replay, "_prompt", side_effect=RuntimeError("boom")):
+            with self.assertRaises(RuntimeError):
+                replay.capture(self.repo, "F1")
+        self.assertEqual((case_dir / "case.toml").read_text(), before)
+        self.assertEqual([p.name for p in replay.cases_dir(self.repo).iterdir()], ["F1"])
 
 
 class ReplayTest(ReplayCase):
@@ -129,12 +171,77 @@ class ReplayTest(ReplayCase):
         self.assertEqual(run["outcome"], "blocked")
         self.assertIn("agent", run["error"])
 
+    def test_an_agent_that_breaks_is_blocked_and_one_out_of_budget_fails(self):
+        replay.capture(self.repo, "F1")
+        os.environ["FAKE_AGENT_MODE"] = "crash"
+        [run] = replay.replay(self.repo)["cases"][0]["runs"]
+        self.assertEqual(run["outcome"], "blocked")
+        self.assertIn("agent", run["error"])
+        os.environ["FAKE_AGENT_MODE"] = "budget"
+        [run] = replay.replay(self.repo)["cases"][0]["runs"]
+        self.assertEqual(run["outcome"], "fail")              # ran out of budget: the kit's result, decisive
+
+    def test_all_blocked_after_a_passing_baseline_is_a_regression(self):
+        replay.capture(self.repo, "F1")
+        replay.replay(self.repo, save_baseline=True)
+        os.environ["FAKE_AGENT_MODE"] = "crash"
+        self.assertEqual(replay.replay(self.repo)["compare"]["regressions"], ["F1"])
+
+    def test_messy_agents_do_not_break_the_trial(self):
+        replay.capture(self.repo, "F1")
+        os.environ["FAKE_AGENT_MODE"] = "messy"                # undecodable output, tests/ replaced by a file
+        [run] = replay.replay(self.repo)["cases"][0]["runs"]
+        self.assertEqual(run["outcome"], "pass")
+
+    def test_the_agent_cannot_change_the_scoring_config(self):
+        replay.capture(self.repo, "F1")
+        os.environ["FAKE_AGENT_MODE"] = "tamper"
+        [run] = replay.replay(self.repo, keep=True)["cases"][0]["runs"]
+        kept = Path(run["worktree"])
+        self.addCleanup(subprocess.run, ["git", "-C", str(self.repo), "worktree", "remove", "--force", str(kept)],
+                        capture_output=True)
+        self.assertNotIn("tampered", (kept / ".harness" / "harness.toml").read_text())
+        self.assertTrue(os.access(kept / "tests" / "run.sh", os.X_OK))   # executable bit restored
+
+    def test_interrupt_and_timeout_kill_the_whole_process_group(self):
+        with mock.patch.object(subprocess.Popen, "communicate", side_effect=KeyboardInterrupt), \
+                mock.patch.object(os, "killpg", wraps=os.killpg) as killpg:
+            with self.assertRaises(KeyboardInterrupt):
+                replay._run(["sleep", "30"], self.tmp, dict(os.environ), 60)
+        self.assertTrue(killpg.called)
+        started = time.monotonic()
+        rc, _, _ = replay._run(["sh", "-c", "sleep 30 & sleep 30"], self.tmp, dict(os.environ), 0.5)
+        self.assertIsNone(rc)
+        self.assertLess(time.monotonic() - started, 15)
+
+
+class EvalGuardTest(TempRepoCase):
+    def test_shared_state_is_left_alone_inside_a_replay(self):
+        from aiharness import cli, notify, projects
+        self.write(".harness/harness.toml", 'version = 1\n[notify]\ntype = "slack"\n')
+        os.environ["AHK_EVAL"] = "run-1"
+        self.addCleanup(os.environ.pop, "AHK_EVAL", None)
+        cwd = os.getcwd()
+        os.chdir(self.repo)
+        self.addCleanup(os.chdir, cwd)
+        self.assertEqual(cli.main(["knowledge", "publish"]), 1)
+        self.assertEqual(cli.main(["update", "--check"]), 1)
+        self.assertEqual(notify.flush(self.repo), 0)
+        projects.remember(self.repo)
+        self.assertFalse(projects.registry_path().exists())
+
 
 class StatsTest(unittest.TestCase):
     def test_wilson_interval(self):
         self.assertEqual(evals.wilson(0, 10), (0.0, 0.278))
         self.assertEqual(evals.wilson(5, 10), (0.237, 0.763))
         self.assertEqual(evals.wilson(10, 10), (0.722, 1.0))
+
+    def test_toml_values_round_trip(self):
+        for value in ['plain', 'quote " and \\ backslash', "tab\tnew\nline", "del \x7f", "emoji \U0001F600",
+                      "nul \x00", "line sep \u2028"]:
+            self.assertEqual(tomllib.loads(f"v = {toml_value(value)}")["v"], value)
+        self.assertEqual(tomllib.loads(f"v = {toml_value('lone \ud800')}")["v"], "lone \ufffd")
 
     def test_sign_test(self):
         self.assertEqual(evals.sign_test(5, 0), 0.0625)

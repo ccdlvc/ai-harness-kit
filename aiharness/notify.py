@@ -11,6 +11,7 @@ import urllib.request
 from pathlib import Path
 
 from . import config, events
+from .util import in_eval
 
 ALLOWED_KEYS = ("type", "feature", "stage", "judge", "question", "owner", "page_id", "suites", "decision", "action_name")
 
@@ -48,6 +49,8 @@ def send(cfg: dict, text: str) -> bool:
 
 
 def flush(repo: Path) -> int:
+    if in_eval():  # replayed runs are synthetic: nobody should be told about them
+        return 0
     cfg = config.load(repo)
     if cfg.get("notify", {}).get("type", "none") == "none":
         return 0

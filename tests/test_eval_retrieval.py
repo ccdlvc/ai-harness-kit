@@ -2,7 +2,7 @@ import tomllib
 import unittest
 
 from helpers import TempRepoCase
-from aiharness import context, evals, experience
+from aiharness import config, context, egress, evals, experience
 from aiharness.util import append_jsonl
 
 
@@ -62,6 +62,27 @@ expect = ["exp:not-there"]
         cases = tomllib.loads((self.repo / ".harness" / "evals" / "retrieval.toml").read_text())["case"]
         self.assertEqual(len(cases), 3)
         self.assertEqual(evals.mine(self.repo), [])                       # nothing new the second time
+
+    def test_expectations_match_ids_and_paths_not_substrings(self):
+        item = {"id": "rag:payment#0", "ref": "docs/data.md#0"}
+        self.assertTrue(evals._matches("rag:payment#0", item))
+        self.assertTrue(evals._matches("docs/data.md", item))
+        self.assertTrue(evals._matches("data.md", item))
+        self.assertFalse(evals._matches("a.md", item))
+
+    def test_withheld_items_are_not_logged_when_not_recording(self):
+        items = [{"id": "rag:x", "source": "rag", "meta": {"classification": "top-secret"},
+                  "title": "t", "summary": "s", "full": "f"}]
+        [out] = egress.guard(self.repo, config.load(self.repo), items, log=False)
+        self.assertEqual(out["withheld"], "top-secret")
+        self.assertFalse((self.repo / ".harness" / "context" / "log.jsonl").exists())
+
+    def test_regression_when_no_case_can_be_scored_any_more(self):
+        evals.retrieval(self.repo, save_baseline=True)
+        (self.repo / ".harness" / "evals" / "retrieval.toml").write_text('[[case]]\nid = "x"\n')   # no query
+        result = evals.retrieval(self.repo)
+        self.assertEqual(result["regressions"], ["hit_rate", "recall", "mrr"])
+        self.assertTrue(result["cases"][0]["error"])
 
     def test_prepare_still_records_by_default(self):
         context.prepare(self.repo, "refund partial cancel rounding", task_type="debug")

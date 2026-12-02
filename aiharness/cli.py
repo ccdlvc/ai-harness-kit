@@ -17,7 +17,13 @@ from . import judge as judge_mod
 from .judge import ledger
 from .knowledge.redact import sensitive_fields
 from .knowledge import cross, harvest, publish, scopes, search as ksearch, wiki
-from .util import harness_home, load_toml, repo_root, safe_id
+from .util import harness_home, in_eval, load_toml, repo_root, safe_id
+
+# Commands that change state shared beyond the repository; refused inside an eval replay (AHK_EVAL), where
+# the agent's runs are synthetic. None = every action of that command.
+EVAL_BLOCKED = {"memory": ("promote", "mark", "decay", "propose"), "knowledge": ("add", "sync", "publish", "harvest",
+                "link"), "feedback": ("decide",), "ledger": ("label", "index"), "org": None, "install": None,
+                "update": None, "notify": None}
 
 KNOWN_ERRORS = (feature.FeatureError, intake.IntakeError, config.ConfigError, experience.ExperienceError,
                 guardrails.GuardrailError, update.UpdateError, replay.EvalError,
@@ -362,6 +368,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def dispatch(a, repo) -> int:
+    blocked = EVAL_BLOCKED.get(a.cmd, ())
+    if in_eval() and (blocked is None or getattr(a, "action", None) in blocked):
+        print(f"error: `ahk {a.cmd}` is disabled during an eval replay: it would change shared state")
+        return 1
     simple = {"init": cmd_init, "render": cmd_render, "feature-init": cmd_feature_init, "intake": cmd_intake,
               "record": cmd_record, "check": cmd_check, "question": cmd_question, "context": cmd_context,
               "knowledge": cmd_knowledge, "memory": cmd_memory, "feedback": cmd_feedback, "verify": cmd_verify,
@@ -418,9 +428,9 @@ def dispatch(a, repo) -> int:
             return 1 if (res.get("compare") or {}).get("regressions") else 0
         elif a.action == "retrieval":
             res = evals.retrieval(repo, a.save_baseline)
-            _print({"metrics": res["metrics"], "regressions": res["regressions"],
-                    "errors": [c for c in res["cases"] if c.get("error")]})
-            return 1 if res["regressions"] else 0
+            errors = [c for c in res["cases"] if c.get("error")]
+            _print({"metrics": res["metrics"], "regressions": res["regressions"], "errors": errors})
+            return 1 if res["regressions"] or errors else 0
         elif a.action == "mine":
             added = evals.mine(repo)
             print(f"{len(added)} retrieval case(s) added to .harness/evals/retrieval.toml" if added else

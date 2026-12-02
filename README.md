@@ -159,8 +159,9 @@ under test, gives the agent the feature's pre-implementation artifacts, then put
 back and runs `ahk verify`. The default agent is `claude -p` with only the project's settings and this
 kit's plugin, edits allowed, the shell only through `ahk`, and a dollar cap per trial (`[evals]` in
 `core/defaults.toml`). Pass rates come with a 95% interval and a sign test across cases, because a few
-agent runs are noisy; a case that always passed and now always fails exits 1. Replays spend real tokens:
-start with one case and one trial.
+agent runs are noisy; a case that always passed and now passes none exits 1. An agent that cannot work
+(no credentials, API down) makes the trial *blocked*, not failed. Replays spend real tokens: start with one
+case and one trial. A replay runs the repository's own commands, so only replay repositories you trust.
 
 ## Monitor
 

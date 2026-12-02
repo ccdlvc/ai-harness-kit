@@ -180,7 +180,7 @@ def prepare(repo: Path, query: str, stage: str | None = None, task_type_: str | 
     live_items = _runtime(repo, cfg, fid) if live and ttype == "debug" and not light else []
     items = (_rules(repo, cfg)[: cap["rules"]] + live_items + rag_items + code  # invariants first, always
              + (_experience(repo, query, cap["experience"]) if recipe["shares"]["experience"] else []))
-    items = egress.guard(repo, cfg, items)
+    items = egress.guard(repo, cfg, items, log=record)
     lines, used, kept = [f"Context ({ttype}) — expand with: ahk context expand <id>"], 0, []
     used = estimate_tokens(lines[0])
     for item in items:

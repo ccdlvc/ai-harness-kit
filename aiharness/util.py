@@ -217,7 +217,9 @@ def toml_value(value: Any) -> str:
         return repr(value)
     if isinstance(value, (list, tuple)):
         return "[" + ", ".join(toml_value(v) for v in value) + "]"
-    return json.dumps(str(value), ensure_ascii=False)  # JSON string escapes are valid TOML basic strings
+    text = "".join("\ufffd" if 0xD800 <= ord(c) <= 0xDFFF else c for c in str(value))  # TOML: no lone surrogates
+    # JSON string escapes are valid TOML basic strings, except that TOML also forbids a raw DEL
+    return json.dumps(text, ensure_ascii=False).replace("\x7f", "\\u007f")
 
 
 def in_eval() -> bool:

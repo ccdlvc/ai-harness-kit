@@ -11,6 +11,7 @@ import signal
 import subprocess
 import tempfile
 import time
+import traceback
 from pathlib import Path, PurePosixPath
 
 from . import config, egress, evals, feature, update
@@ -21,6 +22,7 @@ INSTRUCTION = ("Implement this feature in this repository, test first, following
                "instructions. You are done when `ahk verify` passes. No one will answer questions during this "
                "run: decide, and list the assumptions you made in your final message.")
 USAGE_KEYS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+CONFIG_SUFFIXES = (".toml", ".md")  # the top-level .harness files that define how a run is scored
 
 
 class EvalError(Exception):
@@ -38,9 +40,41 @@ def _baseline_file(repo: Path) -> Path:
 def _safe_rel(path: str) -> str:
     """A case path must stay inside the worktree: relative, no '..', not into .git."""
     rel = PurePosixPath(str(path))
-    if not str(path) or rel.is_absolute() or ".." in rel.parts or rel.parts[0] == ".git" or "\\" in str(path):
+    if (not rel.parts or rel.is_absolute() or ".." in rel.parts or rel.parts[0].lower() == ".git"
+            or "\\" in str(path) or rel.as_posix() == "."):
         raise EvalError(f"case path leaves the repository: {path!r}")
     return rel.as_posix()
+
+
+# --- processes ----------------------------------------------------------------------------------------------
+
+def _kill(proc: subprocess.Popen) -> None:
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def _run(argv, cwd: Path, env: dict, timeout: float, stdin: str | None = None, shell: bool = False):
+    """(returncode, stdout, stderr); returncode None on timeout. The command runs in its own process group,
+    killed when it ends, times out or is interrupted, so nothing it started outlives the trial."""
+    proc = subprocess.Popen(argv, cwd=cwd, env=env, shell=shell, text=True, errors="replace",
+                            start_new_session=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE)
+    try:
+        out, err = proc.communicate(stdin, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill(proc)
+        try:
+            out, err = proc.communicate(timeout=10)
+        except subprocess.TimeoutExpired:  # a descendant that left the group still holds the pipes
+            out, err = "", ""
+        return None, out, err
+    except BaseException:  # Ctrl+C included: the agent must not keep running in a deleted worktree
+        _kill(proc)
+        raise
+    _kill(proc)  # whatever it left running in the background
+    return proc.returncode, out, err
 
 
 # --- capture ------------------------------------------------------------------------------------------------
@@ -60,6 +94,15 @@ def _changed_tests(repo: Path, base: str, head: str, globs: list[str]) -> tuple[
         if any(glob_match(path, g) for g in globs):
             (removed if status.startswith("D") else hidden).append(path)
     return hidden, removed
+
+
+def _modes(repo: Path, head: str, paths: list[str]) -> dict[str, str]:
+    out = git(repo, "ls-tree", "-z", head, "--", *paths) or "" if paths else ""
+    modes = {}
+    for entry in filter(None, out.split("\0")):
+        meta, _, path = entry.partition("\t")
+        modes[path] = meta.split()[0]
+    return modes
 
 
 def _prompt(repo: Path, cfg: dict, state: dict) -> str:
@@ -83,32 +126,60 @@ def _prompt(repo: Path, cfg: dict, state: dict) -> str:
     return egress.text(cfg, "\n\n".join(parts))
 
 
-def capture(repo: Path, fid: str, head: str | None = None) -> Path:
-    """Turn a shipped feature into a golden case: its start commit, its pre-implementation artifacts as the
-    prompt, and the test files it changed as the hidden tests."""
-    state = feature.load(repo, fid)
-    cfg = config.load(repo)
+def _build(repo: Path, cfg: dict, state: dict, base: str, head: str, out: Path) -> dict:
     ecfg = cfg.get("evals", {})
-    base = _commit(repo, state.get("base") or "", "base")
-    head = _commit(repo, head or state.get("head") or "HEAD", "head")
-    if base == head or git(repo, "merge-base", "--is-ancestor", base, head) is None:
-        raise EvalError(f"base {base[:10]} is not an ancestor of head {head[:10]}")
     hidden, removed = _changed_tests(repo, base, head, ecfg.get("test_globs", []))
+    modes = _modes(repo, head, hidden)
+    skipped = [p for p in hidden if modes.get(p, "100644") not in ("100644", "100755")]  # symlinks, submodules
+    hidden = [p for p in hidden if p not in skipped]
     if not hidden and not removed:
         raise EvalError(f"no test file changed between {base[:10]} and {head[:10]}: nothing to score a replay against")
-    out = cases_dir(repo) / safe_id(fid, "feature id")
-    if out.exists():
-        shutil.rmtree(out)  # re-capturing replaces the case
     for rel in hidden:
         target = out / "hidden" / _safe_rel(rel)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(subprocess.run(["git", "-C", str(repo), "show", f"{head}:{rel}"],
                                           capture_output=True, check=True).stdout)
     (out / "prompt.md").write_text(_prompt(repo, cfg, state))
-    fields = {"id": fid, "title": state.get("title") or fid, "base": base, "head": head, "hidden": hidden,
-              "removed": removed, "check": ecfg.get("check", "ahk verify"), "captured": now_iso(),
+    fields = {"id": state["id"], "title": state.get("title") or state["id"], "base": base, "head": head,
+              "hidden": hidden, "removed": removed, "executable": [p for p in hidden if modes.get(p) == "100755"],
+              "skipped": skipped, "check": ecfg.get("check", "ahk verify"), "captured": now_iso(),
               "kit": update.version()}
     (out / "case.toml").write_text("".join(f"{k} = {toml_value(v)}\n" for k, v in fields.items()))
+    return _load_case(out)
+
+
+def capture(repo: Path, fid: str, head: str | None = None) -> Path:
+    """Turn a shipped feature into a golden case: its start commit, its pre-implementation artifacts as the
+    prompt, the test files it changed as the hidden tests. The case must fail at the start commit (otherwise
+    it cannot tell a working agent from an idle one); an earlier case is replaced only by a valid new one."""
+    state = feature.load(repo, fid)
+    cfg = config.load(repo)
+    base = _commit(repo, state.get("base") or "", "base")
+    head = _commit(repo, head or state.get("head") or "HEAD", "head")
+    if base == head or git(repo, "merge-base", "--is-ancestor", base, head) is None:
+        raise EvalError(f"base {base[:10]} is not an ancestor of head {head[:10]}")
+    root = cases_dir(repo)
+    root.mkdir(parents=True, exist_ok=True)
+    building = Path(tempfile.mkdtemp(prefix=f".{safe_id(fid, 'feature id')}-", dir=root))
+    out = root / safe_id(fid, "feature id")
+    try:
+        case = _build(repo, cfg, state, base, head, building)
+        rundir = evals.run_dir(repo, "capture")
+        idle = _trial(repo, case, 0, rundir, cfg.get("evals", {}), keep=False, agent=False)
+        if idle["outcome"] == "pass":
+            raise EvalError(f"the hidden tests already pass at {base[:10]} without any change: the case cannot "
+                            "tell a working agent from an idle one")
+        if idle["outcome"] != "fail":
+            raise EvalError(f"the check could not run at {base[:10]} ({idle.get('error') or 'blocked'}); "
+                            f"see {rundir}")
+        old = root / f".{out.name}.old"
+        shutil.rmtree(old, ignore_errors=True)  # left by an interrupted capture
+        if out.exists():
+            os.replace(out, old)
+        os.replace(building, out)
+        shutil.rmtree(old, ignore_errors=True)
+    finally:
+        shutil.rmtree(building, ignore_errors=True)
     return out
 
 
@@ -120,11 +191,13 @@ def _load_case(path: Path) -> dict:
     if missing:
         raise EvalError(f"{path / 'case.toml'}: missing {', '.join(missing)}")
     return {**case, "dir": path, "hidden": [_safe_rel(p) for p in case.get("hidden", [])],
-            "removed": [_safe_rel(p) for p in case.get("removed", [])]}
+            "removed": [_safe_rel(p) for p in case.get("removed", [])],
+            "executable": [_safe_rel(p) for p in case.get("executable", [])]}
 
 
 def load_cases(repo: Path, ids: list[str] | None = None) -> list[dict]:
-    cases = [_load_case(p) for p in sorted(cases_dir(repo).glob("*")) if (p / "case.toml").is_file()]
+    cases = [_load_case(p) for p in sorted(cases_dir(repo).glob("*"))
+             if not p.name.startswith(".") and (p / "case.toml").is_file()]
     if ids:
         unknown = sorted(set(ids) - {c["id"] for c in cases})
         if unknown:
@@ -135,23 +208,29 @@ def load_cases(repo: Path, ids: list[str] | None = None) -> list[dict]:
     return cases
 
 
-def _run(argv, cwd: Path, env: dict, timeout: float, stdin: str | None = None, shell: bool = False):
-    """(returncode, stdout, stderr); returncode None on timeout. The whole process group is killed on timeout,
-    so test runners the agent started do not outlive the trial."""
-    proc = subprocess.Popen(argv, cwd=cwd, env=env, shell=shell, text=True, start_new_session=True,
-                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    try:
-        out, err = proc.communicate(stdin, timeout=timeout)
-        return proc.returncode, out, err
-    except subprocess.TimeoutExpired:
-        os.killpg(proc.pid, signal.SIGKILL)
-        out, err = proc.communicate()
-        return None, out, err
-
-
 def _env(run_id: str) -> dict:
     return {**os.environ, "AHK_EVAL": run_id,
             "PATH": f"{kit_root() / 'bin'}{os.pathsep}{os.environ.get('PATH', '')}"}
+
+
+def _config(wt: Path) -> dict[str, bytes]:
+    folder = wt / ".harness"
+    return {p.name: p.read_bytes() for p in folder.glob("*") if p.suffix in CONFIG_SUFFIXES and p.is_file()}
+
+
+def _reset_config(wt: Path, saved: dict[str, bytes]) -> None:
+    """The run is scored with the configuration it started with, whatever the agent changed."""
+    folder = _real_parent(wt, ".harness/harness.toml", create=True)  # never a symlink out of the worktree
+    for path in folder.glob("*"):
+        if path.suffix in CONFIG_SUFFIXES and path.name not in saved and (path.is_file() or path.is_symlink()):
+            path.unlink()
+    for name, data in saved.items():
+        target = folder / name
+        if target.is_symlink():
+            target.unlink()
+        elif target.is_dir():
+            shutil.rmtree(target)
+        target.write_bytes(data)
 
 
 def _prepare(repo: Path, wt: Path, env: dict) -> str | None:
@@ -159,7 +238,7 @@ def _prepare(repo: Path, wt: Path, env: dict) -> str | None:
     if not (wt / ".harness" / "harness.toml").is_file():  # local-only harness: config is not in git
         (wt / ".harness").mkdir(exist_ok=True)
         for src in (repo / ".harness").glob("*"):
-            if src.is_file() and src.suffix in (".toml", ".md"):
+            if src.is_file() and src.suffix in CONFIG_SUFFIXES:
                 shutil.copy2(src, wt / ".harness" / src.name)
     rc, out, err = _run([str(kit_root() / "bin" / "ahk"), "render"], wt, env, 300)
     return None if rc == 0 else f"ahk render failed: {(err or out).strip()[-300:]}"
@@ -191,6 +270,8 @@ def _number(value) -> float | None:
 
 
 def _agent(wt: Path, prompt: str, ecfg: dict, env: dict, logs: Path) -> dict:
+    """Run the agent. "rc" is present when it ran; "error" without "decisive" means it could not do the work
+    (not started, crashed, no auth, API down): that says nothing about the kit, so the trial is blocked."""
     values = {"{kit}": str(kit_root()), "{budget}": str(ecfg.get("budget_usd", 5))}
     argv = []
     for arg in ecfg.get("agent", []):
@@ -207,63 +288,103 @@ def _agent(wt: Path, prompt: str, ecfg: dict, env: dict, logs: Path) -> dict:
     (logs / "agent.err").write_text(err or "")
     data = _json_result(out or "")
     used = data.get("usage") if isinstance(data.get("usage"), dict) else None
-    return {"rc": rc, "error": "agent timed out" if rc is None else None,
-            "cost": _number(data.get("total_cost_usd")), "turns": _number(data.get("num_turns")),
-            "tokens": sum(int(_number(used.get(k)) or 0) for k in USAGE_KEYS) if used else None,
-            "session": data.get("session_id") if isinstance(data.get("session_id"), str) else None}
+    subtype = str(data.get("subtype") or "")
+    record = {"rc": rc, "cost": _number(data.get("total_cost_usd")), "turns": _number(data.get("num_turns")),
+              "tokens": sum(int(_number(used.get(k)) or 0) for k in USAGE_KEYS) if used else None,
+              "session": data.get("session_id") if isinstance(data.get("session_id"), str) else None}
+    if rc is None:
+        return {**record, "decisive": True, "error": "agent timed out"}       # too slow is the kit's result
+    if subtype.startswith("error_max"):
+        return {**record, "decisive": True, "error": f"agent stopped: {subtype}"}  # out of turns or budget
+    if rc != 0 or data.get("is_error"):
+        detail = subtype or (err or out or "").strip()[-200:] or "no output"
+        return {**record, "error": f"agent failed (exit {rc}): {detail}"}
+    return record
 
 
-def _restore(case: dict, wt: Path) -> str | None:
-    """Put the hidden tests in place over whatever the agent left; an error, or None."""
-    root = wt.resolve()
+def _real_parent(wt: Path, rel: str, create: bool) -> Path:
+    """The parent directory of `rel` with no symlink or file on the way (whatever the agent left there is
+    removed), so restoring never writes or deletes outside the worktree."""
+    current = wt
+    for part in PurePosixPath(rel).parts[:-1]:
+        current = current / part
+        if current.is_symlink() or (current.exists() and not current.is_dir()):
+            current.unlink()
+        if create:
+            current.mkdir(exist_ok=True)
+    return current
+
+
+def _restore(case: dict, wt: Path) -> None:
+    """Put the hidden tests in place over whatever the agent left, and remove the deleted ones."""
     for rel in case["hidden"] + case["removed"]:
-        target = wt / rel
-        if not target.parent.resolve().is_relative_to(root):  # the agent may have left a symlinked directory
-            return f"hidden path leaves the worktree: {rel}"
+        target = _real_parent(wt, rel, create=rel in case["hidden"]) / PurePosixPath(rel).name
         if target.is_symlink() or target.is_file():
             target.unlink()
         elif target.is_dir():
             shutil.rmtree(target)
         if rel in case["hidden"]:
-            target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes((case["dir"] / "hidden" / rel).read_bytes())
-    return None
+            if rel in case["executable"]:
+                target.chmod(0o755)
 
 
-def _attempt(repo: Path, case: dict, wt: Path, logs: Path, ecfg: dict, env: dict) -> dict:
+def _verify_outcome(wt: Path, since: float) -> str | None:
+    """The outcome `ahk verify` recorded (its exit code 1 also means "could not run")."""
+    runs = sorted((wt / ".harness" / "verify").glob("*/result.json"), key=lambda p: p.stat().st_mtime)
+    fresh = [p for p in runs if p.stat().st_mtime >= since]
+    return (read_json(fresh[-1], {}) or {}).get("outcome") if fresh else None
+
+
+def _score(case: dict, wt: Path, env: dict, ecfg: dict, logs: Path) -> dict:
+    check = str(case.get("check") or ecfg.get("check") or "ahk verify")
+    started = time.time()
+    rc, out, err = _run(check, wt, env, float(ecfg.get("timeout_minutes", 45)) * 60, shell=True)
+    (logs / "check.log").write_text((out or "") + (err or ""))
+    if check.split()[:2] == ["ahk", "verify"]:
+        outcome = _verify_outcome(wt, started - 1)
+        outcome = outcome if outcome in ("pass", "fail") else "blocked"
+    else:
+        outcome = "pass" if rc == 0 else "fail" if rc == 1 else "blocked"
+    return {"check_rc": rc, "outcome": outcome}
+
+
+def _attempt(repo: Path, case: dict, wt: Path, logs: Path, ecfg: dict, env: dict, agent: bool) -> dict:
     added = subprocess.run(["git", "-C", str(repo), "worktree", "add", "--detach", "-q", str(wt), case["base"]],
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, errors="replace")
     if added.returncode:
         return {"outcome": "blocked", "error": f"git worktree add: {added.stderr.strip()[-300:]}"}
     error = _prepare(repo, wt, env)
     if error:
         return {"outcome": "blocked", "error": error}
-    before = _snapshot(wt)
-    agent = _agent(wt, (case["dir"] / "prompt.md").read_text(), ecfg, env, logs)
-    if "rc" not in agent:
-        return {"outcome": "blocked", **agent}
-    record = {**agent, "diff": _diffstat(wt, before)}
-    error = _restore(case, wt)
-    if error:
-        return {**record, "outcome": "blocked", "error": error}
-    check = case.get("check") or ecfg.get("check") or "ahk verify"
-    rc, out, err = _run(check, wt, env, float(ecfg.get("timeout_minutes", 45)) * 60, shell=True)
-    (logs / "check.log").write_text((out or "") + (err or ""))
-    return {**record, "check_rc": rc, "outcome": "pass" if rc == 0 else "fail" if rc == 1 else "blocked"}
+    saved, record = _config(wt), {}
+    if agent:
+        before = _snapshot(wt)
+        record = _agent(wt, (case["dir"] / "prompt.md").read_text(), ecfg, env, logs)
+        if "error" in record and not record.get("decisive"):
+            return {**record, "outcome": "blocked"}
+        record["diff"] = _diffstat(wt, before)
+    _reset_config(wt, saved)
+    _restore(case, wt)
+    return {**record, **_score(case, wt, env, ecfg, logs)}
 
 
-def _trial(repo: Path, case: dict, n: int, rundir: Path, ecfg: dict, keep: bool) -> dict:
+def _trial(repo: Path, case: dict, n: int, rundir: Path, ecfg: dict, keep: bool, agent: bool = True) -> dict:
     logs = rundir / f"{case['id']}-{n}"
     logs.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix="ahk-eval-"))
     wt, started = tmp / "work", time.monotonic()
     try:
-        result = _attempt(repo, case, wt, logs, ecfg, _env(rundir.name))
+        result = _attempt(repo, case, wt, logs, ecfg, _env(rundir.name), agent)
+    except Exception as exc:  # noqa: BLE001 — one broken trial must not discard the others (they cost money)
+        (logs / "error.log").write_text(traceback.format_exc())
+        result = {"outcome": "blocked", "error": f"{type(exc).__name__}: {exc}"}
     finally:
         if not keep:
             subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", str(wt)], capture_output=True)
             shutil.rmtree(tmp, ignore_errors=True)
             subprocess.run(["git", "-C", str(repo), "worktree", "prune"], capture_output=True)
+    result.pop("decisive", None)
     return {"trial": n, **result, "seconds": round(time.monotonic() - started, 1),
             **({"worktree": str(wt)} if keep else {})}
 
@@ -283,16 +404,20 @@ def _delta(now, before) -> float | None:
 
 
 def compare(current: dict, baseline: dict) -> dict:
+    """Per-case change against the baseline. A case that passed every baseline trial and now passes none —
+    failing or unable to run at all — is a regression."""
     before = {c.get("id"): c for c in baseline.get("cases", []) if isinstance(c, dict)}
     rows, better, worse, regressions = [], 0, 0, []
     for case in current["cases"]:
         old = before.get(case["id"])
-        if not old or not isinstance(old.get("pass_rate"), (int, float)) or case["pass_rate"] is None:
+        if not old or not isinstance(old.get("pass_rate"), (int, float)):
+            continue
+        if old["pass_rate"] == 1 and not case["pass_rate"]:
+            regressions.append(case["id"])
+        if case["pass_rate"] is None:
             continue
         delta = round(case["pass_rate"] - old["pass_rate"], 3)
         better, worse = better + (delta > 0), worse + (delta < 0)
-        if old["pass_rate"] == 1 and case["pass_rate"] == 0:
-            regressions.append(case["id"])
         rows.append({"id": case["id"], "pass_rate": delta, **{k: _delta(case[k], old.get(k))
                                                               for k in ("tokens", "cost", "seconds")}})
     return {"baseline_kit": baseline.get("kit"), "cases": rows, "better": better, "worse": worse,
@@ -327,7 +452,7 @@ def report(result: dict) -> str:
     lines = [f"kit {result['kit']} · run {result['run']}"]
     deltas = {c["id"]: c for c in (result.get("compare") or {}).get("cases", [])}
     for case in result["cases"] + [{"id": "overall", **result["overall"]}]:
-        rate = "n/a" if case["pass_rate"] is None else f"{case['passes']}/{case['decisive']}"
+        rate = "n/a (blocked)" if case["pass_rate"] is None else f"{case['passes']}/{case['decisive']}"
         interval = f" [{case['interval'][0]:.2f}–{case['interval'][1]:.2f}]" if case.get("interval") else ""
         change = deltas.get(case["id"])
         note = f" · Δ pass {change['pass_rate']:+.2f}" if change else ""

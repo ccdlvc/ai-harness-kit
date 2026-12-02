@@ -47,7 +47,7 @@ def text(cfg: dict, s: str) -> str:
     return redact(s, sensitive_fields(cfg))
 
 
-def guard(repo: Path, cfg: dict, items: list[dict], to: str | None = None) -> list[dict]:
+def guard(repo: Path, cfg: dict, items: list[dict], to: str | None = None, log: bool = True) -> list[dict]:
     to = to or provider(cfg)
     fields = sensitive_fields(cfg)
     out = []
@@ -60,9 +60,10 @@ def guard(repo: Path, cfg: dict, items: list[dict], to: str | None = None) -> li
             out.append({**item, **{k: redact(item[k], fields) for k in TEXT_FIELDS if isinstance(item.get(k), str)}})
             continue
         handle = f"withheld:{secrets.token_hex(5)}"  # random: a guessed source name cannot be confirmed
-        append_jsonl(repo / ".harness" / "context" / "log.jsonl",
-                     {"at": now_iso(), "kind": "withheld", "handle": handle, "id": item.get("id"),
-                      "source": item.get("source"), "classification": cls, "provider": to})
+        if log:
+            append_jsonl(repo / ".harness" / "context" / "log.jsonl",
+                         {"at": now_iso(), "kind": "withheld", "handle": handle, "id": item.get("id"),
+                          "source": item.get("source"), "classification": cls, "provider": to})
         out.append({"id": handle, "source": item.get("source"), **{k: "" for k in TEXT_FIELDS},
                     "title": f"[withheld: {cls}]", "withheld": cls})
     return out

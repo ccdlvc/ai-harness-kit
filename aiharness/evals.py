@@ -103,7 +103,9 @@ def _retrieval_file(repo: Path) -> Path:
 
 
 def _matches(expected: str, item: dict) -> bool:
-    return expected == item["id"] or bool(item.get("ref")) and expected in str(item["ref"])
+    """An expectation names an item id, or a document path (whole, or its trailing path segments)."""
+    path = str(item.get("ref") or "").split("#", 1)[0]
+    return expected in (item["id"], item.get("ref")) or bool(path) and (path == expected or path.endswith("/" + expected))
 
 
 def _score(repo: Path, case: dict) -> dict:
@@ -134,10 +136,9 @@ def retrieval(repo: Path, save_baseline: bool = False) -> dict:
     baseline_file = _dir(repo) / "baseline-retrieval.json"
     baseline = read_json(baseline_file, None)
     tolerance = float(config.load(repo).get("evals", {}).get("retrieval_tolerance", 0.02))
-    result["regressions"] = [k for k in METRICS if isinstance(baseline, dict)
-                             and isinstance((baseline.get("metrics") or {}).get(k), (int, float))
-                             and result["metrics"][k] is not None
-                             and result["metrics"][k] < baseline["metrics"][k] - tolerance]
+    before = (baseline.get("metrics") or {}) if isinstance(baseline, dict) else {}
+    result["regressions"] = [k for k in METRICS if isinstance(before.get(k), (int, float))   # nothing scored = lost
+                             and (result["metrics"][k] is None or result["metrics"][k] < before[k] - tolerance)]
     write_json(run_dir(repo, "retrieval") / "result.json", result)
     if save_baseline:
         write_json(baseline_file, {"metrics": result["metrics"], "cases": rows})
