@@ -15,12 +15,25 @@ import os
 import shutil
 import signal
 import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 
 
 class SwapError(Exception):
     pass
+
+
+_LAST_TICK = [0.0]
+
+
+def _touch(path: Path) -> None:
+    """A fresh modification time, a whole second after the previous one: build tools and bytecode caches that
+    compare mtimes (Python .pyc, make, Maven, cargo) must see every swapped and every restored file as new —
+    otherwise a same-size mutant runs stale code, or a restored original keeps the mutant's compiled output."""
+    tick = max(float(int(time.time())) + 1, _LAST_TICK[0] + 1)
+    _LAST_TICK[0] = tick
+    os.utime(path, (tick, tick))
 
 
 def _dir(repo: Path) -> Path:
@@ -71,6 +84,7 @@ def _restore(repo: Path, entries: list[dict]) -> list[str]:
         if entry["existed"] and backup and backup.is_file():
             path.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(backup, path)
+            _touch(path)
         else:
             path.unlink(missing_ok=True)
     return notes
@@ -150,6 +164,7 @@ def swapped(repo: Path, changes: dict[str, bytes | None]):
                 else:
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_bytes(data)
+                    _touch(path)
             yield notes
         finally:
             notes.extend(_restore(repo, entries))

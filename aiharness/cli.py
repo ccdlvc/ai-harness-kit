@@ -11,7 +11,7 @@ import tomllib
 from pathlib import Path
 
 from . import (changes, claims, config, context, doctor, egress, evals, experience, feature, feedback, hooks,
-               init, inplace, install, redgreen, testaudit,
+               init, inplace, install, mutation, redgreen, testaudit,
                components, guardrails, intake, mcp_server, monitor, notify, plan, replay, review, skills, stack,
                update, verify)
 from . import judge as judge_mod
@@ -406,6 +406,20 @@ def cmd_tests(a, repo) -> int:
               f"evidence: {result['evidence']}\n{'proven' if ok else 'not proven'}: {why}")
         for note in result.get("notes") or []:
             print(f"warning: {note}")
+        return 0 if ok else 1
+    if a.action == "mutate":
+        if a.accept:
+            mutation.accept(repo, fid, a.accept, a.reason)
+        else:
+            result = mutation.run(repo, fid)
+            if result.get("native"):
+                print(f"native mutation score: {result['score']}")
+            else:
+                print(f"{len(result['results'])} of {result['candidates']} mutant(s) run, {result['killed']} killed")
+                for s in result["survived"]:
+                    print(f"  survived {s['id']}: {s['before']} → {s['after']}")
+        ok, why = mutation.verdict(repo, fid)
+        print(("met: " if ok else "not met: ") + why)
         return 0 if ok else 1
     raise ValueError(f"ahk tests {a.action}: not available yet")
 

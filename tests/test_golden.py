@@ -75,6 +75,7 @@ class GoldenReplayTest(TempRepoCase):
         self.assertEqual(self.h("record", "--stage", "review"), 0, self.last)
 
         self.assertEqual(self.h("verify"), 0, self.last)
+        self.assertEqual(self.h("tests", "mutate"), 0, self.last)              # do the tests catch mistakes?
         shutil.copyfile(GOLDEN / "verification.md", fdir / "verification.md")
         self.assertEqual(self.h("record", "--stage", "verification"), 0, self.last)
 

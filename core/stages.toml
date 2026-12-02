@@ -121,7 +121,7 @@ task_type = "review"
 after = ["review"]
 artifact = "verification.md"
 required_sections = ["Result"]
-exit.checks = ["verification_passed", "citations_resolve"]
+exit.checks = ["verification_passed", "mutation_score_met", "citations_resolve"]
 
 [[stages]]
 id = "release"

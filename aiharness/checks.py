@@ -82,6 +82,11 @@ def _red_green_proven(ctx: dict) -> tuple[bool, str]:
     return redgreen.verdict(Path(ctx["repo"]), Path(ctx["feature_dir"]).name)
 
 
+def _mutation_score_met(ctx: dict) -> tuple[bool, str]:
+    from . import mutation
+    return mutation.verdict(Path(ctx["repo"]), Path(ctx["feature_dir"]).name)
+
+
 def _tests_honest(ctx: dict) -> tuple[bool, str]:
     from . import testaudit
     fid = Path(ctx["feature_dir"]).name
@@ -144,6 +149,7 @@ REGISTRY: dict[str, Callable[[dict], tuple[bool, str]]] = {
     "red_before_green": _red_before_green,      # superseded by red_green_proven (agent-written logs prove nothing)
     "red_green_proven": _red_green_proven,
     "tests_honest": _tests_honest,
+    "mutation_score_met": _mutation_score_met,
     "tests_added_for_each_ac": _tests_added_for_each_ac,
     "all_active_reviewers_approve": _all_active_reviewers_approve,
     "verification_passed": _verification_passed,

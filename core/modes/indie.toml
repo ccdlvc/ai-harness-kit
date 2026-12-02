@@ -5,6 +5,10 @@
 [features]
 size = "small"                      # one feature.md per feature
 
+[tests]
+mutation_min_score = 0.5             # shipping fast: a lighter bar, still a bar
+mutation_max_mutants = 8
+
 [review]
 stack_reviewers = false             # code-reviewer only; security-reviewer when auth, payment or personal data is touched
 
