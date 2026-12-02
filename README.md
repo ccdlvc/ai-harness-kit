@@ -118,6 +118,7 @@ ahk notify flush|test    ahk judge gate|rank … | calibrate [--backend kev|llm]
 ahk eval report | run | baseline | capture <ID> [--head REV] | replay [--case ID] [--trials N] [--keep] [--baseline]
 ahk eval retrieval [--baseline] | mine        # measure kit changes: see “Evaluating kit changes”
 ahk hook <event>    ahk mcp    ahk monitor [--port N] [--no-open] [--html FILE]
+ahk skills search <q> | add <source>/<skill> [--layer L] | adopt <skill> [--accept ID] | status | verify [--upstream] | update | retire
 ```
 
 ## Updating
@@ -162,6 +163,28 @@ kit's plugin, edits allowed, the shell only through `ahk`, and a dollar cap per 
 agent runs are noisy; a case that always passed and now passes none exits 1. An agent that cannot work
 (no credentials, API down) makes the trial *blocked*, not failed. Replays spend real tokens: start with one
 case and one trial. A replay runs the repository's own commands, so only replay repositories you trust.
+
+## Skills from public sources
+
+Layer agents work better with good engineering skills, and many are public — but a skill is instructions an
+agent follows with your permissions, plus scripts it may run. `ahk skills` brings them in the careful way:
+
+```bash
+ahk skills search "test driven development"        # anthropic, superpowers and ecc sources by default
+ahk skills add superpowers/test-driven-development --layer backend   # pinned to the source's commit, scanned
+ahk skills adopt test-driven-development           # the gate: fatal findings refuse, the rest need --accept
+ahk render                                          # copies it to .claude/skills/ and names it in the layer agent
+ahk skills verify --upstream                        # still what the source published at the pinned commit?
+```
+
+The scan flags hidden Unicode (fatal), downloads piped into a shell, decode-and-run, permission bypasses,
+Claude settings or hook changes, credential reads, data sent out, "ignore previous instructions"-style
+text, scripts and binaries, oversized skills, and licenses outside `[skills] licenses`. Each finding is
+accepted by its id or rule, and the decision goes to the ledger. Adopted skills live in `.harness/skills/`
+with a lock (`.harness/skills.lock`); `ahk skills update` stages a changed upstream version as a new
+proposal, never in place. Sources are trusted-only: add one in an org pack (`[skills.sources.<name>]`) or in
+`~/.ai-harness/config.toml` under `[override.skills.sources.<name>]` with `repo`, `ref` and `paths`; a
+project cannot. `ahk skills status` shows which skills your stack profile suggests and where to get them.
 
 ## Monitor
 

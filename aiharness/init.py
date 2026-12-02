@@ -8,7 +8,7 @@ import os
 import shutil
 from pathlib import Path
 
-from . import config, intake, projects
+from . import config, intake, projects, skills
 from . import stages as stages_mod
 from .knowledge import scopes
 from .util import glob_match, harness_home, kit_root, load_toml, repo_files
@@ -277,7 +277,7 @@ def _test_rows(cfg: dict) -> str:
                      for kind, spec in cfg.get("test_kinds", {}).items())
 
 
-def _agent(cfg: dict, name: str, layer: dict) -> tuple[str, str]:
+def _agent(cfg: dict, name: str, layer: dict, adopted: list[str] | None = None) -> tuple[str, str]:
     agent = layer.get("agent", f"{name}-engineer")
     stack = cfg.get("stack", {})
     invs = layer.get("invariants", []) or ["(none specific to this layer)"]
@@ -285,8 +285,10 @@ def _agent(cfg: dict, name: str, layer: dict) -> tuple[str, str]:
     # a layer from a secondary stack carries its own stack expertise; others get the primary stack's
     parts = [layer.get("expertise", "")] if layer.get("stack") else [stack.get("expertise", ""), layer.get("expertise", "")]
     expertise = _bullets("\n".join(x for x in parts if x)) or "(no stack expertise in the profile; follow repository conventions)"
-    if stack.get("skills") and not layer.get("stack"):
-        expertise += "\n\nSkills worth loading: " + ", ".join(f"`{k}`" for k in stack["skills"])
+    if adopted:
+        expertise += "\n\nSkills in this repository (.claude/skills): " + ", ".join(f"`{k}`" for k in adopted)
+    if stack.get("skills") and not layer.get("stack"):  # committed file: must not depend on what one person installed
+        expertise += "\n\nSkills worth loading if installed: " + ", ".join(f"`{k}`" for k in stack["skills"])
     kinds = {k: v for k, v in cfg.get("test_kinds", {}).items()
              if not layer.get("stack") or k.startswith(layer["stack"] + "-")}
     tests = "\n".join(f"- **{k}** ({v.get('tool', '')}, suite `{v.get('suite', '')}`): {v.get('guidance', '')}"
@@ -402,7 +404,7 @@ def render(repo: Path, dry_run: bool = False) -> list[tuple[Path, str]]:
         projects.remember(repo)  # for `ahk monitor`
     results = []
     layers = active_layers(repo, cfg)
-    generated = [_agent(cfg, name, layer) for name, layer in layers.items()]
+    generated = [_agent(cfg, name, layer, skills.for_layer(repo, name)) for name, layer in layers.items()]
     if cfg.get("test_kinds"):
         generated.append(("qa-engineer", _qa_agent(cfg)))
     generated += [(name, _reviewer_agent(cfg, name, spec)) for name, spec in stack_reviewers(cfg).items()]
@@ -415,6 +417,7 @@ def render(repo: Path, dry_run: bool = False) -> list[tuple[Path, str]]:
             results.append((path, "kept (not generated)"))  # never clobber a hand-written agent
             continue
         results.append(_write(path, text, dry_run))
+    results += skills.sync(repo, dry_run)
     agents_md = repo / "AGENTS.md"
     results.append(_write(agents_md, _merge_block(agents_md.read_text() if agents_md.is_file() else None,
                                                   agents_block(cfg, layers)), dry_run))
@@ -425,7 +428,8 @@ def render(repo: Path, dry_run: bool = False) -> list[tuple[Path, str]]:
     local_only = cfg.get("render", {}).get("local_only", False)
     gi = repo / (".git/info/exclude" if local_only else ".gitignore")
     old = gi.read_text() if gi.is_file() else ""
-    missing = [line for line in (LOCAL_EXCLUDE if local_only else GITIGNORE) if line not in old.splitlines()]
+    wanted = LOCAL_EXCLUDE + [f"/.claude/skills/{e['name']}/" for e in skills.lock(repo)] if local_only else GITIGNORE
+    missing = [line for line in wanted if line not in old.splitlines()]
     if not local_only and cfg.get("features", {}).get("commit"):  # team opted in to committing feature dossiers
         missing = [m for m in missing if m != ".harness/features/"]
     new = old if not missing else (old.rstrip() + "\n\n# ai-harness-kit local state\n" if old else

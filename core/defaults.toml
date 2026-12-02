@@ -49,6 +49,26 @@ l0_max_tokens = 1500
 signal_max_tokens = 300
 top_per_source = 5
 
+[skills]
+# Public skills for the layer agents (ahk skills). Sources are trusted-only: the kit, an org pack or the
+# user's [override] may add or disable one (enabled = false); a project may not. Every skill is scanned.
+licenses = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "MPL-2.0", "CC0-1.0", "CC-BY-4.0",
+            "Unlicense", "0BSD"]
+max_files = 200
+max_bytes = 1000000
+[skills.sources.anthropic]
+repo = "https://github.com/anthropics/skills"
+ref = "main"
+paths = ["skills"]
+[skills.sources.superpowers]
+repo = "https://github.com/obra/superpowers"
+ref = "main"
+paths = ["skills"]
+[skills.sources.ecc]                   # source of the skill names in the stack profiles
+repo = "https://github.com/affaan-m/ECC"
+ref = "main"
+paths = ["skills"]
+
 [evals]
 # Golden-feature replay (ahk eval capture / replay). The agent gets the case prompt on stdin; {kit} is this
 # kit, {budget} is budget_usd. Only project settings and this kit's plugin load, edits are allowed, the

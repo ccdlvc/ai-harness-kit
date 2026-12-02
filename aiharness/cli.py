@@ -11,8 +11,8 @@ import tomllib
 from pathlib import Path
 
 from . import (config, context, doctor, egress, evals, experience, feature, feedback, hooks, init, install,
-               components, guardrails, intake, mcp_server, monitor, notify, plan, replay, review, stack, update,
-               verify)
+               components, guardrails, intake, mcp_server, monitor, notify, plan, replay, review, skills, stack,
+               update, verify)
 from . import judge as judge_mod
 from .judge import calibrate, ledger
 from .knowledge.redact import sensitive_fields
@@ -23,10 +23,10 @@ from .util import harness_home, in_eval, load_toml, repo_root, safe_id
 # the agent's runs are synthetic. None = every action of that command.
 EVAL_BLOCKED = {"memory": ("promote", "mark", "decay", "propose"), "knowledge": ("add", "sync", "publish", "harvest",
                 "link"), "feedback": ("decide",), "ledger": ("label", "index"), "org": None, "install": None,
-                "update": None, "notify": None}
+                "update": None, "notify": None, "skills": ("add", "adopt", "update", "retire")}
 
 KNOWN_ERRORS = (feature.FeatureError, intake.IntakeError, config.ConfigError, experience.ExperienceError,
-                guardrails.GuardrailError, update.UpdateError, replay.EvalError,
+                guardrails.GuardrailError, update.UpdateError, replay.EvalError, skills.SkillError,
                 init.InitError, install.InstallError, publish.PublishError, KeyError, ValueError, FileNotFoundError,
                 subprocess.CalledProcessError, tomllib.TOMLDecodeError, stack.StackError)
 
@@ -352,6 +352,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--keep", action="store_true", help="replay: keep the worktrees for inspection")
     s.add_argument("--baseline", action="store_true", dest="save_baseline",
                    help="replay/retrieval: save this run as the baseline later runs compare with")
+    s = sub.add_parser("skills")
+    s.add_argument("action", choices=["search", "add", "adopt", "status", "verify", "update", "retire"])
+    s.add_argument("arg", nargs="?", help="search: query · add: <source>/<skill> · adopt/update/retire: <skill>")
+    s.add_argument("--source"); s.add_argument("--offline", action="store_true")
+    s.add_argument("--layer", action="append", default=[]); s.add_argument("--accept", action="append", default=[])
+    s.add_argument("--upstream", action="store_true"); s.add_argument("--reason", default="")
     s = sub.add_parser("judge"); s.add_argument("action", choices=["gate", "rank", "calibrate"])
     s.add_argument("args", nargs="*"); s.add_argument("--backend", choices=["kev", "llm"])
     s = sub.add_parser("guardrail"); s.add_argument("action", choices=["check", "new", "adopt", "retire", "report"])
@@ -366,6 +372,56 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("hook"); s.add_argument("event", choices=list(hooks.HANDLERS))
     sub.add_parser("mcp")
     return p
+
+
+def _need(value, usage: str):
+    if not value:
+        raise skills.SkillError(f"usage: {usage}")
+    return value
+
+
+def cmd_skills(a, repo) -> int:
+    if a.action == "search":
+        found = skills.search(repo, _need(a.arg, "ahk skills search <query> [--source S] [--offline]"), a.source,
+                              a.offline)
+        for r in found["results"]:
+            mark = " (adopted)" if r["adopted"] else ""
+            print(f"{r['source']}/{r['name']}{mark} — {r['description'][:110]} [{r['license']}]")
+        for name, error in found["errors"].items():
+            print(f"warning: source {name}: {error}")
+        if not found["results"]:
+            print("no matching skills")
+    elif a.action == "add":
+        p = skills.add(repo, _need(a.arg, "ahk skills add <source>/<skill> [--layer L]"), a.layer, a.offline)
+        print(f"proposed {p['source']}/{p['name']} @ {p['commit'][:12]} ({p['license']}) in "
+              f".harness/proposals/skills/{p['name']}/")
+        for f in p["findings"]:
+            print(f"  [{f['level']}] {f['id']}: {f['why']}" + (f" — {f['excerpt']}" if f.get("excerpt") else ""))
+        fatal = any(f["level"] == "fatal" for f in p["findings"])
+        print("cannot be adopted (fatal findings)" if fatal else
+              f"read it, then: ahk skills adopt {p['name']}" + (" --accept <id|rule> …" if p["findings"] else "")
+              + "\nmeasure it: ahk eval replay --baseline before adopting, ahk eval replay after")
+    elif a.action == "adopt":
+        print(f"adopted into {skills.adopt(repo, _need(a.arg, 'ahk skills adopt <skill> [--accept ID]'), a.accept)}"
+              "; run: ahk render")
+    elif a.action == "status":
+        _print(skills.status(repo))
+    elif a.action == "verify":
+        problems = skills.verify(repo, a.upstream)
+        for p in problems:
+            print(f"{p['name']}: {p['problem']}")
+        print("all adopted skills verified" if not problems else "")
+        return 1 if problems else 0
+    elif a.action == "update":
+        staged = skills.update(repo, a.arg)
+        for p in staged:
+            print(f"staged {p['source']}/{p['name']} @ {p['commit'][:12]}: {len(p['findings'])} finding(s); "
+                  f"ahk skills adopt {p['name']} to take it")
+        print("" if staged else "no adopted skill changed upstream")
+    elif a.action == "retire":
+        skills.retire(repo, _need(a.arg, "ahk skills retire <skill> --reason …"), a.reason)
+        print("retired; run: ahk render")
+    return 0
 
 
 def dispatch(a, repo) -> int:
@@ -442,6 +498,8 @@ def dispatch(a, repo) -> int:
                 evals.save_baseline(repo, res)
             _print(res)
             return 1 if res["regressions"] else 0
+    elif a.cmd == "skills":
+        return cmd_skills(a, repo)
     elif a.cmd == "judge":
         if a.action == "calibrate":
             print(calibrate.render(calibrate.report(repo, a.backend)))
