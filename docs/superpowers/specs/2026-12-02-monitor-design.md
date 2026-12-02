@@ -27,9 +27,13 @@ brainstorm round at the user's request (2026-12-02).
 ## Server
 
 - `ahk monitor [--port 8765] [--no-open]` serves on `127.0.0.1` only: `/` (one HTML page, inline CSS and JS,
-  no CDN, theme-aware, works at phone width), `/api/summary`, `/api/project?id=<n>` (an index into the
-  summary, never a path), read-only. Requests whose `Host` is not `127.0.0.1:<port>` or `localhost:<port>`
-  are refused (DNS rebinding).
+  no CDN, theme-aware, works at phone width) and `/api/summary`, read-only. Requests whose `Host` is not
+  `127.0.0.1:<port>` or `localhost:<port>` are refused (DNS rebinding). One summary is computed at a time
+  and reused for 10 s; every response carries a strict CSP, `nosniff` and `frame-ancestors 'none'`.
+- Resilience (after review): an unreadable project, feature state, cache file or transcript line costs
+  only its own row or line, shown with the error; the project registry is best effort and never fails
+  `ahk init`. A working directory belongs to its nearest repository; a submodule or linked worktree to the
+  repository its `.git` file points into. Days are the user's local days.
 - `ahk monitor --html <file>` writes a self-contained snapshot instead of serving.
 
 ## Out of scope
