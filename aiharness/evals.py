@@ -103,7 +103,7 @@ def sign_test(better: int, worse: int) -> float:
     if not n:
         return 1.0
     tail = sum(math.comb(n, k) for k in range(min(better, worse) + 1)) / 2 ** n
-    return round(min(1.0, 2 * tail), 4)
+    return float(f"{min(1.0, 2 * tail):.4g}")  # significant digits: a tiny p-value never reads as 0
 
 
 def mean(values) -> float | None:

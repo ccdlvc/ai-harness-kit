@@ -264,7 +264,13 @@ Production tools are read-only by default.
 
 ```bash
 PYTHONPATH=.:tests python3 -m unittest discover -s tests     # unit, integration and golden replay
+PROPTEST_RUNS=20 PYTHONPATH=.:tests python3 -m unittest tests.test_kit_properties   # a longer property run
 ```
+
+`tests/test_kit_properties.py` checks what must hold for every input — TOML round trips, statistics bounds,
+monotone calibration, forecasts, mutants that change exactly one token and never text, swaps that put every
+byte back even when killed mid-way, a digest that follows content rather than commits — with a small
+stdlib property-testing helper (`tests/proptest.py`: seeded, reproducible, shrinking failures).
 
 Needs Python ≥ 3.11 (`tomllib`). If `python3` is older (macOS ships 3.9), call a newer one
 explicitly, e.g. `python3.12`. `bin/ahk` already picks the newest suitable interpreter.
