@@ -130,6 +130,12 @@ def cmd_intake(a, repo):
 
 def cmd_record(a, repo):
     fid = _fid(repo, a.id)
+    if not a.stage:
+        a.stage = feature.load(repo, fid)["stage"]
+        if a.stage == "done":
+            print(f"{fid} is done: every stage is recorded")
+            return 0
+        print(f"recording {a.stage}, the current stage of {fid}")
     try:
         state = feature.record(repo, fid, a.stage, artifacts=a.artifact, pins=a.pin, confirm=a.confirm)
     except feature.NeedsConfirmation as exc:
@@ -325,7 +331,8 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("stack"); s.add_argument("action", choices=["catalog", "check"]); s.add_argument("--json", action="store_true")
     s = sub.add_parser("intake"); s.add_argument("id", nargs="?"); s.add_argument("--from", dest="sources", action="append")
     s.add_argument("--paste", metavar="STAGE"); s.add_argument("--source"); s.add_argument("--revision"); s.add_argument("--refresh", action="store_true")
-    s = sub.add_parser("record"); s.add_argument("id", nargs="?"); s.add_argument("--stage", required=True)
+    s = sub.add_parser("record"); s.add_argument("id", nargs="?")
+    s.add_argument("--stage", help="default: the feature's current stage")
     s.add_argument("--artifact", action="append"); s.add_argument("--pin", action="append", default=[])
     s.add_argument("--confirm", action="store_true")
     s = sub.add_parser("check"); s.add_argument("id", nargs="?"); s.add_argument("--before", required=True)

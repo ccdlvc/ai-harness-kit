@@ -102,7 +102,7 @@ ahk init [--profile P] [--mode indie|company] [--org N] [--spec SRC] [--yes] | -
 ahk render [--dry-run]     ahk doctor     ahk plan check|status     ahk stack catalog [--json] | check
 ahk feature-init <ID> [--size small] [--from URL]…    ahk status|resume [ID]    ahk use <ID>
 ahk intake [ID] --from URL | --paste STAGE [--source URL --revision R] | --refresh
-ahk artifact <ID> <stage>    ahk record [ID] --stage S [--confirm]    ahk check [ID] --before S
+ahk artifact <ID> <stage>    ahk record [ID] [--stage S] [--confirm]    ahk check [ID] --before S
 ahk question add|resolve|assume [ID] --text … [--owner …] [--affects a,b] [--qid Q1]
 ahk context prepare "<task>" [--stage S] [--task-type T] [--live] | expand <item> | l0
 ahk knowledge search "<q>" [--scope …] | link | harvest [ID] | publish [ID]

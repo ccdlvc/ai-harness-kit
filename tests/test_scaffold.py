@@ -139,6 +139,26 @@ class EnteringImplementationTest(ScaffoldCase):
             self.assertIn(path, out)
             self.assertTrue((self.repo / path).is_file(), path)
 
+    def test_record_without_a_stage_records_the_current_one(self):
+        self.spec(acs=["- AC-1: adds"], examples=["AC-1: 2 and 3 → 5"], edges=["- EDGE-1: `a` = 0, `b` = 0 → 0"],
+                  interfaces="`add(a: int, b: int) -> int`")
+        state = feature.load(self.repo, "F1")
+        stages = list(state["stages"])
+        for sid in stages[:stages.index("contract")]:
+            state["stages"][sid] = {"status": "recorded", "artifacts": [], "pins": []}
+        state["stage"] = "contract"
+        feature.save(self.repo, state)
+        cwd = os.getcwd()
+        os.chdir(self.repo)
+        try:
+            with redirect_stdout(io.StringIO()) as out:
+                code = cli.main(["record", "--confirm"])
+        finally:
+            os.chdir(cwd)
+        self.assertEqual(code, 0, out.getvalue())
+        self.assertIn("recording contract, the current stage of F1", out.getvalue())
+        self.assertEqual(feature.load(self.repo, "F1")["stages"]["contract"]["status"], "recorded")
+
     def test_a_contract_with_happy_paths_only_is_refused(self):
         self.spec(acs=["- AC-1: adds"], examples=["AC-1: 2 and 3 → 5"], edges=["- EDGE-1: a = 0 → the other number"],
                   interfaces="`add(a: int, b: int) -> int`")
