@@ -46,6 +46,7 @@ task_type = "discovery"
 after = ["story"]
 artifact = "impact.md"
 required_sections = ["Affected Components", "Consumers", "Tests", "Risks"]
+exit.checks = ["citations_resolve"]
 exit.judge = [{ q = "Does every acceptance criterion map to at least one component and one test?", sections = ["Affected Components", "Tests"] }]
 retrieval.scopes = ["company", "project", "cross", "experience"]
 retrieval.graph = true
@@ -58,6 +59,7 @@ task_type = "discovery"
 after = ["impact"]
 artifact = "hld.md"
 required_sections = ["Boundaries", "Data Flow", "Rollout and Rollback"]
+exit.checks = ["citations_resolve"]
 retrieval.scopes = ["project", "cross", "engineering"]
 retrieval.graph = true
 
@@ -69,6 +71,7 @@ task_type = "discovery"
 after = ["hld"]
 artifact = "technical-solution.md"
 required_sections = ["Options", "Decision", "Changes", "Test Matrix"]
+exit.checks = ["citations_resolve"]
 exit.judge = [{ q = "Is the chosen option justified against the alternatives?", sections = ["Options", "Decision"] }]
 retrieval.scopes = ["project", "engineering", "experience"]
 retrieval.graph = true
@@ -81,6 +84,7 @@ task_type = "discovery"
 after = ["technical-solution"]
 artifact = "contract.md"
 required_sections = ["Interfaces", "Compatibility", "Examples"]
+exit.checks = ["citations_resolve"]
 exit.judge = [{ q = "Is backward compatibility for existing consumers addressed?", sections = ["Compatibility"] }]
 retrieval.scopes = ["project", "cross"]
 
@@ -93,7 +97,7 @@ after = ["contract"]
 gate_before = true
 artifact = "implementation.md"
 required_sections = ["Changes", "Evidence"]
-exit.checks = ["red_before_green", "tests_added_for_each_ac"]
+exit.checks = ["red_before_green", "tests_added_for_each_ac", "citations_resolve"]
 retrieval.scopes = ["project", "engineering", "experience"]
 retrieval.graph = true
 
@@ -105,7 +109,7 @@ task_type = "review"
 after = ["implementation"]
 artifact = "review.md"
 required_sections = ["Findings", "Verdict"]
-exit.checks = ["all_active_reviewers_approve"]
+exit.checks = ["all_active_reviewers_approve", "citations_resolve"]
 retrieval.scopes = ["engineering", "experience"]
 retrieval.graph = true
 
@@ -117,7 +121,7 @@ task_type = "review"
 after = ["review"]
 artifact = "verification.md"
 required_sections = ["Result"]
-exit.checks = ["verification_passed"]
+exit.checks = ["verification_passed", "citations_resolve"]
 
 [[stages]]
 id = "release"

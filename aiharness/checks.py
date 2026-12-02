@@ -83,12 +83,15 @@ def _tests_added_for_each_ac(ctx: dict) -> tuple[bool, str]:
 
 def _all_active_reviewers_approve(ctx: dict) -> tuple[bool, str]:
     """Every required reviewer (design §6 triggers) approves, and so does any other verdict present."""
-    from . import review  # review imports feature, which imports this module
-    st = review.status(Path(ctx["repo"]), Path(ctx["feature_dir"]).name)
+    from . import claims, review  # review imports feature, which imports this module
+    repo, fid = Path(ctx["repo"]), Path(ctx["feature_dir"]).name
+    st = review.status(repo, fid)
     missing = [f"{r['role']} ({r['why']})" for r in st["required"] if r["verdict"] == "missing"]
     pending = [r["role"] for r in st["required"] + st["extra"] if r["verdict"] not in ("approve", "missing")]
+    unverified = [f"{role} ({problems[0]})" for role, problems in claims.verdicts(repo, fid).items()]
     problems = ([f"missing verdicts: {', '.join(missing)} — run them (ahk review status)"] if missing else []) + \
-               ([f"not approved: {', '.join(pending)}"] if pending else [])
+               ([f"not approved: {', '.join(pending)}"] if pending else []) + \
+               ([f"unverified verdicts, run the review again: {'; '.join(unverified)}"] if unverified else [])
     return (not problems, "; ".join(problems) or f"{len(st['required'])} required reviewers approve")
 
 
@@ -99,12 +102,22 @@ def _verification_passed(ctx: dict) -> tuple[bool, str]:
     found = runs(Path(ctx["feature_dir"]) / "verify")
     if not found:
         return False, "no verification run; use: ahk verify <id>"
+    from . import evidence
     result = json.loads(found[-1].read_text())
+    if not evidence.valid(result):
+        return False, "latest verification is not signed by this harness (edited or written by hand); run: ahk verify <id>"
     if result.get("partial"):
         return False, "latest verification ran only some suites; run the full gate: ahk verify <id>"
     if result.get("worktree") and result["worktree"] != worktree_digest(Path(ctx["repo"])):
         return False, "code changed since the latest verification; run it again"
     return result.get("outcome") == "pass", f"latest verification: {result.get('outcome')}"
+
+
+def _citations_resolve(ctx: dict) -> tuple[bool, str]:
+    from . import claims
+    problems = claims.artifact_problems(Path(ctx["repo"]), Path(ctx["feature_dir"]), ctx.get("text", ""))
+    more = f" (and {len(problems) - 6} more)" if len(problems) > 6 else ""
+    return (not problems, "; ".join(problems[:6]) + more if problems else "every cited path resolves")
 
 
 def _harvest_done(ctx: dict) -> tuple[bool, str]:
@@ -122,6 +135,7 @@ REGISTRY: dict[str, Callable[[dict], tuple[bool, str]]] = {
     "tests_added_for_each_ac": _tests_added_for_each_ac,
     "all_active_reviewers_approve": _all_active_reviewers_approve,
     "verification_passed": _verification_passed,
+    "citations_resolve": _citations_resolve,
     "harvest_done": _harvest_done,
 }
 

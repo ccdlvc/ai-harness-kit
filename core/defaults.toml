@@ -69,6 +69,17 @@ repo = "https://github.com/affaan-m/ECC"
 ref = "main"
 paths = ["skills"]
 
+[tests]
+# Proof over claims (ahk tests): the harness runs these checks itself and signs what it saw.
+suites = []                          # verify suites used to prove red/green and to kill mutants; [] = the first one
+review_min_evidence = 3              # changed files an approving reviewer must quote as read
+mutation_min_score = 0.6
+mutation_max_mutants = 15
+mutation_timeout_factor = 3          # × the clean run's duration, at least 30 s
+mutation_command = ""                # a native tool instead (mutmut, Stryker, PIT, cargo-mutants…) …
+mutation_score_pattern = ""          # … with a regex holding a named group "score" (percent or fraction)
+require_properties = false           # true: every feature declares at least one PROP-n / INV-n
+
 [evals]
 # Golden-feature replay (ahk eval capture / replay). The agent gets the case prompt on stdin; {kit} is this
 # kit, {budget} is budget_usd. Only project settings and this kit's plugin load, edits are allowed, the
@@ -144,7 +155,9 @@ secret = []
 paths = [".harness/invariants.md", ".harness/policy/**", ".harness/harness.toml", ".claude/settings.json",
          # harness-managed state: written by the ahk CLI only (feature base, review rounds, decisions)
          ".harness/features/*/state.json", ".harness/features/*/review/history/**", ".harness/ledger.jsonl",
-         ".harness/guardrails/[!_]*"]         # adopted guardrails and baselines; drafts in _proposed/ stay writable
+         ".harness/guardrails/[!_]*",         # adopted guardrails and baselines; drafts in _proposed/ stay writable
+         # evidence the harness signs: agents run `ahk verify` / `ahk tests`, they never write results
+         ".harness/features/*/evidence/*/**", ".harness/features/*/verify/**", ".harness/verify/**"]
 
 [review.triggers]                    # trigger name → diff paths that fire it (case-insensitive globs)
 contract = ["**/contracts/**", "**/*.proto", "**/openapi*.y*ml", "**/swagger*.y*ml", "**/asyncapi*.y*ml", "**/*.graphql", "**/*.avsc"]

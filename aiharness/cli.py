@@ -10,7 +10,7 @@ import sys
 import tomllib
 from pathlib import Path
 
-from . import (config, context, doctor, egress, evals, experience, feature, feedback, hooks, init, install,
+from . import (claims, config, context, doctor, egress, evals, experience, feature, feedback, hooks, init, install,
                components, guardrails, intake, mcp_server, monitor, notify, plan, replay, review, skills, stack,
                update, verify)
 from . import judge as judge_mod
@@ -352,6 +352,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--keep", action="store_true", help="replay: keep the worktrees for inspection")
     s.add_argument("--baseline", action="store_true", dest="save_baseline",
                    help="replay/retrieval: save this run as the baseline later runs compare with")
+    s = sub.add_parser("claims"); s.add_argument("id", nargs="?")
     s = sub.add_parser("skills")
     s.add_argument("action", choices=["search", "add", "adopt", "status", "verify", "update", "retire"])
     s.add_argument("arg", nargs="?", help="search: query · add: <source>/<skill> · adopt/update/retire: <skill>")
@@ -505,6 +506,18 @@ def dispatch(a, repo) -> int:
             return 1 if res["regressions"] else 0
     elif a.cmd == "skills":
         return cmd_skills(a, repo)
+    elif a.cmd == "claims":
+        fid = _fid(repo, a.id)
+        fdir = feature.feature_dir(repo, fid)
+        found = {f"review/{role}.json": problems for role, problems in claims.verdicts(repo, fid).items()}
+        for doc in sorted(fdir.glob("*.md")):
+            problems = claims.artifact_problems(repo, fdir, doc.read_text(errors="replace"))
+            if problems:
+                found[doc.name] = problems
+        for name, problems in found.items():
+            print(f"{name}:\n" + "\n".join(f"  - {p}" for p in problems))
+        print("every citation resolves" if not found else "")
+        return 1 if found else 0
     elif a.cmd == "judge":
         if a.action == "calibrate":
             print(calibrate.render(calibrate.report(repo, a.backend)))

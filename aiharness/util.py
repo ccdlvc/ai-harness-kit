@@ -234,10 +234,28 @@ def credential_host_ok(url: str, allowed_base: str) -> bool:
     return target.scheme == "https" or target.hostname in ("127.0.0.1", "localhost")
 
 
+UNTRACKED_HASH_MAX = 5_000_000  # bigger untracked files count by size and mtime
+# the harness's own runtime state is not code: writing evidence or a stage record must not make evidence stale
+HARNESS_STATE = (".harness/features", ".harness/verify", ".harness/context", ".harness/evals/runs", ".harness/tmp",
+                 ".harness/proposals", ".harness/_proposal", ".harness/ledger.jsonl", ".harness/events.jsonl",
+                 ".harness/active", ".harness/notify.offset")
+CODE_PATHS = ["--", ".", *[f":(exclude){p}" for p in HARNESS_STATE], ":(exclude,glob).harness/hooks.log*"]
+
+
 def worktree_digest(repo: Path) -> str:
-    """Fingerprint of HEAD + uncommitted changes, to tell whether a verification run is still current."""
-    parts = [git(repo, "rev-parse", "HEAD") or "", git(repo, "status", "--porcelain") or "",
-             git(repo, "diff", "HEAD") or ""]
+    """Fingerprint of HEAD + uncommitted changes, untracked files' content included, to tell whether evidence
+    (a verification run, a red-green proof) is still about the current code."""
+    untracked = []
+    listed = git(repo, "ls-files", "--others", "--exclude-standard", "-z", *CODE_PATHS) or ""
+    for rel in sorted(filter(None, listed.split("\0"))):
+        try:
+            info = (repo / rel).stat()
+            seen = sha256_file(repo / rel) if info.st_size <= UNTRACKED_HASH_MAX else (info.st_size, info.st_mtime)
+            untracked.append(f"{rel}:{seen}")
+        except OSError:
+            untracked.append(f"{rel}:?")
+    parts = [git(repo, "rev-parse", "HEAD") or "", git(repo, "status", "--porcelain", *CODE_PATHS) or "",
+             git(repo, "diff", "HEAD", *CODE_PATHS) or "", "\n".join(untracked)]
     return sha256_text("\n".join(parts))[:16]
 
 

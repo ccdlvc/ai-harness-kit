@@ -23,10 +23,10 @@ class ReviewCase(TempRepoCase):
     def roles(self):
         return {r["role"]: r["why"] for r in review.required(self.repo, "PROJ-1")}
 
-    def verdict(self, role, verdict, findings=()):
+    def verdict(self, role, verdict, findings=(), evidence=()):
         path = self.fdir / "review" / f"{role}.json"
         path.parent.mkdir(exist_ok=True)
-        path.write_text(json.dumps({"verdict": verdict, "findings": list(findings)}))
+        path.write_text(json.dumps({"verdict": verdict, "findings": list(findings), "evidence": list(evidence)}))
 
 
 class RequiredReviewersTest(ReviewCase):
@@ -101,11 +101,12 @@ class RequiredReviewersTest(ReviewCase):
 
     def test_exit_check_names_missing_reviewers(self):
         self.write("db/migration/V2__add_column.sql", "alter table t add c int;\n")
-        self.verdict("code-reviewer", "approve")
+        read = [{"file": "db/migration/V2__add_column.sql", "line": 1, "quote": "alter table t add c int;"}]
+        self.verdict("code-reviewer", "approve", evidence=read)
         ok, msg = checks.run("all_active_reviewers_approve", {"feature_dir": self.fdir, "repo": self.repo})
         self.assertFalse(ok)
         self.assertIn("architecture-reviewer", msg)
-        self.verdict("architecture-reviewer", "approve")
+        self.verdict("architecture-reviewer", "approve", evidence=read)
         self.assertTrue(checks.run("all_active_reviewers_approve", {"feature_dir": self.fdir, "repo": self.repo})[0])
 
 

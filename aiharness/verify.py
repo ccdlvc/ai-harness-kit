@@ -13,7 +13,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import config, events, experience, feature, guardrails
+from . import config, events, evidence, experience, feature, guardrails
 from .knowledge.redact import redact, sensitive_fields
 from .util import git, git_out, now_iso, read_json, worktree_digest, write_json
 
@@ -184,7 +184,7 @@ def run(repo: Path, fid: str | None = None, only: list[str] | None = None, timeo
               "dirty": bool(git(repo, "status", "--porcelain")), "profile": cfg.get("profile"),
               "partial": bool(only) or interrupted, "interrupted": interrupted,
               "worktree": worktree_digest(repo)}
-    write_json(rundir / "result.json", result)
+    write_json(rundir / "result.json", evidence.sign(result))  # signed: an edited result proves nothing
     events.emit(repo, f"verify_{outcome if outcome != 'fail' else 'failed'}", feature=fid,
                 suites=[r["name"] for r in results if r["outcome"] != "pass"])
     # blocked runs say nothing about the code, so compare with the last decisive run
@@ -192,10 +192,10 @@ def run(repo: Path, fid: str | None = None, only: list[str] | None = None, timeo
     if fid and decisive and read_json(decisive[-1]).get("outcome") == "fail" and outcome == "pass":
         failed = [s["name"] for s in read_json(decisive[-1])["suites"] if s["outcome"] == "fail"]
         fdir = feature.feature_dir(repo, fid)
-        evidence = [str(decisive[-1].relative_to(fdir)), str((rundir / "result.json").relative_to(fdir))]
+        runs_seen = [str(decisive[-1].relative_to(fdir)), str((rundir / "result.json").relative_to(fdir))]
         fix = _fix_patch(repo, read_json(decisive[-1]).get("head"), rundir, sensitive_fields(cfg))
         experience.capture(repo, fid, {
             "type": "failure", "trigger": f"{', '.join(failed)} failing during {fid}",
             "root_cause": "fill in: why it failed", "resolution": "fill in: what fixed it (see fix.patch)",
-            "evidence": evidence + ([str(fix.relative_to(fdir))] if fix else [])})
+            "evidence": runs_seen + ([str(fix.relative_to(fdir))] if fix else [])})
     return {**result, "dir": str(rundir)}
