@@ -1,0 +1,44 @@
+# Local monitor (`ahk monitor`)
+
+One local page that answers: which projects use the harness, where each feature is in its flow, what is
+blocked or failing, how indie goals are tracking, and how many tokens each project, feature and stage
+consumed. Everything comes from files already on the machine; nothing leaves it. Decided without a
+brainstorm round at the user's request (2026-12-02).
+
+## Sources
+
+- **Projects**: `~/.ai-harness/projects.json` (written by `ahk init`, `render`, `feature-init`), plus every
+  working directory found in Claude Code transcripts (`~/.claude/projects/*/*.jsonl`, the `cwd` field). A
+  directory with `.harness/harness.toml` is a harness project; others are listed as "Claude Code only"
+  (tokens, no flow). `AHK_CLAUDE_PROJECTS` overrides the transcript directory (tests).
+- **Flow**: per project, every feature's state (stage, recorded/total stages, size, open questions, latest
+  verify outcome), the goal progress for indie projects, ledger outcome counts, and event counts for the
+  last 7 days (verify failures, gate asks/blocks, review rounds and escalations, features done).
+- **Tokens**: assistant messages in session transcripts and their subagent transcripts. A message is
+  written once per content block with the same usage, so usage is counted **once per message id**.
+  Aggregates per project per day and per model: input, output, cache creation, cache read; sessions;
+  last activity. Parsed results are cached per transcript file (size + mtime), so reloads are cheap.
+- **Tokens per feature and stage**: a token spent at time *t* in a harness project belongs to the first
+  `stage_recorded` event at or after *t* (the stage that work was producing); after the last recorded
+  event it belongs to the active feature's current stage. An approximation, labelled as such.
+- **Cost** is shown only when the user configures prices (`[monitor.prices."<model prefix>"]` with
+  `input`, `output`, `cache_write`, `cache_read` per million tokens): prices change, so none are built in.
+
+## Server
+
+- `ahk monitor [--port 8765] [--no-open]` serves on `127.0.0.1` only: `/` (one HTML page, inline CSS and JS,
+  no CDN, theme-aware, works at phone width), `/api/summary`, `/api/project?id=<n>` (an index into the
+  summary, never a path), read-only. Requests whose `Host` is not `127.0.0.1:<port>` or `localhost:<port>`
+  are refused (DNS rebinding).
+- `ahk monitor --html <file>` writes a self-contained snapshot instead of serving.
+
+## Out of scope
+
+Remote or multi-user dashboards, writing anything from the page, Claude usage outside Claude Code transcripts.
+
+## Tests
+
+Project discovery (registry + transcript cwd, harness vs Claude-only); token aggregation with duplicate
+message lines and subagent transcripts; per-feature/stage attribution from events; cache reuse; flow summary
+(features, goal, ledger, events); cost only with prices; server: summary JSON, unknown project id rejected,
+foreign Host rejected; HTML snapshot contains the data.
