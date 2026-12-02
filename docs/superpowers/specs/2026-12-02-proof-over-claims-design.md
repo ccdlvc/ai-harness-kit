@@ -1,0 +1,157 @@
+# Proof over claims — design
+
+Date: 2026-12-02 · Status: approved (autonomous mode) · Group E: test strength and anti-fabrication gates
+
+## Why
+
+Gates must not rest on what an agent says. Today several do:
+
+- `red_before_green` accepts `evidence/red.log` and `green.log` that the layer engineer writes itself: any
+  text containing "FAILED" passes, so a hallucinated or invented log proves TDD.
+- `tests_added_for_each_ac` accepts an AC id anywhere under a test folder, a comment included.
+- `verification_passed` reads `verify/<run>/result.json`, which any agent can write.
+- Reviewer verdicts are trusted as written: an approval can be produced without reading the diff, and
+  findings can cite files and lines that do not exist.
+- Nothing measures whether the tests can catch a wrong implementation, or checks properties that should
+  hold for all inputs rather than a few examples.
+- `worktree_digest` ignores the content of untracked files, so evidence looks current after a new file
+  changed.
+
+## Principles
+
+1. **The harness runs it and signs it.** Evidence is produced by `ahk` commands, signed with a key in the
+   user's harness home, and bound to the exact working tree it saw. Hand-written files prove nothing.
+2. **Claims must resolve.** Every file, line and quote an agent cites is checked against the repository.
+3. **Tests must have teeth.** New tests must fail without the change, must assert something, must not be
+   weakened or skipped silently, and must kill mutants of the changed code.
+4. **Properties for mathematical structure.** Logic with invariants (amounts, ordering, round trips,
+   idempotence, conservation) declares them as `PROP-n`/`INV-n` and tests them for all inputs, with a
+   property-based framework or a formal tool.
+
+## Components
+
+### E1. Signed, fresh evidence (`evidence.py`)
+
+- Key: `~/.ai-harness/keys/evidence.key` (random, created on first use, mode 0600).
+- `write(repo, fid, kind, data)` stores `.harness/features/<id>/evidence/<kind>/<stamp>.json` with `kind`,
+  `at`, `head`, `worktree` (digest) and an HMAC-SHA256 `mac` over the rest. `latest(repo, fid, kind)`
+  returns the newest record with a valid signature and says whether it is fresh (same working tree).
+- `ahk verify` signs `result.json`; `verification_passed` rejects unsigned or edited results.
+- `worktree_digest` also covers the content of untracked, not ignored files.
+- `[protected]` adds `.harness/features/*/evidence/**` and `.harness/features/*/verify/**`: agents cannot
+  write there with their edit tools; the CLI can.
+- Limit, stated: an agent running as the user could read the key and forge a signature on purpose. The
+  signature stops invented and hand-edited evidence — fabrication, not a determined attacker.
+
+### E2. Claims check (`claims.py`, `ahk claims [ID]`)
+
+- **Reviewer verdicts** (`review/<role>.json`) gain `"evidence": [{"file", "line", "quote"}]`. Every
+  finding's file must exist (or be deleted in the diff) and its line must be within the file. Every quote
+  must appear (whitespace-normalised, at least 12 non-blank characters) within three lines of the cited
+  line of a file the feature changed. An approval needs verified quotes from
+  `min([tests] review_min_evidence, changed files)` distinct changed files. A verdict with a false
+  citation is **unverified**: `all_active_reviewers_approve` treats it as not approved and says why.
+- **Artifacts** (new exit check `citations_resolve`, on impact, hld, technical-solution, contract,
+  implementation, review and verification): every backticked repository path, and every `path:line`,
+  must exist and be within range — unless its line marks it `(new)` or `(external)`.
+
+### E3. Proof of red and green (`ahk tests prove [ID]`, check `red_green_proven`)
+
+The harness, not the agent, shows that the feature's tests specify the change:
+
+1. GREEN: the configured suites (`[tests] suites`, default the first verify suite) pass on the current
+   tree.
+2. RED: the feature's production changes are swapped back to the base commit **in place** (test files
+   keep their new content), the same suites run and must **fail** (blocked does not count), then every
+   file is restored.
+3. A signed `redgreen` record holds the base, the tests, the reverted files and both outcomes.
+   `red_green_proven` needs a fresh record with red = fail and green = pass. It replaces
+   `red_before_green`; the agent no longer writes logs.
+
+In-place swaps keep each stack's dependencies and build caches working. Safety: a lock (one swap at a
+time), a journal and backups written before any file changes, restore in `finally`, SIGTERM handled, and
+every `ahk` command first restores an interrupted swap (power loss, kill -9). A file changed by someone
+else during the swap is never overwritten: its original is kept beside it as `<file>.ahk-orig` and
+reported.
+
+### E4. Test integrity audit (`ahk tests audit [ID]`, check `tests_honest`)
+
+On the feature's diff (base → working tree, untracked included), language-aware patterns for Python,
+JS/TS, Java/Kotlin, Go, Rust, PHP, Ruby, Swift and C#:
+
+| Rule | Finding |
+|---|---|
+| `test-deleted` | a test file deleted |
+| `tests-removed` | fewer test functions in a changed test file |
+| `assertions-removed` | fewer assertions in a changed test file |
+| `skip-added` | a skip, ignore, focus (`.only`) or disabled marker added |
+| `no-assertion` | a test file the feature touched holds tests but no assertion |
+| `tautology` | an assertion that cannot fail (`assert True`, `expect(true).toBe(true)`, `assertEquals(x, x)`) |
+| `test-detection` | production code that checks whether it runs under test |
+| `expected-changed` | an existing assertion's expected value edited |
+| `no-tests` | the feature changed production code and no test |
+
+Each finding id is `rule@file#<hash of the line>` (stable when lines move). A person accepts one with
+`ahk tests audit <ID> --accept <id> --reason …` (recorded and signed, ledger decision). `tests_honest`
+runs the audit and passes when every finding is accepted. `tests_added_for_each_ac` now needs each AC id in
+a test file the feature changed.
+
+### E5. Mutation testing (`ahk tests mutate [ID]`, check `mutation_score_met`)
+
+- Mutants come only from the lines the feature added or changed in production files: relational
+  (`==`/`!=`, `<`/`<=`, `>`/`>=`, `===`/`!==`), logical (`&&`/`||`, `and`/`or`), arithmetic (`+`/`-`,
+  `*`/`/`), boolean literals, integer literals (n → n+1, 0 ↔ 1) and Python conditions (`if x:` →
+  `if not (x):`). Operators need surrounding spaces (no generics, arrows or shifts); comments and string
+  literals are skipped.
+- At most `[tests] mutation_max_mutants` (default 15), sampled deterministically across files. The suites
+  must pass first; each mutant is applied in place (E3's swap), the suites run with a timeout of
+  `mutation_timeout_factor` × the clean run (at least 30 s): failing or timing out kills it.
+- Score = killed / (killed + survived); blocked runs are excluded. Survivors are listed with file, line and
+  the change. A person may accept an equivalent mutant (`--accept <id> --reason …`), which leaves the
+  score.
+- A native tool (mutmut, Stryker, PIT, cargo-mutants…) can replace the built-in mutator:
+  `mutation_command` plus `mutation_score_pattern` (a regex with a `score` group, percent or fraction).
+- `mutation_score_met` (verification stage) needs a fresh signed record with score ≥
+  `mutation_min_score` (company 0.6, indie 0.5); no mutable line passes with a note.
+
+### E6. Properties and formal checks (`ahk tests properties [ID]`, check `properties_tested`)
+
+- Any feature artifact may declare `- PROP-n: <statement>` or `- INV-n: <statement>`: invariants,
+  round trips (`decode(encode(x)) == x`), idempotence, commutativity, monotonicity, conservation (sum
+  before = sum after), bounds, metamorphic relations, equivalence with a reference implementation.
+- Each one must be referenced by a test file the feature changed that uses a property-based framework
+  (Hypothesis, fast-check, jqwik, jqwik/Kotest, rapid/gopter/testing/quick, proptest/quickcheck,
+  SwiftCheck, Eris, FsCheck, ScalaCheck, StreamData), or be marked `(formal)` and covered by a passing
+  verify suite named `formal` (TLA+, Dafny, Kani, CBMC, an SMT script — whatever the stack configures) in a
+  signed verification run.
+- `[tests] require_properties = true` makes declaring at least one mandatory.
+
+### E7. One command, prompts and stages
+
+- `ahk tests check [ID]`: audit, prove, properties and mutate in order, a summary, exit 1 on any failure.
+- Stage exit checks: implementation `red_green_proven`, `tests_added_for_each_ac`, `tests_honest`,
+  `properties_tested`, `citations_resolve`; review adds claims checking inside
+  `all_active_reviewers_approve`; verification `verification_passed`, `mutation_score_met`; planning
+  stages `citations_resolve`.
+- Prompts: layer engineers stop writing evidence files and run `ahk tests prove`; reviewers quote what
+  they read; the architect and analyst declare properties; qa-verifier runs `ahk tests check`. The plugin
+  version is bumped.
+- `[tests]` defaults: `suites`, `globs` (moved from `[evals] test_globs`), `review_min_evidence = 3`,
+  mutation settings, `require_properties = false`. Project-configurable (harness.toml is protected from
+  agent edits).
+
+## Out of scope
+
+Signing against a determined local attacker (needs an external service), per-test red/green isolation
+(suite level is the honest generic unit), automatic property generation, a SubagentStop hook that checks a
+subagent's final message (gates already reject what it could claim).
+
+## Testing
+
+All with small Python fixture repositories and real `git`:
+evidence signing, tampering and freshness (untracked edits included); verify signs; claims (false file,
+line beyond the end, quote not found, approval without enough quotes, artifact paths, `(new)` marks);
+red-green (proven, tests passing without the change, no tests, files restored, interrupted swap recovered
+by the next command, a concurrent edit kept); audit rules one by one and acceptance; mutation (score,
+survivors, timeout as killed, failing baseline refused, sampling cap, native command parsing); properties
+(PBT and formal coverage, missing coverage); stage gates wired; prompts updated.
