@@ -7,4 +7,4 @@ tag = "kev-1.0"              # github.com/jaredpalmer/kev release tag
 weights_tag = "v1.0"         # Hugging Face revision tag of the weights
 
 [graph]
-version = "0.9.112"          # PyPI: graphifyy
+version = "0.9.124"          # PyPI: graphifyy
