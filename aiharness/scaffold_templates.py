@@ -161,6 +161,18 @@ for table in (PLAIN_HEAD, PLAIN_TEST, PROPERTY_HEAD, PROPERTY_TEST):
 for table in (PLAIN_TAIL, PLAIN_NOTES, PROPERTY_TAIL, PROPERTY_NOTES):
     table["js"] = table["ts"]
 
+# Cucumber (any stack whose tests are .feature files): acceptance and edge cases as scenarios. A skeleton's only
+# step has no definition, so the run fails, and it has no Then, so it checks nothing until it is written.
+GHERKIN_HEAD = '''$header
+Feature: $fid $stem
+'''
+GHERKIN_TEST = '''
+$notes  @$ident
+  Scenario: $ident $words
+    Given $ident is not written yet
+'''
+GHERKIN_NOTES = "  # "
+
 # property generators per language for (a list, a text, a number): (generator, parameter)
 GEN = {
     "python": (("st.lists(st.integers())", "values"), ("st.text()", "value"), ("st.integers()", "value")),

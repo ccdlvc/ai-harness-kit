@@ -288,7 +288,8 @@ def _stated(repo: Path, texts: list[tuple[str, int, int]]) -> tuple[str, set[Dec
         balanced = raw.count("/*") <= raw.count("*/")  # an unclosed one is a lexer slip: read the test alone
         lines = code_text(raw if balanced else "\n".join(raw.split("\n")[start - 1:own]), suffix,
                           strings=True).split("\n")
-        parts.append(DOCSTRING.sub(" ", "\n".join(lines[start - 1:own] if balanced else lines)))
+        own_lines = "\n".join(lines[start - 1:own] if balanced else lines)
+        parts.append(own_lines if suffix == ".feature" else DOCSTRING.sub(" ", own_lines))  # Gherkin """: data
     body = "\n".join(parts)
     found = set()
     for n in CODE_NUMBER.findall(body):

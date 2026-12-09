@@ -73,7 +73,8 @@ paths = ["skills"]
 # Proof over claims (ahk tests): the harness runs these checks itself and signs what it saw.
 suites = []                          # verify suites used to prove red/green and to kill mutants; [] = the first one
 globs = ["test/**", "tests/**", "**/test/**", "**/tests/**", "**/__tests__/**", "**/*_test.*", "**/test_*.*",
-         "**/*.test.*", "**/*.spec.*", "**/*Test.*", "**/*Tests.*", "**/*Spec.*"]   # what counts as a test file
+         "**/*.test.*", "**/*.spec.*", "**/*Test.*", "**/*Tests.*", "**/*Spec.*",
+         "**/*.feature"]   # what counts as a test file
 review_min_evidence = 3              # changed files an approving reviewer must quote as read
 mutation_min_score = 0.6
 mutation_max_mutants = 15

@@ -144,6 +144,14 @@ def _path(repo: Path, lang: str, kind: str, module: Path, package: str, slug: st
                          "rust": f"tests/{slug}_{stem}{k}.rs"}[lang])
 
 
+def _features_dir(repo: Path, cfg: dict, module: Path) -> str | None:
+    """The folder holding most of the module's Cucumber .feature files, when its tests are written that way."""
+    prefix = "" if str(module) == "." else f"{module}/"
+    found = [str(Path(f).parent) for f in repo_files(repo)
+             if f.endswith(".feature") and f.startswith(prefix) and changes.is_test(cfg, f)]
+    return Counter(found).most_common(1)[0][0] if found else None
+
+
 def _contract_hints(repo: Path, lang: str) -> list[str]:
     files = repo_files(repo)
     schema, pact, db = T.CONTRACT_TOOLS[lang]
@@ -174,6 +182,15 @@ def _notes(kind: str, lang: str, ident: str, statement: str, extra: dict) -> lis
     return notes
 
 
+def _scenario(kind: str, ident: str, statement: str, extra: dict) -> str:
+    words = [w.lower() for w in _words(statement) if len(w) > 1][:5]
+    notes = _notes(kind, "python", ident, statement, extra)
+    if kind == "edges" and NEGATIVE.search(statement):
+        notes[-1] = "negative case: Then the exact error"
+    return Template(T.GHERKIN_TEST).substitute(ident=ident, words=" ".join(words),
+                                               notes="".join(f"{T.GHERKIN_NOTES}{n}\n" for n in notes))
+
+
 def _test(kind: str, lang: str, feature: str, ident: str, statement: str, extra: dict) -> str:
     words = [w.lower() for w in _words(statement) if len(w) > 1][:5]
     shape = 0 if LIST.search(statement) else 1 if TEXT.search(statement) else 2
@@ -197,7 +214,8 @@ def _header(lang: str, kind: str, fid: str) -> str:
                          f"Each test fails until someone writes it: {how}.", 108)
     if lang == "python":
         return '"""' + f"{title} for {fid}.\n\n" + "\n".join(body) + '\n"""'
-    return "\n".join(f"// {line}" for line in [f"{title} for {fid}.", *body])
+    mark = "#" if lang == "gherkin" else "//"
+    return "\n".join(f"{mark} {line}" for line in [f"{title} for {fid}.", *body])
 
 
 def _library_notes(repo: Path, lang: str, module: Path) -> list[str]:
@@ -256,17 +274,26 @@ def generate(repo: Path, fid: str) -> list[dict]:
         and "vitest" in manifest.read_text(errors="replace") else ""
     extra = {"examples": declared.examples(repo, fid),
              "contract": _contract_hints(repo, lang) if todo["contract"] else []}
+    features = _features_dir(repo, cfg, module)
     for kind in (k for k in KIND if todo[k]):
         plain, n = kind != "properties", 1
+        gherkin = features is not None and kind in ("acceptance", "edges")
         name = (lambda k: f"{feature}{_pascal([KIND[kind][0]])}{'' if k == 1 else k}")
-        while os.path.lexists(repo / _path(repo, lang, kind, module, package, slug, name(n), n)):
+        where = (lambda k: f"{features}/{slug}_{KIND[kind][0]}{'' if k == 1 else f'_{k}'}.feature") if gherkin else \
+            (lambda k: _path(repo, lang, kind, module, package, slug, name(k), k))
+        while os.path.lexists(repo / where(n)):
             n += 1
-        path = _path(repo, lang, kind, module, package, slug, name(n), n)
-        text = Template((T.PLAIN_HEAD if plain else T.PROPERTY_HEAD)[lang]).substitute(
-            header=_header(lang, kind, fid), cls=name(n) if lang == "python" else f"{name(n)}Test", pkg=package,
-            runner=runner, fid=fid, stem=KIND[kind][0])
-        text += "".join(_test(kind, lang, feature, i, s, extra) for i, s in todo[kind].items())
-        text += (T.PLAIN_TAIL if plain else T.PROPERTY_TAIL)[lang]
+        path = where(n)
+        if gherkin:
+            text = Template(T.GHERKIN_HEAD).substitute(header=_header("gherkin", kind, fid), fid=fid,
+                                                       stem=KIND[kind][0])
+            text += "".join(_scenario(kind, i, s, extra) for i, s in todo[kind].items())
+        else:
+            text = Template((T.PLAIN_HEAD if plain else T.PROPERTY_HEAD)[lang]).substitute(
+                header=_header(lang, kind, fid), cls=name(n) if lang == "python" else f"{name(n)}Test", pkg=package,
+                runner=runner, fid=fid, stem=KIND[kind][0])
+            text += "".join(_test(kind, lang, feature, i, s, extra) for i, s in todo[kind].items())
+            text += (T.PLAIN_TAIL if plain else T.PROPERTY_TAIL)[lang]
         notes = [] if plain else _library_notes(repo, lang, module)
         if not changes.is_test(cfg, path):
             notes.append(f"{path} does not match [tests] globs: the gates will not read it")

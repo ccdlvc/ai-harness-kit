@@ -271,6 +271,28 @@ class LanguagesTest(ScaffoldCase):
         self.assertTrue(text.startswith("package com.example.calc\n"))
         self.assertIn("services/api/openapi.yaml (swagger-request-validator or RestAssured)", text)
 
+    def test_a_cucumber_repository_gets_scenarios_for_acceptance_and_edges(self):
+        self.spec(acs=["- AC-1: the total is the sum of the prices"], examples=["AC-1: 250 and 750 → 1000"],
+                  edges=["- EDGE-1: a negative price → INVALID_PRICE"], props=["- PROP-1: totals add up"])
+        self.use("Java")
+        self.write("src/test/resources/features/existing.feature", "Feature: existing\n")
+        results = {r["kind"]: r for r in scaffold.generate(self.repo, "F1") if r["path"]}
+        self.assertEqual(results["acceptance"]["path"], "src/test/resources/features/f1_acceptance.feature")
+        self.assertEqual(results["edges"]["path"], "src/test/resources/features/f1_edges.feature")
+        self.assertEqual(results["properties"]["path"], "src/test/java/properties/F1PropertiesTest.java")
+        text = (self.repo / results["acceptance"]["path"]).read_text()
+        for expected in ("Feature: F1 acceptance", "  @AC-1\n  Scenario: AC-1 the total is the sum",
+                         "    Given AC-1 is not written yet", "  # example: 250 and 750 → 1000"):
+            self.assertIn(expected, text)
+        pattern = declared.ids_of("acceptance")
+        self.assertNotIn("AC-1", testaudit.tagged(self.repo, "F1", pattern))           # no Then: checks nothing
+        self.assertIn("skeleton", {f["rule"] for f in testaudit.audit(self.repo, "F1")})
+        (self.repo / results["acceptance"]["path"]).write_text(text.replace(
+            "    Given AC-1 is not written yet", "    When the prices are 250 and 750\n    Then the total is 1000"))
+        self.assertIn("AC-1", testaudit.tagged(self.repo, "F1", pattern))
+        from aiharness import spectests
+        self.assertTrue(spectests.acceptance_examples_tested(self.repo, "F1")[0])
+
     def test_statements_cannot_break_the_build_and_go_names_carry_the_feature(self):
         self.spec(edges=["- EDGE-1: paths like C:\\users\\x keep their drive letter"])
         self.use("Java")

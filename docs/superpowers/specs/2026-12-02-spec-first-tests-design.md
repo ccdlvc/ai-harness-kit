@@ -79,6 +79,17 @@ project-wide `mutation_command` (now with `{files}` and `{diff}`) remains for te
 score is read from the tool's own output only, never from the command line, from the first match, and exit
 124, 126 or 127 means the tool did not run.
 
+### Cucumber
+
+Gherkin `.feature` files are tests (`**/*.feature` joins the default `[tests] globs`): a Scenario, Scenario
+Outline or Example is a test, its `Then` steps are its assertions, `@ignore` / `@skip` / `@wip` /
+`@disabled` tags are skips, and the tags above a scenario (`@AC-1`) tag it — never the scenario before.
+Its Examples rows are its own lines, so an acceptance scenario states its example's expected values there;
+Gherkin doc strings (`"""`) are data, not prose. When the module's tests already include `.feature` files,
+acceptance and edge skeletons are generated as scenarios in the folder holding most of them: an `@AC-n`
+tag, the spec's words as comments, and one step without a definition (`Given AC-n is not written yet`), so
+the run fails and the scenario checks nothing until written. Contract and property tests stay code.
+
 ## Hardening after review
 
 - A native tool's score is read only from what the tool printed, never from the harness's own `$ command`

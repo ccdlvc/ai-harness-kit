@@ -272,6 +272,56 @@ class AcTraceTest(TestsCase):
         self.implement()
         self.assertTrue(checks.run("tests_added_for_each_ac", self.ctx())[0])
 
+    def test_cucumber_scenario_tags_an_id_when_it_changed_and_has_a_then_step(self):
+        self.write("calc.py", IMPL)
+        self.write("tests/features/add.feature", textwrap.dedent("""
+            Feature: add
+
+              # AC-1
+              Scenario Outline: adds <a> and <b>
+                When I add <a> and <b>
+                Then the result is <sum>
+
+                Examples:
+                  | a | b | sum |
+                  | 2 | 3 | 5   |
+
+              # AC-2: steps without a Then check nothing
+              Scenario: hollow
+                Given a calculator
+                When I add 1 and 1
+        """))
+        self.assertEqual(set(testaudit.tagged(self.repo, "F1", testaudit.AC)), {"AC-1"})
+        hollow = [f for f in testaudit.audit(self.repo, "F1") if f["rule"] == "no-assertion"]
+        self.assertEqual([f["text"] for f in hollow], ["Scenario: hollow"])
+
+
+    def test_cucumber_tags_belong_to_the_scenario_below_them(self):
+        self.write("calc.py", IMPL)
+        self.write("tests/features/calc.feature", textwrap.dedent("""
+            Feature: calc
+
+              @AC-1
+              Scenario: adds
+                When I add 2 and 3
+                Then the result is 5
+
+              @AC-2 @smoke
+              Scenario Outline: subtracts <a> and <b>
+                When I subtract <b> from <a>
+                Then the result is <diff>
+
+                Examples:
+                  | a | b | diff |
+                  | 5 | 3 | 2    |
+        """))
+        texts = testaudit.tagged_texts(self.repo, "F1", testaudit.AC)
+        self.assertEqual(sorted(texts), ["AC-1", "AC-2"])
+        lines = (self.repo / "tests/features/calc.feature").read_text().split("\n")
+        _, start, own = texts["AC-2"][0]
+        self.assertIn("| 5 | 3 | 2    |", "\n".join(lines[start - 1:own]))   # its Examples are its own
+        _, start, own = texts["AC-1"][0]
+        self.assertNotIn("@AC-2", "\n".join(lines[start - 1:own]))
 
 class ChangesTest(TestsCase):
     def test_changed_files_include_untracked_and_skip_harness_state(self):

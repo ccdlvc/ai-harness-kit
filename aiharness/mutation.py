@@ -23,7 +23,7 @@ from .util import git_out, worktree_digest
 
 MIN_TIMEOUT = 30  # seconds a mutant may run at least; a hanging mutant counts as killed
 NO_MUTANTS = "no-mutants@feature"
-HASH = {".py", ".rb"}
+HASH = {".py", ".rb", ".feature"}
 WORD_LOGIC = {".py", ".rb"}
 SWAP = {"===": "!==", "!==": "===", "==": "!=", "!=": "==", "<=": "<", ">=": ">", "<": "<=", ">": ">=",
         "&&": "||", "||": "&&", "+": "-", "-": "+", "*": "/", "/": "*", "%": "*", "and": "or", "or": "and",

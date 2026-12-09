@@ -62,16 +62,21 @@ RULES = {
            "skip": P(r"\[Ignore\b|Skip\s*="),
            "tautology": [P(r"Assert\.(?:True|IsTrue)\(\s*true\s*\)"),
                          P(r"Assert\.(?:AreEqual|Equal)\(\s*([\w.]+)\s*,\s*\1\s*\)")]},
+    # Cucumber: a scenario is a test and a `Then` step is its assertion; the steps' own code is not read.
+    "gherkin": {"test": P(r"^[ \t]*(?:Scenario(?: Outline| Template)?|Example):", re.M),
+                "assert": P(r"^[ \t]*Then\b", re.M),
+                "skip": P(r"^[ \t]*(?:@\S+[ \t]+)*@(?:ignore|ignored|skip|wip|disabled)\b", re.I | re.M),
+                "tautology": []},
 }
 FAMILY = {".py": "py", ".js": "js", ".jsx": "js", ".ts": "js", ".tsx": "js", ".mjs": "js", ".cjs": "js",
           ".java": "jvm", ".kt": "jvm", ".kts": "jvm", ".groovy": "jvm", ".scala": "jvm", ".go": "go", ".rs": "rust",
-          ".php": "php", ".rb": "ruby", ".swift": "swift", ".cs": "cs"}
+          ".php": "php", ".rb": "ruby", ".swift": "swift", ".cs": "cs", ".feature": "gherkin"}
 DETECTION = P(r"[\"']pytest[\"']\s+in\s+sys\.modules|PYTEST_CURRENT_TEST|os\.(?:environ\.get|getenv)\(\s*[\"']TESTING"
               r"|NODE_ENV\s*[!=]==?\s*[\"']test[\"']|[\"']test[\"']\s*[!=]==?\s*process\.env\.NODE_ENV"
               r"|process\.env\.(?:JEST_WORKER_ID|VITEST)\b|\bcfg!\(test\)|\btesting\.Testing\(\)|\bisTestEnvironment\b")
 LITERAL = P(r"\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'|\b\d+(?:\.\d+)?\b")
 AC = P(r"\bAC-\d+\b")
-BLOCKLESS = (RULES["py"], RULES["ruby"])  # tests end by indentation or `end`, not by a closing brace
+BLOCKLESS = (RULES["py"], RULES["ruby"], RULES["gherkin"])  # tests end by indentation, `end` or the next one
 SKELETON = P(r"\b(?:AC|EDGE|CT|PROP|INV)-\d+ is not written yet\b")  # the failure a generated skeleton holds
 NO_TESTS = "no-tests@feature"
 WHY = {
@@ -290,7 +295,8 @@ def _spans_of(lines: list[str], code: list[str], found: list[tuple[int, int, int
     out, previous = [], 0
     for start, end, marker in found:
         own = (_body_end(code, marker, end) if braces else None) or \
-            next((n for n in range(end, start - 1, -1) if _code_line(lines[n - 1])), end)
+            next((n for n in range(end, start - 1, -1)  # tags and annotations at the end lead the next test
+                  if _code_line(lines[n - 1]) and not lines[n - 1].lstrip().startswith("@")), end)
         top = start
         while top - 1 > previous and start - top < 3:
             top -= 1

@@ -161,7 +161,8 @@ any command: one file per kind (acceptance, edges, contract, properties) in the 
 TypeScript/JavaScript, Java, Kotlin, Go, Rust), in the module of the code the feature changes or cites. Each
 carries the spec's words (the AC and its example, whether an edge case expects an error, the contract's
 tools: OpenAPI validators, Pact, Testcontainers) and fails until someone writes it, so no gate accepts a
-skeleton. The sample service shows the filled result in `examples/sample-service/tests/`.
+skeleton. In a repository whose tests are Cucumber `.feature` files, acceptance and edge cases become
+scenarios next to the existing features (`@AC-1` / `@EDGE-1` tags, a `Then` step is the assertion). The sample service shows the filled result in `examples/sample-service/tests/`.
 
 | Test | Blind spot | Gate |
 |---|---|---|
