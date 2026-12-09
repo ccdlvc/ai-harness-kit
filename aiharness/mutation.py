@@ -233,7 +233,7 @@ def run(repo: Path, fid: str) -> dict:
     tests = cfg.get("tests") or {}
     since = changes.base(repo, fid)
     files = [p for s, p in changes.changed(repo, since)
-             if s != "D" and changes.is_code(p) and not changes.is_test(cfg, p) and changes.regular(repo, p)]
+             if s != "D" and changes.is_production(cfg, p) and changes.regular(repo, p)]
     tool = _tool(tests)
     if tool:
         return _native(repo, fid, cfg, tool, files, since)

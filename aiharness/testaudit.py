@@ -235,7 +235,7 @@ def audit(repo: Path, fid: str) -> list[dict]:
     since = changes.base(repo, fid)
     diff = changes.changed(repo, since)
     tests = [(s, p) for s, p in diff if changes.is_test(cfg, p)]
-    code = [(s, p) for s, p in diff if not changes.is_test(cfg, p) and changes.is_code(p) and s != "D"]
+    code = [(s, p) for s, p in diff if changes.is_production(cfg, p) and s != "D"]
     renames = _renames(repo, since)
     moved_away = set(renames.values())
     found = []

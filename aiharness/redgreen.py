@@ -38,11 +38,12 @@ def prove(repo: Path, fid: str) -> dict:
         raise ValueError("no verify suite with a command: configure [verify] suites and commands first")
     skipped = [p for s, p in diff if s != "D" and (repo / p).exists() and not changes.regular(repo, p)]
     tests = [p for s, p in diff if s != "D" and changes.is_test(cfg, p) and p not in skipped]
-    production = [(s, p) for s, p in diff if not changes.is_test(cfg, p) and p not in skipped]
+    kept = [p for s, p in diff if changes.is_build(cfg, p) and not changes.is_test(cfg, p)]
+    production = [(s, p) for s, p in diff if not changes.is_test(cfg, p) and p not in skipped and p not in kept]
     code = [p for s, p in production if changes.is_code(p)]
     logs = evidence.folder(repo, fid, "redgreen") / "logs" / _dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     record = {"base": since, "tests": tests, "code": code, "reverted": [p for _, p in production],
-              "skipped": skipped, "suites": [s["name"] for s in chosen], "green": None, "red": None,
+              "kept": kept, "skipped": skipped, "suites": [s["name"] for s in chosen], "green": None, "red": None,
               "logs": str(logs.relative_to(repo)), "notes": []}
     with inplace.session(repo) as notes:
         record["notes"] += notes

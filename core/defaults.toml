@@ -75,6 +75,13 @@ suites = []                          # verify suites used to prove red/green and
 globs = ["test/**", "tests/**", "**/test/**", "**/tests/**", "**/__tests__/**", "**/*_test.*", "**/test_*.*",
          "**/*.test.*", "**/*.spec.*", "**/*Test.*", "**/*Tests.*", "**/*Spec.*",
          "**/*.feature"]   # what counts as a test file
+build_globs = ["**/*.lock", "**/*.lockfile", "**/package-lock.json", "**/npm-shrinkwrap.json", "**/pnpm-lock.yaml",
+               "**/go.mod", "**/go.sum", "**/Cargo.toml", "**/package.json", "**/pyproject.toml", "**/setup.cfg",
+               "**/setup.py", "**/requirements*.txt", "**/Pipfile", "**/*.gradle", "**/*.gradle.kts",
+               "**/gradle.properties", "**/gradle/wrapper/**", "**/pom.xml", "**/*.csproj", "**/Directory.*.props",
+               "**/Gemfile", "**/composer.json", "**/Package.swift", "**/Podfile", "**/pubspec.yaml", "**/mix.exs",
+               "**/build.sbt", "**/CMakeLists.txt", "**/Makefile", "**/Dockerfile"]   # the environment, not code: kept
+                                     # as they are in the red run, never mutated, never "production code changed"
 review_min_evidence = 3              # changed files an approving reviewer must quote as read
 mutation_min_score = 0.6
 mutation_max_mutants = 15

@@ -254,6 +254,36 @@ class AuditLanguagesTest(TempRepoCase):
         self.assertIn("PROP-1", self.tags(need=properties.PBT))
 
 
+class BuildFilesTest(TestsCase):
+    """Build and dependency files are the environment, not the feature's code."""
+
+    def test_they_stay_as_they_are_in_the_red_run(self):
+        self.write("deps.lock", "v1\n")
+        self.commit_all("lock at v1")
+        feature.init_feature(self.repo, "F2", size="small")
+        self.write("deps.lock", "v2\n")                          # the feature's tests need the new dependency
+        self.implement(test="import unittest\nif open('deps.lock').read() != 'v2\\n':\n"
+                            "    raise ImportError('the tests need the v2 dependency')\nfrom calc import add\n\n"
+                            "class AddTest(unittest.TestCase):\n    def test_add(self):  # AC-1\n"
+                            "        self.assertEqual(add(2, 3), 5)\n")
+        record = redgreen.prove(self.repo, "F2")
+        self.assertEqual((record["green"], record["red"]), ("pass", "fail"))
+        self.assertEqual(record["kept"], ["deps.lock"])
+        self.assertNotIn("deps.lock", record["reverted"])
+        self.assertNotEqual(record["red_cause"], "build or import error")   # red because the code is gone
+        self.assertEqual((self.repo / "deps.lock").read_text(), "v2\n")
+
+    def test_they_are_not_production_code(self):
+        self.write("build.gradle.kts", 'dependencies { implementation("org.example:lib:1.2") }\nval n = 1 + 1\n')
+        self.assertNotIn("no-tests", {f["rule"] for f in testaudit.audit(self.repo, "F1")})
+        self.implement()
+        from aiharness import mutation
+        cfg = __import__("aiharness").config.load(self.repo)
+        self.assertTrue(changes.is_build(cfg, "build.gradle.kts"))
+        self.assertFalse(changes.is_production(cfg, "build.gradle.kts"))
+        self.assertTrue(changes.is_production(cfg, "calc.py"))
+
+
 class FileNamesTest(TestsCase):
     def test_a_carriage_return_in_a_file_name_keeps_the_file_in_view(self):
         self.write("hidden\rcalc.py", "def f():\n    return 1\n")

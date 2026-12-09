@@ -79,7 +79,7 @@ def _pascal(words: list[str]) -> str:
 def _code_files(repo: Path, cfg: dict, fid: str, since: str) -> list[str]:
     """Production files in a supported language: the ones the feature changed, else the ones its design cites."""
     changed = [p for s, p in changes.changed(repo, since) if s != "D" and Path(p).suffix.lower() in EXTENSION
-               and not changes.is_test(cfg, p)]
+               and changes.is_production(cfg, p)]
     if changed:
         return changed
     from .claims import BARE, TICKED

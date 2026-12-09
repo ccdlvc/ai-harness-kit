@@ -52,6 +52,17 @@ def is_test(cfg: dict, path: str) -> bool:
     return any(glob_match(path, g) for g in test_globs(cfg))
 
 
+def is_build(cfg: dict, path: str) -> bool:
+    """A build or dependency file (manifest, lockfile, build script, wrapper): the environment the code runs in,
+    not the feature's code. The red run keeps it as it is now — tests that need a new dependency must still
+    build — and mutation testing leaves it alone."""
+    return any(glob_match(path, str(g)) for g in (cfg.get("tests") or {}).get("build_globs", []))
+
+
+def is_production(cfg: dict, path: str) -> bool:
+    return is_code(path) and not is_test(cfg, path) and not is_build(cfg, path)
+
+
 def is_code(path: str) -> bool:
     return Path(path).suffix.lower() in CODE
 

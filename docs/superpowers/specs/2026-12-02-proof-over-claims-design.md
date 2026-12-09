@@ -74,6 +74,11 @@ every `ahk` command first restores an interrupted swap (power loss, kill -9). A 
 else during the swap is never overwritten: its original is kept beside it as `<file>.ahk-orig` and
 reported.
 
+Build and dependency files (`[tests] build_globs`: lockfiles, manifests, build scripts, wrappers) are the
+environment, not the feature's code: the red run keeps them as they are now — swapping a lockfile back
+broke a pilot's test compilation, so its red said nothing about the code — mutation testing never mutates
+them, and a change to them alone is no "production code changed".
+
 ### E4. Test integrity audit (`ahk tests audit [ID]`, check `tests_honest`)
 
 On the feature's diff (base → working tree, untracked included), language-aware patterns for Python,

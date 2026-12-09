@@ -173,8 +173,11 @@ scenarios next to the existing features (`@AC-1` / `@EDGE-1` tags, a `Then` step
 | Property | rules that must hold for every input | `properties_tested` |
 
 - **Red/green proof** (`ahk tests prove`): the suites pass with the change, and fail with the production
-  files swapped back to the base commit and the new tests kept. Swaps happen in place (dependencies and
-  build caches keep working), journaled and undone even after a crash.
+  files swapped back to the base commit and the new tests kept. Build and dependency files (lockfiles,
+  manifests, build scripts: `[tests] build_globs`) stay as they are, so the red run fails for the missing
+  code, not for a build the old lockfile cannot resolve; they are never mutated nor counted as production
+  code. Swaps happen in place (dependencies and build caches keep working), journaled and undone even after
+  a crash.
 - **Test audit** (`ahk tests audit`): deleted or fewer tests and assertions, skips and `.only`, tests
   without assertions (a commented-out one does not count), assertions that cannot fail, edited expected
   values, production code that detects tests, production changes without tests. Each finding is fixed or
