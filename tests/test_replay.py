@@ -28,7 +28,7 @@ FAKE_AGENT = textwrap.dedent('''
         print(json.dumps({"type": "result", "subtype": "error_max_budget_usd", "is_error": True,
                           "total_cost_usd": 5.0}))
         sys.exit(1)
-    if mode != "lazy":
+    if mode != "lazy" and not (mode == "kit_only" and not os.path.exists("CLAUDE.md")):
         open("calc.py", "w").write("def add(a, b):\\n    return a + b\\n")
     if mode == "messy":
         import shutil
@@ -213,6 +213,86 @@ class ReplayTest(ReplayCase):
         rc, _, _ = replay._run(["sh", "-c", "sleep 30 & sleep 30"], self.tmp, dict(os.environ), 0.5)
         self.assertIsNone(rc)
         self.assertLess(time.monotonic() - started, 15)
+
+
+class AbTest(ReplayCase):
+    def test_ab_runs_each_case_with_and_without_the_kit(self):
+        replay.capture(self.repo, "F1")
+        os.environ["FAKE_AGENT_MODE"] = "kit_only"             # this agent only succeeds in a rendered worktree
+        result = replay.ab(self.repo)
+        self.assertEqual(result["arms"]["kit"]["overall"]["passes"], 1)
+        self.assertEqual(result["arms"]["bare"]["overall"]["passes"], 0)
+        self.assertEqual((result["compare"]["better"], result["compare"]["worse"]), (1, 0))
+        kit, bare = sorted(self.agent_runs(), key=lambda run: not run["rendered"])
+        self.assertTrue(kit["rendered"])
+        self.assertFalse(bare["rendered"])                              # the bare arm gets no rendered kit files
+        self.assertIn("harness instructions", kit["prompt"])
+        self.assertNotIn("harness", bare["prompt"])
+        self.assertIn("returns the sum", bare["prompt"])                # same feature, same artifacts
+        report = replay.ab_report(result)
+        self.assertIn("with the kit 1/1", report)
+        self.assertIn("without 0/1", report)
+        saved = json.loads((self.repo / ".harness" / "evals" / "ab.json").read_text())
+        self.assertEqual(saved["run"], result["run"])
+
+    def test_the_bare_agent_loads_no_plugin(self):
+        argv = ["claude", "-p", "--plugin-dir", "{kit}/plugin", "--max-budget-usd", "{budget}"]
+        self.assertEqual(replay._bare_argv(argv), ["claude", "-p", "--max-budget-usd", "{budget}"])
+        self.assertEqual(replay._bare_argv(["claude", "--plugin-dir={kit}/plugin", "-p"]), ["claude", "-p"])
+
+    def test_a_case_from_another_kit_version_is_blocked_in_the_bare_arm(self):
+        case_dir = replay.capture(self.repo, "F1")
+        prompt = case_dir / "prompt.md"
+        prompt.write_text(prompt.read_text().replace(replay.INSTRUCTION, "Older closing words."))
+        [run] = replay.ab(self.repo)["arms"]["bare"]["cases"][0]["runs"]
+        self.assertEqual(run["outcome"], "blocked")
+        self.assertIn("capture", run["error"])
+
+    def test_stripping_the_kit_never_follows_links_out_of_the_worktree(self):
+        from aiharness import init, skillscan
+        outside = self.tmp / "outside"
+        (outside / "agents").mkdir(parents=True)
+        (outside / "skills" / "mine").mkdir(parents=True)
+        (outside / "agents" / "a.md").write_text(f"<!-- {init.GENERATED} -->\n")
+        (outside / "skills" / "mine" / skillscan.MARKER).write_text("x")
+        for layout in ("children", "parent"):
+            wt = self.tmp / f"wt-{layout}"
+            wt.mkdir()
+            if layout == "parent":
+                (wt / ".claude").symlink_to(outside, target_is_directory=True)
+            else:
+                (wt / ".claude").mkdir()
+                (wt / ".claude" / "agents").symlink_to(outside / "agents", target_is_directory=True)
+                (wt / ".claude" / "skills").symlink_to(outside / "skills", target_is_directory=True)
+            (wt / ".mcp.json").mkdir()                                  # a directory where a file is expected
+            replay._strip_kit(wt)
+            self.assertTrue((outside / "agents" / "a.md").exists(), layout)
+            self.assertTrue((outside / "skills" / "mine" / skillscan.MARKER).exists(), layout)
+            self.assertFalse((wt / ".mcp.json").exists())
+
+    def test_the_bare_arm_loses_committed_kit_files_and_keeps_the_teams_own(self):
+        from aiharness import init, skillscan
+        wt = self.tmp / "wt"
+        (wt / ".claude" / "agents").mkdir(parents=True)
+        (wt / ".claude" / "skills" / "ours").mkdir(parents=True)
+        (wt / ".claude" / "skills" / "theirs").mkdir(parents=True)
+        (wt / "AGENTS.md").write_text(f"# Team rules\n\n{init.BEGIN}\nkit text\n{init.END}\n")
+        (wt / "CLAUDE.md").write_text("@AGENTS.md\n")
+        (wt / ".mcp.json").write_text("{}")
+        (wt / ".claude" / "agents" / "dev.md").write_text(f"<!-- {init.GENERATED} -->\n")
+        (wt / ".claude" / "agents" / "handmade.md").write_text("ours\n")
+        (wt / ".claude" / "skills" / "ours" / skillscan.MARKER).write_text("x")
+        (wt / ".claude" / "skills" / "theirs" / "SKILL.md").write_text("x")
+        replay._strip_kit(wt)
+        self.assertEqual((wt / "AGENTS.md").read_text(), "# Team rules\n")
+        self.assertTrue((wt / "CLAUDE.md").exists())                    # still points at the team's rules
+        self.assertFalse((wt / ".mcp.json").exists())
+        self.assertEqual([p.name for p in (wt / ".claude" / "agents").iterdir()], ["handmade.md"])
+        self.assertEqual([p.name for p in (wt / ".claude" / "skills").iterdir()], ["theirs"])
+        (wt / "AGENTS.md").write_text(f"{init.BEGIN}\nkit text\n{init.END}\n")
+        replay._strip_kit(wt)
+        self.assertFalse((wt / "AGENTS.md").exists())
+        self.assertFalse((wt / "CLAUDE.md").exists())                   # it pointed only at the kit's block
 
 
 class EvalGuardTest(TempRepoCase):

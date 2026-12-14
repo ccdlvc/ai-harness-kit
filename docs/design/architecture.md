@@ -436,6 +436,9 @@ Implementation: the diff is everything changed since the feature's base commit (
 `feature-init`), new files included. `[review.triggers]` names path globs (contract, migration, dependency,
 auth, secrets, payment) and `[roles.<reviewer>] trigger` picks them; the security reviewer's triggers are
 trusted-only, and org sensitive fields in the added text or `compliance.sensitive_domain` call it too.
+When the repository has a graphify graph, a trigger also fires for a path one code link (call, import, use,
+reference, inheritance) from a changed file: a helper that auth code calls brings the security reviewer even
+though its own path says nothing. The graph is a repository file, so it can only add reviewers.
 `ahk review status` shows who is required and why, rounds and possible doc drift (docs that mention a changed
 file but were not changed). Every verdict change is snapshotted under `review/history/`; the second round of
 `changes_requested` opens a question for the user, answered with `ahk review decide` (a ledger decision).

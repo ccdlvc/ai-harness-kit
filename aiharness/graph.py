@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
-from collections import Counter
+from collections import Counter, defaultdict
 from functools import lru_cache
 from pathlib import Path
 
@@ -33,6 +33,49 @@ def symbol_exists(repo: Path, symbol: str) -> bool | None:
     labels = _labels(str(path), path.stat().st_mtime)
     parts = [p.lower() for p in symbol.replace("#", ".").split(".") if p]
     return any(p in labels for p in parts)
+
+
+# Links that make one file's behaviour depend on another's; structure (contains, defines…) and prose do not.
+CODE_LINKS = frozenset({"calls", "indirect_call", "imports", "imports_from", "dynamic_import", "uses", "references",
+                        "inherits"})
+
+
+GRAPH_MAX = 200_000_000  # bytes; a larger graph.json is not read for review triggers
+
+
+@lru_cache(maxsize=4)
+def _file_links(path: str, mtime: float, size: int) -> dict[str, frozenset[str]]:
+    """file → files one code link away. An unreadable graph is an empty one, and cached like any other, so
+    a broken file is parsed once rather than once per changed file."""
+    if size > GRAPH_MAX:
+        return {}
+    try:
+        data = json.loads(Path(path).read_text())
+        owner = {n.get("id"): n.get("source_file") for n in data.get("nodes", [])
+                 if isinstance(n, dict) and isinstance(n.get("source_file"), str)}
+        linked: dict[str, set[str]] = defaultdict(set)
+        for link in data.get("links", []):
+            if not isinstance(link, dict) or link.get("relation") not in CODE_LINKS:
+                continue
+            a, b = owner.get(link.get("source")), owner.get(link.get("target"))
+            if a and b and a != b:
+                linked[a].add(b)
+                linked[b].add(a)
+    except (OSError, ValueError, TypeError, AttributeError, RecursionError, MemoryError):
+        return {}
+    return {name: frozenset(others) for name, others in linked.items()}
+
+
+def linked_files(repo: Path, path: str) -> frozenset[str]:
+    """Files one code link away from `path`, in either direction; empty without a readable graph.
+    The graph is a file in the repository: callers may only use this to add work, never to skip it."""
+    # ponytail: one hop, direction ignored; walk callers transitively if one hop misses real blast radius
+    file = graph_path(repo)
+    try:
+        stat = file.stat()
+    except OSError:
+        return frozenset()
+    return _file_links(str(file), stat.st_mtime, stat.st_size).get(path, frozenset())
 
 
 def _run(repo: Path, *args: str, timeout: int = 60) -> str | None:

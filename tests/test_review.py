@@ -52,6 +52,29 @@ class RequiredReviewersTest(ReviewCase):
         self.write(".harness/harness.toml", 'version = 1\nprofile = "spring-gradle"\nmode = "indie"\n')
         self.assertNotIn("java-reviewer", self.roles())
 
+    def _graph(self, relation):
+        self.write("graphify-out/graph.json", json.dumps({
+            "nodes": [{"id": "hash", "source_file": "src/util/Hash.java"},
+                      {"id": "login", "source_file": "src/auth/LoginController.java"}],
+            "links": [{"source": "login", "target": "hash", "relation": relation}]}))
+
+    def test_the_code_graph_extends_triggers_to_linked_files(self):
+        self.write("src/util/Hash.java", "class Hash {}\n")              # no trigger path; auth code calls it
+        self.assertNotIn("security-reviewer", self.roles())
+        self._graph("calls")
+        why = self.roles()["security-reviewer"]
+        self.assertIn("auth: src/auth/LoginController.java", why)
+        self.assertIn("code graph", why)
+        self.assertIn("src/util/Hash.java", why)
+
+    def test_only_code_links_count_and_a_broken_graph_changes_nothing(self):
+        self.write("src/util/Hash.java", "class Hash {}\n")
+        self._graph("contains")
+        self.assertNotIn("security-reviewer", self.roles())
+        for broken in ('{"nodes": [[]], "links": "nope"', "[" * 200_000, '{"nodes": [{"id": [], "source_file": "a"}]}'):
+            self.write("graphify-out/graph.json", broken)
+            self.assertEqual(set(self.roles()), {"code-reviewer"})
+
     def test_features_without_a_base_fall_back(self):
         state = feature.load(self.repo, "PROJ-1")
         state.pop("base", None)

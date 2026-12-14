@@ -1,0 +1,17 @@
+# Changelog
+
+Releases are git tags (`vX.Y.Z`) that match the plugin version in `plugin/.claude-plugin/plugin.json`.
+Earlier history: `git log`.
+
+## 0.5.0 — 2026-12-14
+
+- `ahk eval ab`: replays every golden case with the kit and without it (no plugin, no rendered files, a plain
+  instruction) and reports pass rate, tokens, cost and time for both.
+- Review triggers follow the code graph: when a graphify graph exists, a reviewer is also required if code
+  on a trigger path calls, or is called by, a changed file.
+- `ahk record` defaults to the feature's current stage; `ahk status` without a feature says where the
+  repository stands.
+- Cucumber scenarios count as tests and are generated for Cucumber repositories.
+- Build and dependency files stay as they are in the red run.
+- Monitor: tokens saved by context packs, decision gate share, kit vs no-kit comparison.
+- First tagged release; `CHANGELOG.md`, `CONTRIBUTING.md` and `SECURITY.md` added.

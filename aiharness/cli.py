@@ -383,12 +383,12 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("org"); s.add_argument("action", choices=["add"]); s.add_argument("source"); s.add_argument("--name", required=True)
     s = sub.add_parser("notify"); s.add_argument("action", choices=["flush", "test"])
     s = sub.add_parser("eval")
-    s.add_argument("action", choices=["report", "run", "baseline", "capture", "replay", "retrieval", "mine"])
+    s.add_argument("action", choices=["report", "run", "baseline", "capture", "replay", "ab", "retrieval", "mine"])
     s.add_argument("feature", nargs="?", help="capture: the shipped feature to turn into a golden case")
     s.add_argument("--head", help="capture: the commit the feature ended at (default: its state, else HEAD)")
-    s.add_argument("--case", action="append", help="replay: only this case (repeatable)")
-    s.add_argument("--trials", type=int, help="replay: runs per case (default [evals] trials)")
-    s.add_argument("--keep", action="store_true", help="replay: keep the worktrees for inspection")
+    s.add_argument("--case", action="append", help="replay/ab: only this case (repeatable)")
+    s.add_argument("--trials", type=int, help="replay/ab: runs per case, per arm for ab (default [evals] trials)")
+    s.add_argument("--keep", action="store_true", help="replay/ab: keep the worktrees for inspection")
     s.add_argument("--baseline", action="store_true", dest="save_baseline",
                    help="replay/retrieval: save this run as the baseline later runs compare with")
     s = sub.add_parser("claims"); s.add_argument("id", nargs="?")
@@ -597,6 +597,8 @@ def dispatch(a, repo) -> int:
             res = replay.replay(repo, a.case, a.trials, a.keep, a.save_baseline)
             print(replay.report(res))
             return 1 if (res.get("compare") or {}).get("regressions") else 0
+        elif a.action == "ab":
+            print(replay.ab_report(replay.ab(repo, a.case, a.trials, a.keep)))
         elif a.action == "retrieval":
             res = evals.retrieval(repo, a.save_baseline)
             errors = [c for c in res["cases"] if c.get("error")]

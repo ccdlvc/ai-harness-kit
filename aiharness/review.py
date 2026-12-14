@@ -10,7 +10,7 @@ import json
 import re
 from pathlib import Path
 
-from . import config, events, experience, feature, feedback
+from . import config, events, experience, feature, feedback, graph
 from .judge import ledger
 from .knowledge import scopes
 from .knowledge.redact import sensitive_fields
@@ -81,8 +81,13 @@ def _mentions(field: str, text: str) -> bool:
     return bool(re.search(rf"(?i)\b{re.escape(field)}\b", text) or re.search(rf"{re.escape(camel)}(?![a-z])", text))
 
 
+def _fires(path: str, globs: list[str]) -> bool:
+    return any(glob_match(path.lower(), g) for g in globs)
+
+
 def required(repo: Path, fid: str, cfg: dict | None = None, diff: tuple | None = None) -> list[dict]:
     """[{role, why}]: code-reviewer always, stack reviewers unless turned off, triggered roles with the reason.
+    A trigger fires on a changed path, or on a path one code-graph link from a changed file (when a graph exists).
     When the feature's base cannot be trusted every role is required (fail closed)."""
     cfg = cfg or config.load(repo)
     files, added, known = diff or _diff(repo, feature.load(repo, fid))
@@ -90,14 +95,20 @@ def required(repo: Path, fid: str, cfg: dict | None = None, diff: tuple | None =
     if cfg.get("review", {}).get("stack_reviewers", True):
         out += [{"role": name, "why": "stack reviewer"} for name in cfg.get("reviewers", {}) if SAFE_ID.fullmatch(name)]
     triggers = cfg.get("review", {}).get("triggers", {})
+    near = [(other, f) for f in files for other in sorted(graph.linked_files(repo, f))]
     for role, spec in cfg.get("roles", {}).items():
         if not SAFE_ID.fullmatch(role):
             continue
         why = [] if known else ["diff base unknown: review everything"]
         for name in spec.get("trigger", []):
-            hit = next((f for f in files if any(glob_match(f.lower(), g.lower()) for g in triggers.get(name, []))), None)
+            globs = [g.lower() for g in triggers.get(name, [])]
+            hit = next((f for f in files if _fires(f, globs)), None)
             if hit:
                 why.append(f"{name}: {hit}")
+                continue
+            via = next((pair for pair in near if _fires(pair[0], globs)), None)
+            if via:  # the diff misses the trigger paths, but code on them calls or is called by what changed
+                why.append(f"{name}: {via[0]} (code graph: linked to {via[1]})")
         if role == "security-reviewer":
             if cfg.get("compliance", {}).get("sensitive_domain"):
                 why.insert(0, "the org marks the domain sensitive")

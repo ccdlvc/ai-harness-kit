@@ -21,6 +21,10 @@ from .util import git, glob_match, kit_root, load_toml, now_iso, read_json, safe
 INSTRUCTION = ("Implement this feature in this repository, test first, following the repository's harness "
                "instructions. You are done when `ahk verify` passes. No one will answer questions during this "
                "run: decide, and list the assumptions you made in your final message.")
+BARE_INSTRUCTION = ("Implement this feature in this repository, test first. Run the tests with `ahk verify`; you "
+                    "are done when it passes. No one will answer questions during this run: decide, and list the "
+                    "assumptions you made in your final message.")
+ARMS = ("kit", "bare")  # ahk eval ab: the same case with the kit, and without it
 USAGE_KEYS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
 CONFIG_SUFFIXES = (".toml", ".md")  # the top-level .harness files that define how a run is scored
 
@@ -233,15 +237,66 @@ def _reset_config(wt: Path, saved: dict[str, bytes]) -> None:
         target.write_bytes(data)
 
 
-def _prepare(repo: Path, wt: Path, env: dict) -> str | None:
-    """Make the worktree look like the repository under the kit being evaluated; an error, or None."""
+def _copy_config(repo: Path, wt: Path) -> None:
     if not (wt / ".harness" / "harness.toml").is_file():  # local-only harness: config is not in git
         (wt / ".harness").mkdir(exist_ok=True)
         for src in (repo / ".harness").glob("*"):
             if src.is_file() and src.suffix in CONFIG_SUFFIXES:
                 shutil.copy2(src, wt / ".harness" / src.name)
+
+
+def _render(wt: Path, env: dict) -> str | None:
+    """Make the worktree look like the repository under the kit being evaluated; an error, or None."""
     rc, out, err = _run([str(kit_root() / "bin" / "ahk"), "render"], wt, env, 300)
     return None if rc == 0 else f"ahk render failed: {(err or out).strip()[-300:]}"
+
+
+def _bare_argv(argv: list) -> list:
+    """The agent command without this kit's plugin."""
+    out, skip = [], False
+    for arg in argv:
+        if not skip and str(arg) != "--plugin-dir" and not str(arg).startswith("--plugin-dir="):
+            out.append(arg)
+        skip = str(arg) == "--plugin-dir"
+    return out
+
+
+def _strip_kit(wt: Path) -> None:
+    """The bare arm: remove what `ahk render` writes, also when the repository commits it; the team's own
+    instructions, agents and skills stay. Links are removed, never followed."""
+    from . import init, skillscan
+    for folder in (wt / ".claude", wt / ".claude" / "agents", wt / ".claude" / "skills"):
+        if folder.is_symlink():  # a link may lead out of the worktree: drop it, then nothing below follows it
+            folder.unlink()
+    agents_md, claude_md, mcp = wt / "AGENTS.md", wt / "CLAUDE.md", wt / ".mcp.json"
+    if agents_md.is_symlink():
+        agents_md.unlink()
+    elif agents_md.is_file():
+        text = agents_md.read_text(errors="replace")
+        start = text.rfind(init.BEGIN_PREFIX)
+        end = text.find(init.END, start) if start != -1 else -1
+        if end != -1:
+            rest = (text[:start] + text[end + len(init.END):]).strip()
+            if rest:
+                agents_md.write_text(rest + "\n")
+            else:
+                agents_md.unlink()
+    if (not agents_md.exists() and claude_md.is_file() and not claude_md.is_symlink()
+            and claude_md.read_text(errors="replace").strip() == "@AGENTS.md"):
+        claude_md.unlink()
+    for path in (wt / ".claude" / "agents").glob("*.md"):
+        if path.is_symlink() or (path.is_file() and init.GENERATED in path.read_text(errors="replace")):
+            path.unlink()
+    for marker in (wt / ".claude" / "skills").glob(f"*/{skillscan.MARKER}"):
+        if marker.parent.is_symlink():
+            marker.parent.unlink()
+        else:
+            shutil.rmtree(marker.parent)
+    # ponytail: drops the team's own MCP servers too; remove only the kit's entries if a repository needs them
+    if mcp.is_dir() and not mcp.is_symlink():
+        shutil.rmtree(mcp)
+    else:
+        mcp.unlink(missing_ok=True)
 
 
 def _snapshot(wt: Path) -> str | None:
@@ -349,33 +404,51 @@ def _score(case: dict, wt: Path, env: dict, ecfg: dict, logs: Path) -> dict:
     return {"check_rc": rc, "outcome": outcome}
 
 
-def _attempt(repo: Path, case: dict, wt: Path, logs: Path, ecfg: dict, env: dict, agent: bool) -> dict:
+def _attempt(repo: Path, case: dict, wt: Path, logs: Path, ecfg: dict, env: dict, agent: bool,
+             arm: str = "kit") -> dict:
     added = subprocess.run(["git", "-C", str(repo), "worktree", "add", "--detach", "-q", str(wt), case["base"]],
                            capture_output=True, text=True, errors="replace")
     if added.returncode:
         return {"outcome": "blocked", "error": f"git worktree add: {added.stderr.strip()[-300:]}"}
-    error = _prepare(repo, wt, env)
-    if error:
-        return {"outcome": "blocked", "error": error}
+    bare = arm == "bare"
+    _copy_config(repo, wt)
+    if bare:
+        _strip_kit(wt)
+    else:
+        error = _render(wt, env)
+        if error:
+            return {"outcome": "blocked", "error": error}
     saved, record = _config(wt), {}
     if agent:
         before = _snapshot(wt)
-        record = _agent(wt, (case["dir"] / "prompt.md").read_text(), ecfg, env, logs)
+        prompt = (case["dir"] / "prompt.md").read_text()
+        if bare:
+            if INSTRUCTION not in prompt:  # the bare arm would be told to follow the harness
+                return {"outcome": "blocked", "error": "the case's prompt was written by another kit version: "
+                                                       f"capture it again (ahk eval capture {case['id']})"}
+            prompt = prompt.replace(INSTRUCTION, BARE_INSTRUCTION)
+            ecfg = {**ecfg, "agent": ecfg.get("agent_bare") or _bare_argv(ecfg.get("agent", []))}
+        record = _agent(wt, prompt, ecfg, env, logs)
         if "error" in record and not record.get("decisive"):
             return {**record, "outcome": "blocked"}
         record["diff"] = _diffstat(wt, before)
     _reset_config(wt, saved)
+    if bare:  # both arms are scored in the same rendered worktree
+        error = _render(wt, env)
+        if error:
+            return {**record, "outcome": "blocked", "error": error}
     _restore(case, wt)
     return {**record, **_score(case, wt, env, ecfg, logs)}
 
 
-def _trial(repo: Path, case: dict, n: int, rundir: Path, ecfg: dict, keep: bool, agent: bool = True) -> dict:
-    logs = rundir / f"{case['id']}-{n}"
+def _trial(repo: Path, case: dict, n: int, rundir: Path, ecfg: dict, keep: bool, agent: bool = True,
+           arm: str = "kit") -> dict:
+    logs = rundir / (f"{case['id']}-{n}" if arm == "kit" else f"{case['id']}-{arm}-{n}")
     logs.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix="ahk-eval-"))
     wt, started = tmp / "work", time.monotonic()
     try:
-        result = _attempt(repo, case, wt, logs, ecfg, _env(rundir.name), agent)
+        result = _attempt(repo, case, wt, logs, ecfg, _env(rundir.name), agent, arm)
     except Exception as exc:  # noqa: BLE001 — one broken trial must not discard the others (they cost money)
         (logs / "error.log").write_text(traceback.format_exc())
         result = {"outcome": "blocked", "error": f"{type(exc).__name__}: {exc}"}
@@ -424,13 +497,58 @@ def compare(current: dict, baseline: dict) -> dict:
             "p": evals.sign_test(better, worse), "regressions": regressions}
 
 
-def replay(repo: Path, case_ids: list[str] | None = None, trials: int | None = None, keep: bool = False,
-           save_baseline: bool = False) -> dict:
+def _plan(repo: Path, case_ids: list[str] | None, trials: int | None) -> tuple[dict, list[dict], int]:
     ecfg = config.load(repo).get("evals", {})
     cases = load_cases(repo, case_ids)
     trials = int(trials or ecfg.get("trials", 1))
     if trials < 1:
         raise EvalError("trials must be at least 1")
+    return ecfg, cases, trials
+
+
+def ab(repo: Path, case_ids: list[str] | None = None, trials: int | None = None, keep: bool = False) -> dict:
+    """Every case with the kit and without it (no plugin, no rendered files, the plain instruction), scored by
+    the same hidden tests. Trials alternate between the arms so both see the same conditions."""
+    ecfg, cases, trials = _plan(repo, case_ids, trials)
+    rundir = evals.run_dir(repo, "ab")
+    rows: dict[str, list[dict]] = {arm: [] for arm in ARMS}
+    for case in cases:
+        runs: dict[str, list[dict]] = {arm: [] for arm in ARMS}
+        for n in range(1, trials + 1):
+            for arm in ARMS:
+                runs[arm].append(_trial(repo, case, n, rundir, ecfg, keep, arm=arm))
+        for arm in ARMS:
+            rows[arm].append({"id": case["id"], "title": case.get("title"), **_summary(runs[arm]), "runs": runs[arm]})
+    arms = {arm: {"cases": rows[arm], "overall": _summary([r for row in rows[arm] for r in row["runs"]])}
+            for arm in ARMS}
+    result = {"kit": update.version(), "run": rundir.name, "arms": arms,
+              "compare": compare(arms["kit"], {**arms["bare"], "kit": "no kit"})}
+    write_json(rundir / "result.json", result)
+    write_json(repo / ".harness" / "evals" / "ab.json", result)  # the latest measurement
+    return result
+
+
+def _rate(row: dict) -> str:
+    return "n/a (blocked)" if row["pass_rate"] is None else f"{row['passes']}/{row['decisive']}"
+
+
+def ab_report(result: dict) -> str:
+    kit, bare = result["arms"]["kit"], result["arms"]["bare"]
+    lines = [f"kit {result['kit']} · run {result['run']} · with the kit vs without it"]
+    pairs = list(zip(kit["cases"], bare["cases"])) + [({"id": "overall", **kit["overall"]}, bare["overall"])]
+    for with_kit, without in pairs:
+        lines.append(f"  {with_kit['id']}: with the kit {_rate(with_kit)} · without {_rate(without)} · tokens "
+                     f"{with_kit['tokens']} vs {without['tokens']} · ${with_kit['cost']} vs ${without['cost']} · "
+                     f"{with_kit['seconds']}s vs {without['seconds']}s")
+    cmp_ = result["compare"]
+    lines.append(f"cases where the kit did better: {cmp_['better']}, worse: {cmp_['worse']} (sign test "
+                 f"p={cmp_['p']}; a difference needs several cases and trials to mean anything)")
+    return "\n".join(lines)
+
+
+def replay(repo: Path, case_ids: list[str] | None = None, trials: int | None = None, keep: bool = False,
+           save_baseline: bool = False) -> dict:
+    ecfg, cases, trials = _plan(repo, case_ids, trials)
     rundir = evals.run_dir(repo, "replay")
     rows = []
     for case in cases:
@@ -452,7 +570,7 @@ def report(result: dict) -> str:
     lines = [f"kit {result['kit']} · run {result['run']}"]
     deltas = {c["id"]: c for c in (result.get("compare") or {}).get("cases", [])}
     for case in result["cases"] + [{"id": "overall", **result["overall"]}]:
-        rate = "n/a (blocked)" if case["pass_rate"] is None else f"{case['passes']}/{case['decisive']}"
+        rate = _rate(case)
         interval = f" [{case['interval'][0]:.2f}–{case['interval'][1]:.2f}]" if case.get("interval") else ""
         change = deltas.get(case["id"])
         note = f" · Δ pass {change['pass_rate']:+.2f}" if change else ""

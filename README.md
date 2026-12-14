@@ -214,6 +214,7 @@ ahk install rag|kev|graph [--dry-run]    ahk jev up|down|status    ahk org add <
 ahk notify flush|test    ahk judge gate|rank … | calibrate [--backend kev|llm]   # thresholds vs labelled outcomes
 ahk tests audit | prove | properties | mutate | check [ID] [--accept ID --reason …]   ahk claims [ID]
 ahk eval report | run | baseline | capture <ID> [--head REV] | replay [--case ID] [--trials N] [--keep] [--baseline]
+ahk eval ab [--case ID] [--trials N] [--keep]   # the same cases with the kit and without it
 ahk eval retrieval [--baseline] | mine        # measure kit changes: see “Evaluating kit changes”
 ahk hook <event>    ahk mcp    ahk monitor [--port N] [--no-open] [--html FILE]
 ahk skills search <q> | add <source>/<skill> [--layer L] | adopt <skill> [--accept ID] | status | verify [--upstream] | update | retire
@@ -308,6 +309,7 @@ ahk eval replay --trials 3 --baseline   # replay with the current kit and keep i
 # ...change or update the kit...
 ahk eval replay --trials 3         # pass rate, tokens, cost and time per case, compared with the baseline
 ahk eval mine && ahk eval retrieval --baseline   # retrieval cases from real use, then hit rate / recall / MRR
+ahk eval ab --trials 3             # is the kit worth it here: every case with the kit and without it
 ```
 
 A replay checks out the commit the feature started from in a throwaway worktree, renders it with the kit
@@ -318,6 +320,13 @@ kit's plugin, edits allowed, the shell only through `ahk`, and a dollar cap per 
 agent runs are noisy; a case that always passed and now passes none exits 1. An agent that cannot work
 (no credentials, API down) makes the trial *blocked*, not failed. Replays spend real tokens: start with one
 case and one trial. A replay runs the repository's own commands, so only replay repositories you trust.
+
+`ahk eval ab` runs every case twice per trial: once as a replay, and once without the kit — no plugin, no
+rendered agents, skills, instructions or MCP servers (also when the repository commits them; the team's own
+`AGENTS.md` text, agents and skills stay), and an instruction that only says to work test first and run
+`ahk verify`. Both arms get the same tools and are scored by the same hidden tests in the same rendered
+worktree. It costs twice a replay, and one case with one trial proves nothing: read the interval and the
+sign test. The latest result is kept in `.harness/evals/ab.json`.
 
 ## Skills from public sources
 

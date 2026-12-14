@@ -66,8 +66,12 @@ Decisions taken without a brainstorm round at the user's request (2026-12-02), f
 
 ## Out of scope
 
-Raising a feature's size mid-way; blocking edits before `check --before implementation` (stays a reminder);
-reviewer triggers from the code graph (paths only for now).
+Raising a feature's size mid-way; blocking edits before `check --before implementation` (stays a reminder).
+
+Added 2026-12-14: triggers also fire through the code graph — a path one code link (call, import, use,
+reference, inheritance; either direction) from a changed file, when `graphify-out/graph.json` exists
+(`graph.linked_files`). One hop only; no graph, or an unreadable one, means paths only. The graph is an
+untrusted repository file, so it only ever adds a reviewer.
 
 ## Tests
 

@@ -112,8 +112,17 @@ again.
 
 ## Out of scope
 
-LLM rubric grading, parallel trials, agent runs in CI, a one-command kit A/B (the baseline covers it),
-golden sets for review triggers and gates (unit tests cover those).
+LLM rubric grading, parallel trials, agent runs in CI, golden sets for review triggers and gates (unit
+tests cover those).
+
+Added 2026-12-14: `ahk eval ab` (`replay.ab`) runs each case in two arms, alternating per trial. The bare
+arm skips `ahk render`, removes rendered kit files the repository commits (`_strip_kit`: the harness block
+of `AGENTS.md`, generated agents, managed skills, `.mcp.json`), drops `--plugin-dir` from the agent argv
+(or uses `[evals] agent_bare`) and swaps the closing instruction for one that does not mention the harness.
+After the agent, the bare worktree is rendered so both arms are scored alike. The result compares the kit
+arm against the bare arm with the same statistics as a baseline comparison and is kept in
+`.harness/evals/ab.json` (gitignored). Limit: the bare arm still has `ahk verify` as its test runner and the
+repository's `.harness/` configuration on disk.
 
 ## Testing
 
