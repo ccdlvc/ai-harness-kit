@@ -123,6 +123,33 @@ class FlowTest(MonitorCase):
         self.assertEqual(project["ledger"].get("unknown"), 1)
 
 
+    def test_gate_decisions_and_context_savings_are_summarised(self):
+        for decision in ("allow", "ask_user", "ask_user", "block"):
+            ledger.record(self.repo, feature=None, stage=None, kind="gate", task="t",
+                          result={"backend": "policy", "decision": decision})
+        ledger.record(self.repo, feature=None, stage="review", kind="decision", task="t")
+        events.emit(self.repo, "gate_ask", action_name="deploy")
+        log = self.repo / ".harness" / "context" / "log.jsonl"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text("\n".join(json.dumps(e) for e in [
+            {"at": "2026-12-01T10:00:00+00:00", "kind": "pack", "tokens": 100, "full_tokens": 1100},
+            {"at": "2026-12-01T11:00:00+00:00", "kind": "pack", "tokens": 50},           # before measuring
+            {"at": "2026-12-02T10:00:00+00:00", "kind": "expand", "id": "x", "tokens": 200},
+            {"at": "2026-12-02T10:00:00+00:00", "kind": "pack", "tokens": 80, "full_tokens": 40}]) + "\n{torn")
+        monitor.remember(self.repo)
+        project = next(p for p in monitor.summary()["projects"] if p["path"] == str(self.repo))
+        gates = project["gates"]
+        self.assertEqual(gates["decisions"], {"allow": 1, "ask_user": 2, "block": 1})
+        self.assertEqual(gates["kinds"], {"gate": 4, "decision": 1})
+        self.assertEqual(gates["actions"], {"deploy": 1})
+        self.assertEqual(sum(gates["days"][d]["ask_user"] for d in gates["days"]), 2)
+        saved = project["context"]
+        self.assertEqual((saved["packs"], saved["measured"], saved["expands"]), (3, 2, 1))
+        self.assertEqual((saved["pointer_tokens"], saved["body_tokens"], saved["expanded_tokens"]), (180, 1140, 200))
+        self.assertEqual(saved["days"], {"2026-12-01": {"body": 1100, "pointer": 100, "expanded": 0},
+                                         "2026-12-02": {"body": 40, "pointer": 80, "expanded": 200}})
+
+
 class ServerTest(MonitorCase):
     def _get(self, server, path, host=None):
         url = f"http://127.0.0.1:{server.server_address[1]}{path}"

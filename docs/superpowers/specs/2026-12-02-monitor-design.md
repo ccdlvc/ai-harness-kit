@@ -21,6 +21,15 @@ brainstorm round at the user's request (2026-12-02).
 - **Tokens per feature and stage**: a token spent at time *t* in a harness project belongs to the first
   `stage_recorded` event at or after *t* (the stage that work was producing); after the last recorded
   event it belongs to the active feature's current stage. An approximation, labelled as such.
+- **Decision gate** (added 2026-12-14): ledger entries per kind; `kind = "gate"` decisions (allow / ask_user /
+  block) in total and per local day; actions that stopped for a person, from `gate_ask` / `gate_block` events.
+- **Context savings** (added 2026-12-14): `.harness/context/log.jsonl`. A pack logs `tokens` (pointers
+  injected) and `full_tokens` (what the kept items' bodies would have cost); an expansion logs the body's
+  `tokens`. Saved = bodies − pointers − expansions, per local day. A lower bound; packs logged before
+  `full_tokens` existed are counted but not measured.
+- **With and without the kit**: harness projects against Claude Code only projects on tokens per session,
+  output per session, tokens per message and cache hit rate (all time). Not a controlled comparison; the
+  page says so.
 - **Cost** is shown only when the user configures prices (`[monitor.prices."<model prefix>"]` with
   `input`, `output`, `cache_write`, `cache_read` per million tokens): prices change, so none are built in.
 

@@ -305,7 +305,8 @@ def prepare(repo: Path, query: str, stage: str | None = None, task_type_: str | 
     write_json(store, {i["id"]: {"source": i["source"], "full": i["full"], "ref": i.get("ref"),
                                  "withheld": i.get("withheld")} for i in kept})
     _log(repo, kind="pack", feature=fid, stage=stage, task_type=ttype, query=redact(query)[:200],
-         injected=[i["id"] for i in kept], tokens=used)
+         injected=[i["id"] for i in kept], tokens=used,
+         full_tokens=sum(estimate_tokens(str(i.get("full") or "")) for i in kept))  # what bodies would have cost
     if recipe["shares"]["rag"] and not rag_items and ttype in ("discovery", "docs"):
         _log(repo, kind="gap", feature=fid, stage=stage, query=redact(query)[:200], scopes=scopes)
     return result
@@ -315,8 +316,8 @@ def expand(repo: Path, item_id: str) -> str:
     pack = {**read_json(_store(repo) / "pack-signal.json", {}), **read_json(_store(repo) / "pack.json", {})}
     if item_id not in pack:
         raise KeyError(f"{item_id} is not in the last context pack; run: ahk context prepare")
-    _log(repo, kind="expand", id=item_id)
     cls = pack[item_id].get("withheld")
+    _log(repo, kind="expand", id=item_id, tokens=0 if cls else estimate_tokens(str(pack[item_id].get("full") or "")))
     if cls:
         provider = egress.provider(config.load(repo))
         return f"withheld: classification {cls} is not allowed for provider {provider}; ask the user for this source"

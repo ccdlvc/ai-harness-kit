@@ -17,7 +17,7 @@ from urllib.parse import urlparse
 
 from . import config, events, feature, plan, projects, usage
 from .judge import ledger
-from .util import kit_root, read_json
+from .util import kit_root, read_json, read_jsonl
 
 remember = projects.remember
 EVENT_WINDOW = _dt.timedelta(days=7)
@@ -179,6 +179,61 @@ def _flow(repo: Path) -> dict:
             "goal": plan.progress_text(progress) if progress else None, "events": counts, "ledger": outcomes}
 
 
+def _gates(repo: Path) -> dict:
+    """Ledger entries by kind; gate decisions (allow / ask_user / block) in total and per local day; and which
+    gated actions stopped for a person (from events, which name the action — the ledger keeps references only)."""
+    kinds: dict[str, int] = {}
+    decisions = {"allow": 0, "ask_user": 0, "block": 0}
+    days: dict[str, dict[str, int]] = {}
+    for e in ledger.read(repo):
+        if not isinstance(e, dict):
+            continue
+        kind = str(e.get("kind") or "unknown")
+        kinds[kind] = kinds.get(kind, 0) + 1
+        decision = (e.get("jev") or {}).get("decision") if isinstance(e.get("jev"), dict) else None
+        if kind != "gate" or decision not in decisions:
+            continue
+        decisions[decision] += 1
+        day = usage.local_day(str(e.get("at", "")))
+        if day:
+            days.setdefault(day, dict.fromkeys(decisions, 0))[decision] += 1
+    actions: dict[str, int] = {}
+    for e in events.read(repo):
+        if e.get("type") in ("gate_ask", "gate_block"):
+            name = str(e.get("action_name") or "unknown")
+            actions[name] = actions.get(name, 0) + 1
+    return {"kinds": kinds, "decisions": decisions, "days": dict(sorted(days.items())), "actions": actions}
+
+
+def _context(repo: Path) -> dict:
+    """What context packs saved: each pack injects ~60-token pointers where the agent would otherwise have read
+    the bodies; bodies expanded on demand are paid back. Only packs that logged `full_tokens` are measured.
+    A lower bound: a body is a chunk or a graph answer, not the whole file the agent would have opened."""
+    out = {"packs": 0, "measured": 0, "expands": 0, "pointer_tokens": 0, "body_tokens": 0, "expanded_tokens": 0}
+    days: dict[str, dict[str, int]] = {}
+    blank = lambda: {"body": 0, "pointer": 0, "expanded": 0}
+    for e in read_jsonl(repo / ".harness" / "context" / "log.jsonl"):
+        kind, day = e.get("kind"), usage.local_day(str(e.get("at", "")))
+        if kind == "pack":
+            out["packs"] += 1
+            body, used = e.get("full_tokens"), e.get("tokens")
+            if isinstance(body, int) and isinstance(used, int):
+                out["measured"] += 1
+                out["body_tokens"] += body
+                out["pointer_tokens"] += used
+                if day:
+                    bucket = days.setdefault(day, blank())
+                    bucket["body"] += body
+                    bucket["pointer"] += used
+        elif kind == "expand":
+            out["expands"] += 1
+            spent = e.get("tokens") if isinstance(e.get("tokens"), int) else 0
+            out["expanded_tokens"] += spent
+            if day:
+                days.setdefault(day, blank())["expanded"] += spent
+    return {**out, "days": dict(sorted(days.items()))}
+
+
 def _prices() -> dict:
     try:
         prices = (config.load_user().get("monitor") or {}).get("prices") or {}
@@ -191,7 +246,7 @@ def _row(p: dict, msgs: list[dict], prices: dict) -> dict:
     row = {**p, "tokens": usage.aggregate(msgs, prices)}
     if p["harness"]:
         repo = Path(p["path"])
-        row.update(_flow(repo))
+        row.update(_flow(repo), gates=_gates(repo), context=_context(repo))
         row["by_stage"] = sorted(({"feature": f, "stage": s, **t} for (f, s), t in attribute(repo, msgs).items()),
                                  key=lambda r: -sum(r[k] for k in usage.FIELDS))
     return row

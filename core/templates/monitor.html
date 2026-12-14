@@ -9,7 +9,8 @@
   color-scheme: light;
   --page: #f9f9f7; --surface: #fcfcfb; --ink: #0b0b0b; --ink-2: #52514e; --muted: #898781;
   --grid: #e1e0d9; --axis: #c3c2b7; --ring: rgba(11,11,11,0.10); --wash: rgba(11,11,11,0.04);
-  --series-1: #2a78d6; --track: #cde2fb; --neutral: #c3c2b7;
+  --series-1: #2a78d6; --series-2: #eb6834; --series-3: #1baf7a; --series-4: #eda100;
+  --track: #cde2fb; --neutral: #c3c2b7;
   --good: #0ca30c; --warning: #fab219; --serious: #ec835a; --critical: #d03b3b; --good-text: #006300;
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 14px;
 }
@@ -18,35 +19,38 @@
     color-scheme: dark;
     --page: #0d0d0d; --surface: #1a1a19; --ink: #f0efec; --ink-2: #c3c2b7; --muted: #898781;
     --grid: #2c2c2a; --axis: #383835; --ring: rgba(255,255,255,0.10); --wash: rgba(255,255,255,0.05);
-    --series-1: #3987e5; --track: #184f95; --neutral: #383835; --good-text: #0ca30c;
+    --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70; --series-4: #c98500;
+    --track: #184f95; --neutral: #383835; --good-text: #0ca30c;
   }
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
   --page: #0d0d0d; --surface: #1a1a19; --ink: #f0efec; --ink-2: #c3c2b7; --muted: #898781;
   --grid: #2c2c2a; --axis: #383835; --ring: rgba(255,255,255,0.10); --wash: rgba(255,255,255,0.05);
-  --series-1: #3987e5; --track: #184f95; --neutral: #383835; --good-text: #0ca30c;
+  --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70; --series-4: #c98500;
+  --track: #184f95; --neutral: #383835; --good-text: #0ca30c;
 }
 body { margin: 0; background: var(--page); color: var(--ink); }
 main { max-width: 1180px; margin: 0 auto; padding: 20px 16px 48px; }
 header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; margin-bottom: 16px; }
 h1 { font-size: 20px; margin: 0; font-weight: 600; }
-h2 { font-size: 15px; margin: 0 0 12px; font-weight: 600; }
+h2 { font-size: 15px; margin: 0 0 4px; font-weight: 600; }
 h3 { font-size: 14px; margin: 16px 0 8px; font-weight: 600; }
 .sub { color: var(--ink-2); }
 .muted { color: var(--muted); }
+.caption { color: var(--muted); margin: 0 0 12px; }
 .filters { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin: 0 0 16px; }
 .seg { display: inline-flex; border: 1px solid var(--ring); border-radius: 8px; overflow: hidden; }
 .seg button { border: 0; background: transparent; color: var(--ink-2); padding: 6px 12px; font: inherit; cursor: pointer; }
 .seg button[aria-pressed="true"] { background: var(--wash); color: var(--ink); font-weight: 600; }
 select, .btn { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--ring); border-radius: 8px; padding: 6px 10px; }
 .btn { cursor: pointer; }
-.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 16px; }
-.card { background: var(--surface); border: 1px solid var(--ring); border-radius: 12px; padding: 16px; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.card { background: var(--surface); border: 1px solid var(--ring); border-radius: 12px; padding: 16px; min-width: 0; }
 .tile .label { color: var(--ink-2); }
-.tile .value { font-size: 28px; font-weight: 600; margin-top: 4px; }
+.tile .value { font-size: 28px; font-weight: 600; margin-top: 4px; font-variant-numeric: tabular-nums; }
 .tile .note { color: var(--muted); margin-top: 2px; }
-.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 12px; margin-bottom: 16px; }
 .card-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .linkish { border: 0; background: none; color: var(--ink-2); font: inherit; cursor: pointer; text-decoration: underline; padding: 0; }
 .scroll { overflow-x: auto; }
@@ -55,7 +59,7 @@ th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--gri
 td.project { max-width: 340px; }
 td.project div { overflow: hidden; text-overflow: ellipsis; }
 th { color: var(--ink-2); font-weight: 600; }
-td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+td.num, th.num, .num { text-align: right; font-variant-numeric: tabular-nums; }
 tbody tr.pick { cursor: pointer; }
 tbody tr.pick:hover, tbody tr.pick:focus-visible { background: var(--wash); outline: none; }
 tbody tr[aria-selected="true"] { background: var(--wash); }
@@ -66,18 +70,27 @@ tbody tr[aria-selected="true"] { background: var(--wash); }
 .meter-list > .empty { grid-column: 1 / -1; }
 .meter { height: 8px; border-radius: 4px; background: var(--track); overflow: hidden; }
 .meter > span { display: block; height: 100%; border-radius: 4px; background: var(--series-1); }
-.split { display: flex; height: 8px; gap: 2px; border-radius: 4px; overflow: hidden; margin: 6px 0; }
-.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--ink-2); }
+.split { display: flex; height: 12px; gap: 2px; border-radius: 4px; overflow: hidden; margin: 8px 0; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--ink-2); margin-bottom: 8px; }
 .key { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+.hero { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 4px 0 8px; }
+.hero strong { font-size: 28px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.compare { display: grid; grid-template-columns: minmax(140px, 1fr) 2fr auto; gap: 6px 10px; align-items: center; }
+.compare .metric { grid-column: 1 / -1; margin-top: 8px; font-weight: 600; }
+.compare .metric:first-child { margin-top: 0; }
+.compare .who { color: var(--ink-2); }
+.delta { color: var(--muted); }
 .tip { position: fixed; pointer-events: none; background: var(--surface); border: 1px solid var(--ring); border-radius: 8px;
        padding: 8px 10px; box-shadow: 0 4px 16px rgba(0,0,0,0.12); z-index: 10; }
 .tip strong { display: block; font-size: 15px; }
-.tip span { color: var(--ink-2); }
+.tip span { display: block; color: var(--ink-2); }
 .loading { opacity: 0.6; transition: opacity 0.2s; }
 .empty { color: var(--muted); padding: 8px 0; }
 /* narrow: name and figure share a line, the bar drops under them (dense flow pulls the figure up beside the name) */
-@media (max-width: 560px) { .meter-list { grid-template-columns: 1fr auto; grid-auto-flow: row dense; row-gap: 4px; }
-  .meter-row .meter { grid-column: 1 / -1; margin-bottom: 8px; } }
+@media (max-width: 560px) {
+  .meter-list, .compare { grid-template-columns: 1fr auto; grid-auto-flow: row dense; row-gap: 4px; }
+  .meter-row .meter, .compare .meter { grid-column: 1 / -1; margin-bottom: 8px; }
+}
 </style>
 </head>
 <body>
@@ -106,11 +119,37 @@ tbody tr[aria-selected="true"] { background: var(--wash); }
   <section class="grid2">
     <div class="card">
       <div class="card-head"><h2 id="daily-title">Tokens per day</h2><button class="linkish" data-table="daily">Table</button></div>
+      <p class="caption">Harness projects against projects with Claude Code only.</p>
       <div id="daily"></div>
     </div>
     <div class="card">
       <div class="card-head"><h2>Tokens by project</h2><button class="linkish" data-table="byproject">Table</button></div>
+      <p class="caption">Top 8; the rest folded into Other.</p>
       <div id="byproject"></div>
+    </div>
+  </section>
+  <section class="grid2">
+    <div class="card">
+      <div class="card-head"><h2>Context the kit kept out</h2><button class="linkish" data-table="savings">Table</button></div>
+      <p class="caption">Packs inject ~60-token pointers instead of bodies; bodies the agent expands are paid back. A lower bound: a body is a chunk or graph answer, not the whole file an agent would open.</p>
+      <div id="savings"></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Decision gate</h2><button class="linkish" data-table="gates">Table</button></div>
+      <p class="caption">Every gated command: let through, sent to a person, or blocked.</p>
+      <div id="gates"></div>
+    </div>
+  </section>
+  <section class="grid2">
+    <div class="card">
+      <div class="card-head"><h2>With the kit and without</h2><button class="linkish" data-table="compare">Table</button></div>
+      <p class="caption">All time. Different projects and different work: a signal, not a controlled experiment.</p>
+      <div id="compare"></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Token mix</h2><button class="linkish" data-table="mix">Table</button></div>
+      <p class="caption">Where tokens go in the selected range. Cache reads are the cheap kind.</p>
+      <div id="mix"></div>
     </div>
   </section>
   <section class="card" style="margin-bottom:16px">
@@ -125,6 +164,10 @@ tbody tr[aria-selected="true"] { background: var(--wash); }
 (function () {
   "use strict";
   const FIELDS = ["input", "output", "cache_write", "cache_read"];
+  const FIELD_LABEL = { input: "input", output: "output", cache_write: "cache writes", cache_read: "cache reads" };
+  const GATE = [["allow", "allowed", "var(--good)"], ["ask_user", "asked a person", "var(--warning)"], ["block", "blocked", "var(--critical)"]];
+  const KIND = [{ key: "harness", label: "Harness projects", color: "var(--series-1)" },
+                { key: "other", label: "Claude Code only", color: "var(--series-2)" }];
   const state = { data: null, days: 30, metric: "all", selected: null, tables: {} };
   const $ = (id) => document.getElementById(id);
   const el = (tag, attrs, ...kids) => {
@@ -145,28 +188,35 @@ tbody tr[aria-selected="true"] { background: var(--wash); }
     if (a >= 1e9) return (v / 1e9).toFixed(1).replace(/\.0$/, "") + "B";
     if (a >= 1e6) return (v / 1e6).toFixed(1).replace(/\.0$/, "") + "M";
     if (a >= 1e4) return (v / 1e3).toFixed(1).replace(/\.0$/, "") + "K";
-    return v.toLocaleString();
+    return Math.round(v).toLocaleString();
   };
+  const pct = (n, d) => !d ? "—" : n > 0 && 100 * n / d < 0.5 ? "<1%" : Math.round(100 * n / d) + "%";
+  const sum = (xs, f) => xs.reduce((s, x) => s + (f ? f(x) : x), 0);
   const tokens = (t) => state.metric === "all" ? FIELDS.reduce((s, f) => s + (t[f] || 0), 0) : (t[state.metric] || 0);
-  const since = () => {
-    if (!state.days) return "";
-    const d = new Date(Date.now() - state.days * 86400000);
-    return d.toISOString().slice(0, 10);
-  };
+  const allTokens = (t) => FIELDS.reduce((s, f) => s + (t[f] || 0), 0);
+  const since = () => state.days ? new Date(Date.now() - state.days * 86400000).toISOString().slice(0, 10) : "";
   const inRange = (day) => !state.days || day >= since();
-  const projectTokens = (p) => Object.entries(p.tokens.days || {}).filter(([d]) => inRange(d)).reduce((s, [, t]) => s + tokens(t), 0);
+  const ranged = (days) => Object.entries(days || {}).filter(([d]) => inRange(d));
+  const projectTokens = (p) => sum(ranged(p.tokens.days), ([, t]) => tokens(t));
+  const keyOf = (p) => p.harness ? "harness" : "other";
+  const rangeText = () => state.days ? `last ${state.days} days` : "all time";
 
   // tooltip: values lead, labels follow
   const tip = $("tip");
-  const showTip = (evt, value, label) => {
-    tip.replaceChildren(el("strong", { text: value }), el("span", { text: label }));
+  const showTip = (evt, value, label, lines) => {
+    tip.replaceChildren(el("strong", { text: value }), el("span", { text: label }), ...(lines || []).map((t) => el("span", { text: t })));
     tip.hidden = false;
     const r = evt.target.getBoundingClientRect ? evt.target.getBoundingClientRect() : { left: evt.clientX, top: evt.clientY, width: 0 };
     const x = (evt.clientX || r.left + r.width / 2) + 12, y = (evt.clientY || r.top) - 12;
-    tip.style.left = Math.min(x, innerWidth - tip.offsetWidth - 8) + "px";
+    tip.style.left = Math.max(8, Math.min(x, innerWidth - tip.offsetWidth - 8)) + "px";
     tip.style.top = Math.max(8, y - tip.offsetHeight) + "px";
   };
   const hideTip = () => { tip.hidden = true; };
+  const hover = (node, ...args) => {
+    node.addEventListener("pointermove", (e) => showTip(e, ...args));
+    node.addEventListener("focus", (e) => showTip(e, ...args));
+    node.addEventListener("pointerleave", hideTip); node.addEventListener("blur", hideTip);
+  };
 
   function statusOf(p) {
     if (p.error) return ["critical", "error"];
@@ -178,73 +228,64 @@ tbody tr[aria-selected="true"] { background: var(--wash); }
     if (waiting) return ["warning", "waiting"];
     return ["good", "on track"];
   }
-  function statusBadge(s) {
-    if (!s) return el("span", { class: "muted", text: "Claude Code only" });
-    const [kind, text] = s;
+  function statusIcon(kind) {
     const icon = svg("svg", { width: 12, height: 12, viewBox: "0 0 12 12", "aria-hidden": "true" });
     if (kind === "good") icon.append(svg("circle", { cx: 6, cy: 6, r: 5, fill: "var(--good)" }));
     else if (kind === "warning") icon.append(svg("path", { d: "M6 1 L11 11 L1 11 Z", fill: "var(--warning)" }));
     else icon.append(svg("rect", { x: 1, y: 1, width: 10, height: 10, rx: 2, fill: "var(--critical)" }));
-    return el("span", { class: "status" }, icon, el("span", { text }));
+    return icon;
+  }
+  function statusBadge(s) {
+    if (!s) return el("span", { class: "muted", text: "Claude Code only" });
+    return el("span", { class: "status" }, statusIcon(s[0]), el("span", { text: s[1] }));
   }
 
+  // ---- aggregates over the selected range -------------------------------------------------------------
+  function gateTotals(projects) {
+    const out = { allow: 0, ask_user: 0, block: 0 }, days = {}, actions = {};
+    for (const p of projects) {
+      const g = p.gates || {};
+      for (const [d, v] of ranged(g.days)) {
+        days[d] = days[d] || { allow: 0, ask_user: 0, block: 0 };
+        for (const k in out) { out[k] += v[k] || 0; days[d][k] += v[k] || 0; }
+      }
+      for (const [a, n] of Object.entries(g.actions || {})) actions[a] = (actions[a] || 0) + n;
+    }
+    return { ...out, total: out.allow + out.ask_user + out.block, days, actions };
+  }
+  function savingTotals(projects) {
+    const out = { body: 0, pointer: 0, expanded: 0, packs: 0, measured: 0, expands: 0 }, days = {};
+    for (const p of projects) {
+      const c = p.context || {};
+      out.packs += c.packs || 0; out.measured += c.measured || 0; out.expands += c.expands || 0;
+      for (const [d, v] of ranged(c.days)) {
+        days[d] = days[d] || { body: 0, pointer: 0, expanded: 0 };
+        for (const k of ["body", "pointer", "expanded"]) { out[k] += v[k] || 0; days[d][k] += v[k] || 0; }
+      }
+    }
+    out.spent = out.pointer + out.expanded;
+    out.saved = Math.max(0, out.body - out.spent);
+    return { ...out, days };
+  }
+  function fieldTotals(projects) {
+    const t = { input: 0, output: 0, cache_write: 0, cache_read: 0 };
+    for (const p of projects) for (const [, v] of ranged(p.tokens.days)) for (const f of FIELDS) t[f] += v[f] || 0;
+    return t;
+  }
+  const hitRate = (t) => { const d = (t.input || 0) + (t.cache_write || 0) + (t.cache_read || 0); return d ? (t.cache_read || 0) / d : null; };
+
+  // ---- building blocks ----------------------------------------------------------------------------------
   function tile(label, value, note) {
     return el("div", { class: "card tile" }, el("div", { class: "label", text: label }),
       el("div", { class: "value", text: value }), note ? el("div", { class: "note", text: note }) : null);
   }
-  function renderKpis(projects) {
-    const harness = projects.filter((p) => p.harness);
-    const inFlight = harness.flatMap((p) => p.features || []).filter((f) => f.stage && f.stage !== "done").length;
-    const total = projects.reduce((s, p) => s + projectTokens(p), 0);
-    const attention = harness.filter((p) => (statusOf(p) || [])[0] === "critical").length;
-    $("kpis").replaceChildren(
-      tile("Harness projects", String(harness.length), `${projects.length} with Claude Code activity`),
-      tile("Features in flight", String(inFlight), "not yet shipped"),
-      tile("Tokens", compact(total), state.days ? `last ${state.days} days` : "all time"),
-      tile("Need attention", String(attention), "failing verify, escalation or blocked gate"));
-  }
-
   function tableView(host, columns, rows) {
     const head = el("tr", {}, ...columns.map((c) => el("th", { class: c.num ? "num" : "", text: c.label })));
     const body = rows.map((r) => el("tr", {}, ...columns.map((c, i) => el("td", { class: c.num ? "num" : "", text: r[i] }))));
     host.replaceChildren(el("div", { class: "scroll" }, el("table", {}, el("thead", {}, head), el("tbody", {}, ...body))));
   }
-
-  function renderDaily(projects) {
-    const host = $("daily");
-    const days = {};
-    for (const p of projects) for (const [d, t] of Object.entries(p.tokens.days || {})) if (inRange(d)) days[d] = (days[d] || 0) + tokens(t);
-    const rows = Object.entries(days).sort(([a], [b]) => a.localeCompare(b));
-    if (state.tables.daily) return tableView(host, [{ label: "Day" }, { label: "Tokens", num: true }], rows.map(([d, v]) => [d, v.toLocaleString()]));
-    if (!rows.length) return host.replaceChildren(el("div", { class: "empty", text: "No Claude Code activity in this range." }));
-    const W = Math.max(320, host.clientWidth || 520), H = 220, padL = 48, padB = 26, padT = 8;
-    const max = Math.max(...rows.map(([, v]) => v)), step = niceStep(max);
-    const top = Math.ceil(max / step) * step || 1;
-    const chart = svg("svg", { width: "100%", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Tokens per day" });
-    for (let v = 0; v <= top; v += step) {
-      const y = padT + (H - padT - padB) * (1 - v / top);
-      chart.append(svg("line", { x1: padL, x2: W - 4, y1: y, y2: y, stroke: v ? "var(--grid)" : "var(--axis)", "stroke-width": 1 }));
-      const t = svg("text", { x: padL - 6, y: y + 4, "text-anchor": "end", fill: "var(--muted)", "font-size": 11 });
-      t.textContent = compact(v); chart.append(t);
-    }
-    const band = (W - padL - 4) / rows.length, bw = Math.min(24, Math.max(2, band - 2));
-    rows.forEach(([d, v], i) => {
-      const x = padL + i * band + (band - bw) / 2, h = (H - padT - padB) * (v / top), y = H - padB - h;
-      const r = Math.min(4, bw / 2, h);
-      chart.append(svg("path", { d: barPath(x, y, bw, h, r), fill: "var(--series-1)" }));
-      const hit = svg("rect", { x: padL + i * band, y: padT, width: band, height: H - padT - padB, fill: "transparent", tabindex: 0 });
-      const label = `${d}`;
-      hit.addEventListener("pointermove", (e) => showTip(e, v.toLocaleString() + " tokens", label));
-      hit.addEventListener("focus", (e) => showTip(e, v.toLocaleString() + " tokens", label));
-      hit.addEventListener("pointerleave", hideTip); hit.addEventListener("blur", hideTip);
-      chart.append(hit);
-    });
-    const ticks = [0, Math.floor(rows.length / 2), rows.length - 1].filter((v, i, a) => a.indexOf(v) === i);
-    for (const i of ticks) {
-      const t = svg("text", { x: padL + i * band + band / 2, y: H - 8, "text-anchor": "middle", fill: "var(--muted)", "font-size": 11 });
-      t.textContent = rows[i][0].slice(5); chart.append(t);
-    }
-    host.replaceChildren(chart);
+  function legend(series) {
+    return el("div", { class: "legend" }, ...series.map((s) => el("span", {}, el("span", { class: "key", style: `background:${s.color}` }), s.label)));
   }
   function niceStep(max) {
     if (max <= 0) return 1;
@@ -255,43 +296,230 @@ tbody tr[aria-selected="true"] { background: var(--wash); }
     if (h <= 0) return "";
     return `M${x},${y + h} L${x},${y + r} Q${x},${y} ${x + r},${y} L${x + w - r},${y} Q${x + w},${y} ${x + w},${y + r} L${x + w},${y + h} Z`;
   }
-
-  function rankedBars(host, rows, emptyText) {  // ranked horizontal bars, one hue, value at the tip
+  // stacked columns, one per day; rows: [[day, {key: value}]]; only the top segment gets the rounded end
+  function columns(host, rows, series, unit, emptyText, keyed = true) {
+    if (!rows.length) return host.replaceChildren(el("div", { class: "empty", text: emptyText }));
+    const W = Math.max(320, host.clientWidth || 520), H = 200, padL = 48, padB = 26, padT = 8, plotH = H - padT - padB;
+    const totals = rows.map(([, v]) => sum(series, (s) => v[s.key] || 0));
+    const max = Math.max(...totals), step = niceStep(max), top = Math.ceil(max / step) * step || 1;
+    const chart = svg("svg", { width: "100%", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": series.map((s) => s.label).join(", ") + " per day" });
+    for (let v = 0; v <= top; v += step) {
+      const y = padT + plotH * (1 - v / top);
+      chart.append(svg("line", { x1: padL, x2: W - 4, y1: y, y2: y, stroke: v ? "var(--grid)" : "var(--axis)", "stroke-width": 1 }));
+      const t = svg("text", { x: padL - 6, y: y + 4, "text-anchor": "end", fill: "var(--muted)", "font-size": 11 });
+      t.textContent = compact(v); chart.append(t);
+    }
+    const band = (W - padL - 4) / rows.length, bw = Math.min(24, Math.max(2, band - 2));
+    rows.forEach(([d, v], i) => {
+      const x = padL + i * band + (band - bw) / 2;
+      let base = H - padB;
+      const parts = series.filter((s) => (v[s.key] || 0) > 0);
+      parts.forEach((s, j) => {
+        const h = plotH * (v[s.key] / top), gap = j ? 2 : 0;  // 2px surface gap between stacked segments
+        const y = base - h, last = j === parts.length - 1;
+        chart.append(svg("path", { d: barPath(x, y, bw, Math.max(0, h - gap), last ? Math.min(4, bw / 2, h - gap) : 0), fill: s.color }));
+        base = y;
+      });
+      const hit = svg("rect", { x: padL + i * band, y: padT, width: band, height: plotH, fill: "transparent", tabindex: 0 });
+      hover(hit, `${totals[i].toLocaleString()} ${unit}`, d, series.length > 1 ? series.map((s) => `${s.label}: ${(v[s.key] || 0).toLocaleString()}`) : []);
+      chart.append(hit);
+    });
+    const ticks = [0, Math.floor(rows.length / 2), rows.length - 1].filter((v, i, a) => a.indexOf(v) === i);
+    for (const i of ticks) {  // end labels anchor inward so they never clip at the plot edge
+      const anchor = rows.length > 1 && i === rows.length - 1 ? "end" : i === 0 && rows.length > 1 ? "start" : "middle";
+      const x = anchor === "end" ? padL + (i + 1) * band : anchor === "start" ? padL + i * band : padL + i * band + band / 2;
+      const t = svg("text", { x, y: H - 8, "text-anchor": anchor, fill: "var(--muted)", "font-size": 11 });
+      t.textContent = rows[i][0].slice(5); chart.append(t);
+    }
+    host.replaceChildren(...(keyed && series.length > 1 ? [legend(series)] : []), chart);
+  }
+  // one part-to-whole bar; parts: [{label, value, color}]
+  function split(parts, label) {
+    const total = sum(parts, (p) => p.value);
+    const bar = el("div", { class: "split", role: "img", "aria-label": `${label}: ` + parts.map((p) => `${p.label} ${p.value} (${pct(p.value, total)})`).join(", ") });
+    for (const p of parts) if (p.value) {
+      const seg = el("span", { style: `flex:${p.value};background:${p.color}`, tabindex: 0 });
+      hover(seg, `${p.value.toLocaleString()} (${pct(p.value, total)})`, p.label);
+      bar.append(seg);
+    }
+    const keys = el("div", { class: "legend" }, ...parts.map((p) =>
+      el("span", {}, el("span", { class: "key", style: `background:${p.color}` }), `${p.label} ${compact(p.value)} · ${pct(p.value, total)}`)));
+    return [bar, keys];
+  }
+  function rankedBars(host, rows, emptyText, unit) {  // ranked horizontal bars, value at the tip
     if (!rows.length) return host.replaceChildren(el("div", { class: "empty", text: emptyText }));
     const max = Math.max(...rows.map((r) => r.value)) || 1;
     const list = el("div", { class: "meter-list" });
     for (const r of rows) {
-      const bar = el("div", { class: "meter", style: "background: transparent" }, el("span", { style: `width:${Math.max(1, 100 * r.value / max)}%` }));
+      const bar = el("div", { class: "meter", style: "background: transparent" },
+        el("span", { style: `width:${Math.max(1, 100 * r.value / max)}%;background:${r.color || "var(--series-1)"}` }));
       bar.tabIndex = 0;
-      bar.addEventListener("pointermove", (e) => showTip(e, r.value.toLocaleString() + " tokens", r.label));
-      bar.addEventListener("focus", (e) => showTip(e, r.value.toLocaleString() + " tokens", r.label));
-      bar.addEventListener("pointerleave", hideTip); bar.addEventListener("blur", hideTip);
+      hover(bar, `${r.value.toLocaleString()} ${unit || "tokens"}`, r.label);
       list.append(el("div", { class: "meter-row" }, el("span", { text: r.label }), bar, el("span", { class: "num", text: compact(r.value) })));
     }
     host.replaceChildren(list);
   }
 
+  // ---- sections -----------------------------------------------------------------------------------------
+  function renderKpis(projects) {
+    const harness = projects.filter((p) => p.harness);
+    const inFlight = harness.flatMap((p) => p.features || []).filter((f) => f.stage && f.stage !== "done").length;
+    const total = sum(projects, projectTokens);
+    const attention = harness.filter((p) => (statusOf(p) || [])[0] === "critical").length;
+    const s = savingTotals(harness), g = gateTotals(harness), hit = hitRate(fieldTotals(projects));
+    $("kpis").replaceChildren(
+      tile("Harness projects", String(harness.length), `${projects.length} with Claude Code activity`),
+      tile("Features in flight", String(inFlight), "not yet shipped"),
+      tile("Tokens", compact(total), rangeText()),
+      tile("Tokens saved by context packs", s.body ? compact(s.saved) : "—",
+           s.body ? `${pct(s.saved, s.body)} less than reading the bodies` : "no measured packs in range"),
+      tile("Gate: sent to a person", g.total ? pct(g.ask_user + g.block, g.total) : "—",
+           g.total ? `${g.ask_user} asked, ${g.block} blocked of ${g.total} gated` : "no gated commands in range"),
+      tile("Cache hit rate", hit == null ? "—" : Math.round(100 * hit) + "%", "cache reads / input-side tokens"),
+      tile("Need attention", String(attention), "failing verify, escalation or blocked gate"));
+  }
+
+  function renderDaily(projects) {
+    const host = $("daily"), days = {};
+    for (const p of projects) for (const [d, t] of ranged(p.tokens.days)) {
+      days[d] = days[d] || { harness: 0, other: 0 };
+      days[d][keyOf(p)] += tokens(t);
+    }
+    const rows = Object.entries(days).sort(([a], [b]) => a.localeCompare(b));
+    if (state.tables.daily) return tableView(host, [{ label: "Day" }, ...KIND.map((k) => ({ label: k.label, num: true }))],
+                                              rows.map(([d, v]) => [d, v.harness.toLocaleString(), v.other.toLocaleString()]));
+    columns(host, rows, KIND.filter((k) => rows.some(([, v]) => v[k.key])), "tokens", "No Claude Code activity in this range.");
+  }
+
   function renderByProject(projects) {
-    const rows = projects.map((p) => ({ label: p.name, value: projectTokens(p) })).filter((r) => r.value > 0)
-      .sort((a, b) => b.value - a.value);
-    const shown = rows.slice(0, 8), rest = rows.slice(8).reduce((s, r) => s + r.value, 0);
-    if (rest) shown.push({ label: `Other (${rows.length - 8})`, value: rest });
-    if (state.tables.byproject) return tableView($("byproject"), [{ label: "Project" }, { label: "Tokens", num: true }], rows.map((r) => [r.label, r.value.toLocaleString()]));
-    rankedBars($("byproject"), shown, "No tokens in this range.");
+    const rows = projects.map((p) => ({ label: p.name, value: projectTokens(p), color: KIND.find((k) => k.key === keyOf(p)).color }))
+      .filter((r) => r.value > 0).sort((a, b) => b.value - a.value);
+    const shown = rows.slice(0, 8), rest = sum(rows.slice(8), (r) => r.value);
+    if (rest) shown.push({ label: `Other (${rows.length - 8})`, value: rest, color: "var(--neutral)" });
+    const host = $("byproject");
+    if (state.tables.byproject) return tableView(host, [{ label: "Project" }, { label: "Tokens", num: true }], rows.map((r) => [r.label, r.value.toLocaleString()]));
+    rankedBars(host, shown, "No tokens in this range.");
+    if (shown.length) host.prepend(legend(KIND));
+  }
+
+  function renderSavings(projects) {
+    const host = $("savings"), s = savingTotals(projects.filter((p) => p.harness));
+    const rows = Object.entries(s.days).sort(([a], [b]) => a.localeCompare(b));
+    if (state.tables.savings) return tableView(host, [{ label: "Day" }, { label: "Bodies (without kit)", num: true },
+      { label: "Pointers", num: true }, { label: "Expanded", num: true }, { label: "Saved", num: true }],
+      rows.map(([d, v]) => [d, v.body, v.pointer, v.expanded, v.body - v.pointer - v.expanded].map((x) => typeof x === "number" ? x.toLocaleString() : x)));
+    if (!s.body) return host.replaceChildren(el("div", { class: "empty", text: s.packs
+      ? `${s.packs} pack(s) logged before savings were measured; new packs will show here.` : "No context packs yet." }));
+    const kids = [el("div", { class: "hero" }, el("strong", { text: compact(s.saved) }),
+      el("span", { class: "sub", text: `tokens kept out of context (${pct(s.saved, s.body)}), ${rangeText()}` }))];
+    const pair = el("div", { class: "meter-list" });
+    for (const [label, value, color] of [["Without the kit (bodies)", s.body, "var(--neutral)"], ["With the kit (pointers + expanded)", s.spent, "var(--series-1)"]]) {
+      const bar = el("div", { class: "meter", style: "background: transparent" }, el("span", { style: `width:${Math.max(1, 100 * value / Math.max(s.body, s.spent))}%;background:${color}` }));
+      bar.tabIndex = 0; hover(bar, value.toLocaleString() + " tokens", label);
+      pair.append(el("div", { class: "meter-row" }, el("span", { text: label }), bar, el("span", { class: "num", text: compact(value) })));
+    }
+    kids.push(pair, el("p", { class: "muted", text: `${s.measured} of ${s.packs} packs measured (all time) · ${s.expands} expansion(s)` }));
+    const daily = el("div");
+    kids.push(daily);
+    host.replaceChildren(...kids);
+    columns(daily, rows.map(([d, v]) => [d, { spent: v.pointer + v.expanded, saved: Math.max(0, v.body - v.pointer - v.expanded) }]),
+            [{ key: "spent", label: "spent with the kit", color: "var(--series-1)" }, { key: "saved", label: "saved", color: "var(--track)" }],
+            "tokens without the kit", "");
+  }
+
+  function renderGates(projects) {
+    const host = $("gates"), harness = projects.filter((p) => p.harness), g = gateTotals(harness);
+    const rows = Object.entries(g.days).sort(([a], [b]) => a.localeCompare(b));
+    if (state.tables.gates) return tableView(host, [{ label: "Day" }, ...GATE.map(([, l]) => ({ label: l, num: true }))],
+                                             rows.map(([d, v]) => [d, ...GATE.map(([k]) => String(v[k]))]));
+    const kinds = {};
+    for (const p of harness) for (const [k, n] of Object.entries((p.gates || {}).kinds || {})) kinds[k] = (kinds[k] || 0) + n;
+    const ledgerLine = el("p", { class: "muted", text: "Ledger, all time: " + (Object.entries(kinds).sort((a, b) => b[1] - a[1])
+      .map(([k, n]) => `${k} ${n}`).join(" · ") || "empty") });
+    if (!g.total) return host.replaceChildren(el("div", { class: "empty", text: "No gated commands in this range." }), ledgerLine);
+    const parts = GATE.map(([k, label, color]) => ({ label, value: g[k], color }));
+    const kids = [el("div", { class: "hero" }, el("strong", { text: pct(g.ask_user + g.block, g.total) }),
+      el("span", { class: "sub", text: `of ${g.total} gated commands stopped for a person, ${rangeText()}` })), ...split(parts, "Gate decisions")];
+    const daily = el("div");
+    kids.push(daily, el("h3", { text: "Actions that stopped (all time)" }));
+    const acts = el("div");
+    kids.push(acts, ledgerLine);
+    host.replaceChildren(...kids);
+    columns(daily, rows, GATE.map(([key, label, color]) => ({ key, label, color })), "gated commands", "", false);  // the split above keys it
+    rankedBars(acts, Object.entries(g.actions).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([label, value]) => ({ label, value, color: "var(--warning)" })),
+               "None yet.", "times");
+  }
+
+  function compareRows(projects) {
+    const group = (key) => {
+      const ps = projects.filter((p) => keyOf(p) === key);
+      const t = { input: 0, output: 0, cache_write: 0, cache_read: 0 };
+      for (const p of ps) for (const f of FIELDS) t[f] += (p.tokens.total || {})[f] || 0;
+      return { n: ps.length, t, sessions: sum(ps, (p) => p.tokens.sessions || 0), messages: sum(ps, (p) => p.tokens.messages || 0) };
+    };
+    const h = group("harness"), o = group("other");
+    const per = (a, b) => b ? a / b : null;
+    return { h, o, metrics: [
+      { label: "Tokens per session", fmt: compact, h: per(allTokens(h.t), h.sessions), o: per(allTokens(o.t), o.sessions) },
+      { label: "Output tokens per session", fmt: compact, h: per(h.t.output, h.sessions), o: per(o.t.output, o.sessions) },
+      { label: "Tokens per message", fmt: compact, h: per(allTokens(h.t), h.messages), o: per(allTokens(o.t), o.messages) },
+      { label: "Cache hit rate", fmt: (v) => Math.round(100 * v) + "%", h: hitRate(h.t), o: hitRate(o.t) }] };
+  }
+  function renderCompare(projects) {
+    const host = $("compare"), c = compareRows(projects);
+    const fmt = (m, v) => v == null ? "—" : m.fmt(v);
+    if (state.tables.compare) return tableView(host, [{ label: "Metric" }, { label: "Harness", num: true }, { label: "Claude Code only", num: true }],
+      c.metrics.map((m) => [m.label, fmt(m, m.h), fmt(m, m.o)]));
+    if (!c.h.sessions || !c.o.sessions) return host.replaceChildren(el("div", { class: "empty",
+      text: "Needs sessions in both harness projects and Claude Code only projects to compare." }));
+    const grid = el("div", { class: "compare" });
+    for (const m of c.metrics) {
+      const max = Math.max(m.h || 0, m.o || 0) || 1;
+      const delta = m.h != null && m.o ? Math.round(100 * (m.h - m.o) / m.o) : null;
+      grid.append(el("div", { class: "metric" }, m.label, delta == null ? null : el("span", { class: "delta", text: `  harness ${delta > 0 ? "+" : ""}${delta}%` })));
+      for (const [k, v] of [[KIND[0], m.h], [KIND[1], m.o]]) {
+        const bar = el("div", { class: "meter", style: "background: transparent" }, el("span", { style: `width:${Math.max(1, 100 * (v || 0) / max)}%;background:${k.color}` }));
+        bar.tabIndex = 0; hover(bar, fmt(m, v), `${m.label} · ${k.label}`);
+        grid.append(el("span", { class: "who", text: k.label }), bar, el("span", { class: "num", text: fmt(m, v) }));
+      }
+    }
+    host.replaceChildren(legend(KIND), grid, el("p", { class: "muted",
+      text: `${c.h.n} harness project(s), ${c.h.sessions} sessions · ${c.o.n} Claude Code only, ${c.o.sessions} sessions` }));
+  }
+
+  function renderMix(projects) {
+    const host = $("mix"), t = fieldTotals(projects);
+    const colors = { input: "var(--series-1)", output: "var(--series-2)", cache_write: "var(--series-3)", cache_read: "var(--series-4)" };
+    const parts = FIELDS.map((f) => ({ label: FIELD_LABEL[f], value: t[f], color: colors[f] }));
+    const total = sum(parts, (p) => p.value);
+    if (state.tables.mix) return tableView(host, [{ label: "Kind" }, { label: "Tokens", num: true }, { label: "Share", num: true }],
+                                           parts.map((p) => [p.label, p.value.toLocaleString(), pct(p.value, total)]));
+    if (!total) return host.replaceChildren(el("div", { class: "empty", text: "No tokens in this range." }));
+    const byKind = KIND.map((k) => {
+      const kt = fieldTotals(projects.filter((p) => keyOf(p) === k.key));
+      return { ...k, parts: FIELDS.map((f) => ({ label: FIELD_LABEL[f], value: kt[f], color: colors[f] })) };
+    }).filter((k) => sum(k.parts, (p) => p.value));
+    const kids = [el("div", { class: "hero" }, el("strong", { text: compact(total) }), el("span", { class: "sub", text: `tokens, ${rangeText()}` })),
+                  ...split(parts, "Token mix")];
+    for (const k of byKind) kids.push(el("h3", { text: k.label }), ...split(k.parts, `Token mix, ${k.label}`));
+    host.replaceChildren(...kids);
   }
 
   function renderProjects(projects) {
-    const cols = ["Project", "Status", "Mode", "Features", "Tokens", "Last activity"];
-    const head = el("thead", {}, el("tr", {}, ...cols.map((c, i) => el("th", { class: i === 4 ? "num" : "", text: c }))));
+    const cols = ["Project", "Status", "Mode", "Features", "Tokens", "Saved", "Gate stops", "Last activity"];
+    const nums = new Set([4, 5, 6]);
+    const head = el("thead", {}, el("tr", {}, ...cols.map((c, i) => el("th", { class: nums.has(i) ? "num" : "", text: c }))));
     const body = el("tbody");
     projects.forEach((p, i) => {
-      const feats = p.features || [];
+      const feats = p.features || [], s = savingTotals([p]), g = gateTotals([p]);
       const row = el("tr", { class: "pick", tabindex: 0, "aria-selected": String(state.selected === i) },
         el("td", { class: "project", title: p.path }, el("div", { text: p.name }), el("div", { class: "muted", text: p.path })),
         el("td", {}, statusBadge(statusOf(p))),
         el("td", { text: p.harness ? [p.mode, p.profile].filter(Boolean).join(" · ") : "—" }),
         el("td", { text: p.harness ? `${feats.filter((f) => f.stage !== "done").length} in flight / ${feats.length}` : "—" }),
         el("td", { class: "num", text: compact(projectTokens(p)) }),
+        el("td", { class: "num", text: p.harness && s.body ? compact(s.saved) : "—" }),
+        el("td", { class: "num", text: p.harness && g.total ? `${g.ask_user + g.block}/${g.total}` : "—" }),
         el("td", { text: (p.tokens.last || "").replace("T", " ").slice(0, 16) || "—" }));
       const pick = () => { state.selected = i; render(); $("detail").scrollIntoView({ behavior: "smooth", block: "start" }); };
       row.addEventListener("click", pick);
@@ -301,55 +529,60 @@ tbody tr[aria-selected="true"] { background: var(--wash); }
     $("projects").replaceChildren(head, body);
   }
 
+  function featureList(p) {
+    const list = el("div", { class: "meter-list" });
+    for (const f of p.features || []) {
+      const share = f.total ? Math.round(100 * f.done / f.total) : 0;
+      const notes = [f.stage === "done" ? "shipped" : `at ${f.stage}`, f.open_questions ? `${f.open_questions} open question(s)` : "",
+                     f.verify ? `verify ${f.verify}` : ""].filter(Boolean).join(" · ");
+      list.append(el("div", { class: "meter-row" },
+        el("span", {}, el("div", { text: `${f.id} — ${f.title || ""}` }), el("div", { class: "muted", text: notes })),
+        el("div", { class: "meter", role: "meter", "aria-valuemin": 0, "aria-valuemax": f.total, "aria-valuenow": f.done,
+                    "aria-label": `${f.id} stages recorded` }, el("span", { style: `width:${share}%` })),
+        el("span", { class: "num", text: `${f.done}/${f.total} stages` })));
+    }
+    if (!(p.features || []).length) list.append(el("div", { class: "empty", text: "No features yet." }));
+    return list;
+  }
+  function harnessDetail(p) {
+    const kids = [];
+    if (p.goal) kids.push(el("h3", { text: "Goal" }), el("pre", { class: "sub", style: "white-space:pre-wrap;margin:0", text: p.goal }));
+    kids.push(el("h3", { text: "Features" }), featureList(p));
+    const ev = p.events || {};
+    kids.push(el("h3", { text: "Last 7 days" }), el("div", { class: "legend" },
+      ...Object.entries(ev).sort().map(([k, v]) => el("span", { text: `${k.replaceAll("_", " ")}: ${v}` })),
+      Object.keys(ev).length ? null : el("span", { text: "no events" })));
+    const g = gateTotals([p]), s = savingTotals([p]);
+    kids.push(el("h3", { text: `Decision gate (${rangeText()})` }));
+    kids.push(...(g.total ? split(GATE.map(([k, label, color]) => ({ label, value: g[k], color })), "Gate decisions")
+                          : [el("div", { class: "empty", text: "No gated commands in this range." })]));
+    kids.push(el("h3", { text: `Context packs (${rangeText()})` }), el("p", { class: "sub", text: s.body
+      ? `${compact(s.saved)} tokens saved: bodies ${compact(s.body)} vs pointers ${compact(s.pointer)} + expanded ${compact(s.expanded)} (${pct(s.saved, s.body)} less)`
+      : `${s.packs} pack(s), none measured in this range.` }));
+    const led = p.ledger || {}, good = led.good || 0, bad = led.bad || 0, unknown = led.unknown || 0;
+    kids.push(el("h3", { text: "Decision outcomes (ledger)" }));
+    kids.push(...(good + bad + unknown ? split([{ label: "good", value: good, color: "var(--good)" }, { label: "bad", value: bad, color: "var(--critical)" },
+                                              { label: "unknown", value: unknown, color: "var(--neutral)" }], "Decision outcomes")
+                                       : [el("div", { class: "empty", text: "No ledger entries yet." })]));
+    kids.push(el("h3", { text: "Tokens by feature and stage (all time, approximate)" }));
+    const stages = el("div");
+    rankedBars(stages, (p.by_stage || []).slice(0, 10).map((r) => ({ label: r.feature ? `${r.feature} · ${r.stage}` : "outside any feature", value: tokens(r) })).filter((r) => r.value > 0),
+               "No attributed tokens yet.");
+    kids.push(stages);
+    return kids;
+  }
   function renderDetail(projects) {
-    const host = $("detail");
-    const p = projects[state.selected];
+    const host = $("detail"), p = projects[state.selected];
     if (!p) { host.hidden = true; return; }
     host.hidden = false;
     const kids = [el("div", { class: "card-head" }, el("h2", { text: p.name }), statusBadge(statusOf(p))),
                   el("div", { class: "muted", text: p.path })];
     if (p.error) kids.push(el("p", { class: "note", text: p.error }));
-    if (p.harness) {
-      if (p.goal) kids.push(el("h3", { text: "Goal" }), el("pre", { class: "sub", style: "white-space:pre-wrap;margin:0", text: p.goal }));
-      kids.push(el("h3", { text: "Features" }));
-      const list = el("div", { class: "meter-list" });
-      for (const f of p.features || []) {
-        const pct = f.total ? Math.round(100 * f.done / f.total) : 0;
-        const notes = [f.stage === "done" ? "shipped" : `at ${f.stage}`, f.open_questions ? `${f.open_questions} open question(s)` : "",
-                       f.verify ? `verify ${f.verify}` : ""].filter(Boolean).join(" · ");
-        list.append(el("div", { class: "meter-row" },
-          el("span", {}, el("div", { text: `${f.id} — ${f.title || ""}` }), el("div", { class: "muted", text: notes })),
-          el("div", { class: "meter", role: "meter", "aria-valuemin": 0, "aria-valuemax": f.total, "aria-valuenow": f.done,
-                      "aria-label": `${f.id} stages recorded` }, el("span", { style: `width:${pct}%` })),
-          el("span", { class: "num", text: `${f.done}/${f.total} stages` })));
-      }
-      if (!(p.features || []).length) list.append(el("div", { class: "empty", text: "No features yet." }));
-      kids.push(list);
-      const ev = p.events || {};
-      kids.push(el("h3", { text: "Last 7 days" }), el("div", { class: "legend" },
-        ...Object.entries(ev).sort().map(([k, v]) => el("span", { text: `${k.replaceAll("_", " ")}: ${v}` })),
-        Object.keys(ev).length ? null : el("span", { text: "no events" })));
-      const led = p.ledger || {}, good = led.good || 0, bad = led.bad || 0, unknown = led.unknown || 0, all = good + bad + unknown;
-      kids.push(el("h3", { text: "Decision outcomes (ledger)" }));
-      if (all) {
-        const split = el("div", { class: "split", role: "img", "aria-label": `good ${good}, bad ${bad}, unknown ${unknown}` });
-        for (const [n, c] of [[good, "var(--good)"], [bad, "var(--critical)"], [unknown, "var(--neutral)"]]) if (n) split.append(el("span", { style: `flex:${n};background:${c}` }));
-        kids.push(split, el("div", { class: "legend" },
-          el("span", {}, el("span", { class: "key", style: "background:var(--good)" }), `good ${good}`),
-          el("span", {}, el("span", { class: "key", style: "background:var(--critical)" }), `bad ${bad}`),
-          el("span", {}, el("span", { class: "key", style: "background:var(--neutral)" }), `unknown ${unknown}`)));
-      } else kids.push(el("div", { class: "empty", text: "No ledger entries yet." }));
-      kids.push(el("h3", { text: "Tokens by feature and stage (all time, approximate)" }));
-      const stages = el("div");
-      rankedBars(stages, (p.by_stage || []).slice(0, 10).map((r) => ({ label: r.feature ? `${r.feature} · ${r.stage}` : "outside any feature", value: tokens(r) })).filter((r) => r.value > 0),
-                 "No attributed tokens yet.");
-      kids.push(stages);
-    }
-    const models = Object.entries(p.tokens.models || {});
+    if (p.harness) kids.push(...harnessDetail(p));
     kids.push(el("h3", { text: "Models (all time)" }));
     const mt = el("div");
-    tableView(mt, [{ label: "Model" }, ...FIELDS.map((f) => ({ label: f.replace("_", " "), num: true }))],
-              models.map(([m, t]) => [m, ...FIELDS.map((f) => (t[f] || 0).toLocaleString())]));
+    tableView(mt, [{ label: "Model" }, ...FIELDS.map((f) => ({ label: FIELD_LABEL[f], num: true }))],
+              Object.entries(p.tokens.models || {}).map(([m, t]) => [m, ...FIELDS.map((f) => (t[f] || 0).toLocaleString())]));
     kids.push(mt);
     if (p.tokens.cost != null) kids.push(el("p", { class: "sub", text: `Estimated cost (your configured prices): ${p.tokens.cost.toLocaleString()}` }));
     host.replaceChildren(...kids);
@@ -359,7 +592,8 @@ tbody tr[aria-selected="true"] { background: var(--wash); }
     const projects = state.data.projects;
     $("generated").textContent = "updated " + new Date(state.data.generated_at).toLocaleString();
     $("daily-title").textContent = "Tokens per day" + (state.metric === "all" ? "" : ` (${$("metric").selectedOptions[0].text})`);
-    renderKpis(projects); renderDaily(projects); renderByProject(projects); renderProjects(projects); renderDetail(projects);
+    renderKpis(projects); renderDaily(projects); renderByProject(projects); renderSavings(projects);
+    renderGates(projects); renderCompare(projects); renderMix(projects); renderProjects(projects); renderDetail(projects);
   }
 
   async function load() {
@@ -387,7 +621,7 @@ tbody tr[aria-selected="true"] { background: var(--wash); }
     const key = b.dataset.table; state.tables[key] = !state.tables[key];
     b.textContent = state.tables[key] ? "Chart" : "Table"; render();
   });
-  addEventListener("resize", () => state.data && renderDaily(state.data.projects));
+  addEventListener("resize", () => state.data && render());
   load();
   if (!window.__AHK_DATA__) setInterval(load, 30000);
 })();

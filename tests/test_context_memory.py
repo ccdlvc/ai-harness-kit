@@ -47,6 +47,15 @@ class ContextTest(TempRepoCase):
         log = (self.repo / ".harness" / "context" / "log.jsonl").read_text()
         self.assertIn('"kind": "expand"', log)
 
+    def test_pack_and_expand_log_what_the_bodies_would_have_cost(self):
+        pack = context.prepare(self.repo, "refund partial cancel rounding", task_type="debug", budget=2000)
+        context.expand(self.repo, pack["items"][0]["id"])
+        lines = [json.loads(l) for l in (self.repo / ".harness" / "context" / "log.jsonl").read_text().splitlines()]
+        logged = next(l for l in lines if l["kind"] == "pack")
+        full = sum(len(str(i["full"])) // 4 for i in pack["items"])
+        self.assertEqual(logged["full_tokens"], full)
+        self.assertEqual(next(l for l in lines if l["kind"] == "expand")["tokens"], len(str(pack["items"][0]["full"])) // 4)
+
     def test_signal_pointers_small_or_empty(self):
         self.assertEqual(context.signal_pointers(self.repo, "thanks"), "")
         text = context.signal_pointers(self.repo, TRACE + " refund rounding")
