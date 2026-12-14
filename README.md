@@ -16,6 +16,103 @@ the state; the agent (Claude Code, or any agent that reads `AGENTS.md`) does the
 - **Degrades, never breaks** — missing components lower the tier; an unavailable judge means "ask the human".
 - **Organization-neutral** — company specifics live in a private *org pack*, not in this repository.
 
+## How it works
+
+The agent writes the code; the harness decides what it sees, what it may run, and what counts as done.
+
+```mermaid
+flowchart LR
+  subgraph In["What you already have"]
+    T["Tracker and wiki<br/>Jira · Confluence · GitHub"]
+    C["Your repository<br/>code graph · tests"]
+    K["Knowledge and experience<br/>company · project · lessons"]
+  end
+  subgraph Kit["ai-harness-kit (local CLI: ahk)"]
+    I["Intake<br/>snapshots + revisions"]
+    S["Stage engine<br/>artifacts · exit checks · checkpoints"]
+    R["Context router<br/>primer · pointers · bodies"]
+    G["Hooks + decision gate<br/>policy · judge"]
+    V["Proof<br/>verify · red/green · mutation · claims"]
+    L[("Ledger + events")]
+  end
+  A["Coding agent<br/>Claude Code or any AGENTS.md agent"]
+  H(("You"))
+  M["ahk monitor"]
+  T --> I --> S
+  C --> R
+  K --> R
+  S -- "next action" --> A
+  R -- "budgeted context" --> A
+  A -- "every command" --> G
+  G -- "ask / block" --> H
+  A -- "artifacts + code" --> V --> S
+  G --> L
+  V --> L
+  H -- "decisions" --> L
+  L -- "lessons, rule proposals" --> K
+  L --> M
+```
+
+**One feature, end to end.** Specs are imported, never invented; nothing is built on a stale or open
+question; nothing ships on an agent's word.
+
+```mermaid
+flowchart LR
+  subgraph Spec["Spec (imported)"]
+    direction TB
+    bs[biz-spec] --> ep[epic] --> st[story]
+  end
+  subgraph Design
+    direction TB
+    im[impact] --> hl[hld] --> ts[technical-solution] --> ct[contract]
+  end
+  gate{{"gate<br/>upstream recorded<br/>nothing stale<br/>no blocking question"}}
+  subgraph Build
+    direction TB
+    impl["implementation<br/>spec-first tests: RED → GREEN"] --> rv["review<br/>code · architecture · security"] --> vf["verification<br/>signed evidence"] --> rl[release]
+  end
+  Spec --> Design --> gate --> Build
+  src(["source revision changed"]) -.->|"stage + everything after it goes stale"| Design
+  rl -.->|"harvest lessons"| K[("knowledge")]
+```
+
+**Every risky command passes a gate**, and every decision lands in a training-ready ledger:
+
+```mermaid
+sequenceDiagram
+  participant A as Agent
+  participant H as ahk hook
+  participant J as Judge (policy · kev · llm · none)
+  participant P as You
+  participant L as Ledger
+  A->>H: git push --force …
+  H->>J: gate(command, intent)
+  J-->>H: allow · ask_user · block
+  H->>L: record the decision
+  alt allow
+    H-->>A: proceeds (normal permissions still apply)
+  else ask_user
+    H-->>P: asks you
+  else block
+    H-->>A: denied, with the reason
+  end
+```
+
+**Context costs tokens, so it comes in tiers.** The agent gets pointers, not documents, and opens only what
+it needs; what it opens teaches the router which sources to favour.
+
+```mermaid
+flowchart LR
+  q["task · stage · signals<br/>(stack trace, failing test, symbol, ticket)"] --> r[context router]
+  r --> L0["L0 primer<br/>session start, ≤ 1.5K tokens"]
+  r --> L1["L1 pointers<br/>~60 tokens each, within a budget"]
+  L1 -- "agent expands one" --> L2["L2 body<br/>ahk context expand &lt;id&gt;"]
+  L2 -.->|"expansions tune source shares"| r
+```
+
+`ahk monitor` shows what this saves: tokens kept out of context, how often the gate stopped for a person,
+and harness projects against projects without the kit.
+
 ## Quick start
 
 ```bash
@@ -255,6 +352,16 @@ One page for all your repositories: harness mode and features in flight, the cur
 last week's verify failures, escalations and blocked gates, ledger outcomes, and tokens per day, per
 project and per feature stage. Projects come from `ahk init` / `ahk feature-init` and from the working
 directories in Claude Code transcripts (`~/.claude/projects`), so repos without the harness show up too.
+
+| Chart | Answers |
+|---|---|
+| Tokens per day, by project | where tokens go, harness projects against Claude Code only |
+| Context the kit kept out | tokens the bodies would have cost against the pointers injected plus bodies expanded; the difference is saved. A lower bound: a body is a chunk or a graph answer, not the whole file an agent would open. Measured for packs logged since this version (`full_tokens` in `.harness/context/log.jsonl`) |
+| Decision gate | share of gated commands allowed, sent to a person, or blocked, per day, and which actions stopped most |
+| With the kit and without | tokens and output per session, tokens per message, cache hit rate: harness projects against the rest. Different projects and work, so a signal, not a controlled experiment |
+| Token mix | input, output, cache writes and cache reads, overall and per group |
+
+Every chart has a table view, and the date range and token type filters apply to the whole page.
 The server listens on loopback only, answers only requests addressed to `127.0.0.1` or `localhost`, and
 changes nothing. Token counts include cache reads, which dominate long sessions; pick a token type in the
 page to see only output or input. Cost appears only when you set prices (USD per million tokens, longest
