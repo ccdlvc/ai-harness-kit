@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as _dt
+import functools
 import hashlib
 import json
 import os
@@ -210,24 +211,28 @@ MAX_HTTP_BYTES = 5 * 2**20
 REDIRECT_SAFE_HEADERS = {"accept", "accept-encoding", "content-type", "user-agent"}
 
 
-class _StripAuthOnRedirect(urllib.request.HTTPRedirectHandler):
-    """A redirect to another host or scheme keeps no header but the harmless ones: credentials come in many
-    names (Authorization, DD-API-KEY, X-…-Token), so allow-list instead of deny-list."""
+@functools.cache
+def _opener():
+    """Built on first use: importing the kit must not load the network stack (see aiharness/__init__.py)."""
+    class _StripAuthOnRedirect(urllib.request.HTTPRedirectHandler):
+        """A redirect to another host or scheme keeps no header but the harmless ones: credentials come in many
+        names (Authorization, DD-API-KEY, X-…-Token), so allow-list instead of deny-list."""
 
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        new = super().redirect_request(req, fp, code, msg, headers, newurl)
-        old, nxt = urllib.parse.urlparse(req.full_url), urllib.parse.urlparse(newurl)
-        if new is not None and (nxt.netloc != old.netloc or nxt.scheme != old.scheme):
-            for store in (new.headers, new.unredirected_hdrs):
-                for key in [k for k in store if k.lower() not in REDIRECT_SAFE_HEADERS]:
-                    del store[key]
-        return new
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            new = super().redirect_request(req, fp, code, msg, headers, newurl)
+            old, nxt = urllib.parse.urlparse(req.full_url), urllib.parse.urlparse(newurl)
+            if new is not None and (nxt.netloc != old.netloc or nxt.scheme != old.scheme):
+                for store in (new.headers, new.unredirected_hdrs):
+                    for key in [k for k in store if k.lower() not in REDIRECT_SAFE_HEADERS]:
+                        del store[key]
+            return new
+
+    return urllib.request.build_opener(_StripAuthOnRedirect)
 
 
 def http_open(req, timeout: float = 30) -> tuple[bytes, dict]:
     """urlopen with a size cap and credential-stripping redirects."""
-    opener = urllib.request.build_opener(_StripAuthOnRedirect)
-    with opener.open(req, timeout=timeout) as resp:
+    with _opener().open(req, timeout=timeout) as resp:
         data = resp.read(MAX_HTTP_BYTES + 1)
         if len(data) > MAX_HTTP_BYTES:
             raise ValueError(f"response larger than {MAX_HTTP_BYTES} bytes")

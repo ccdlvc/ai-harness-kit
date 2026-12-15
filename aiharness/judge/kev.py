@@ -1,6 +1,7 @@
 """Kev / System One backend: a local (or shared) calibrated decision model over HTTP."""
 from __future__ import annotations
 
+import functools
 import json
 import urllib.error
 import urllib.parse
@@ -15,11 +16,15 @@ GATE_CRITERIA = {
 
 
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
-_DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 class JudgeUnavailable(Exception):
     pass
+
+
+@functools.cache
+def _direct():
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def is_loopback(url: str) -> bool:
@@ -29,7 +34,7 @@ def is_loopback(url: str) -> bool:
 def open_url(req: urllib.request.Request | str, timeout: float):
     """Loopback requests never use an HTTP proxy: a proxy would turn a local judge into an egress."""
     url = req.full_url if isinstance(req, urllib.request.Request) else req
-    return (_DIRECT.open if is_loopback(url) else urllib.request.urlopen)(req, timeout=timeout)
+    return (_direct().open if is_loopback(url) else urllib.request.urlopen)(req, timeout=timeout)
 
 
 def band(p: float, t: dict) -> str:

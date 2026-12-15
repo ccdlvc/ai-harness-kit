@@ -3,6 +3,13 @@
 Releases are git tags (`vX.Y.Z`) that match the plugin version in `plugin/.claude-plugin/plugin.json`.
 Earlier history: `git log`.
 
+## Unreleased
+
+- Faster start-up: the network stack (`urllib.request`, `http.client`) and the monitor load on first use, so
+  hooks and most commands no longer pay for them.
+- Knowledge search asks `npx` for the installed `mcp-local-rag` with `--prefer-offline`: no registry
+  round-trip on every query.
+
 ## 0.6.0 — 2026-12-15
 
 - `brainstorm` skill (`/ai-harness:brainstorm`): walks a change request without a usable business spec

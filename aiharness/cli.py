@@ -12,7 +12,7 @@ from pathlib import Path
 
 from . import (changes, claims, config, context, doctor, egress, evals, experience, feature, feedback, hooks,
                init, inplace, install, mutation, properties, redgreen, testaudit,
-               components, guardrails, intake, mcp_server, monitor, notify, plan, replay, review, skills, stack,
+               components, guardrails, intake, mcp_server, notify, plan, replay, review, skills, stack,
                update, verify)
 from . import judge as judge_mod
 from .judge import calibrate, ledger
@@ -639,6 +639,7 @@ def dispatch(a, repo) -> int:
         _print(mcp_server.call(f"judge_{a.action}", {"action": a.args[0], "intent": " ".join(a.args[1:])}
                                if a.action == "gate" else {"task": a.args[0], "candidates": a.args[1:]}, repo=repo))
     elif a.cmd == "monitor":
+        from . import monitor  # its HTTP server is a fifth of start-up; only this command needs it
         if a.html:
             print(f"written {monitor.snapshot(Path(a.html))}")
         else:

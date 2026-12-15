@@ -62,7 +62,9 @@ def _rag_cli(query: str, dirs: list[Path], top: int, cfg: dict) -> list[dict] | 
     if not shutil.which("npx") or not db.exists():
         return None
     version = cfg.get("knowledge", {}).get("rag_version", "0.23.3")
-    cmd = ["npx", "-y", f"mcp-local-rag@{version}", "--db-path", str(db),
+    # --prefer-offline: the version is pinned and installed by `ahk install rag`, so the registry is not asked
+    # on every query (measured: 0.3-10 s per call, with stalls up to the timeout)
+    cmd = ["npx", "-y", "--prefer-offline", f"mcp-local-rag@{version}", "--db-path", str(db),
            "--cache-dir", str(harness_home() / "cache" / "models"), "query", query.lstrip("-") or "?"]
     for d in dirs:
         cmd += ["--scope", str(d.resolve())]
