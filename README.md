@@ -208,6 +208,7 @@ ahk artifact <ID> <stage>    ahk record [ID] [--stage S] [--confirm]    ahk chec
 ahk question add|resolve|assume [ID] --text … [--owner …] [--affects a,b] [--qid Q1]
 ahk context prepare "<task>" [--stage S] [--task-type T] [--live] | expand <item> | l0
 ahk knowledge search "<q>" [--scope …] | link | harvest [ID] | publish [ID]
+ahk knowledge index                      # local RAG only: (re)index every scope now; searches keep the index current on their own
 ahk knowledge add --source URL --revision R [--title T] < page.md | sync | cross   # company wiki, sibling repos
 ahk memory capture|promote|recall|mark|decay|propose …     # promote: several --name at once
 ahk ledger label <entry> good|bad --evidence … | export [--out F] | index

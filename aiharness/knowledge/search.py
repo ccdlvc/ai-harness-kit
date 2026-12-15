@@ -12,12 +12,13 @@ import math
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 from .. import egress
 from .. import judge as judge_mod
 from ..judge.kev import JudgeUnavailable
-from ..util import harness_home, sha256_text, words
+from ..util import harness_home, in_eval, read_json, sha256_text, words, write_json
 from . import frontmatter, scopes
 
 DROP_STATUS = {"deprecated", "archived"}
@@ -57,15 +58,93 @@ def _builtin(query: str, dirs: list[Path], top: int) -> list[dict]:
     return sorted(scored, key=lambda c: -c["score"])[:top]
 
 
-def _rag_cli(query: str, dirs: list[Path], top: int, cfg: dict) -> list[dict] | None:
-    db = harness_home() / "rag" / "lancedb"
-    if not shutil.which("npx") or not db.exists():
+def _rag_cmd(cfg: dict) -> list[str] | None:
+    """The pinned mcp-local-rag command line, or None without npx."""
+    if not shutil.which("npx"):
         return None
     version = cfg.get("knowledge", {}).get("rag_version", "0.23.3")
     # --prefer-offline: the version is pinned and installed by `ahk install rag`, so the registry is not asked
-    # on every query (measured: 0.3-10 s per call, with stalls up to the timeout)
-    cmd = ["npx", "-y", "--prefer-offline", f"mcp-local-rag@{version}", "--db-path", str(db),
-           "--cache-dir", str(harness_home() / "cache" / "models"), "query", query.lstrip("-") or "?"]
+    # on every call (measured: 0.3-10 s per call, with stalls up to the timeout)
+    return ["npx", "-y", "--prefer-offline", f"mcp-local-rag@{version}", "--db-path",
+            str(harness_home() / "rag" / "lancedb"), "--cache-dir", str(harness_home() / "cache" / "models")]
+
+
+RETRY_AFTER = 600  # seconds before a directory whose sync failed is tried again, unless its files change
+
+
+def _signature(d: Path) -> str:
+    """Digest of every file's path, change time and size below `d`: differs after any add, edit, rename or
+    delete worth a sync."""
+    rows = []
+    for p in d.rglob("*"):
+        try:
+            if p.is_file():
+                st = p.stat()
+                rows.append(f"{p.relative_to(d)}\0{st.st_mtime_ns}\0{st.st_size}")
+        except OSError:
+            continue
+    return sha256_text("\n".join(sorted(rows)))
+
+
+def index_state() -> dict:
+    """Per directory: {"sig", "error", "at"} from its last sync. Unreadable state counts as none."""
+    try:
+        state = read_json(harness_home() / "rag" / "indexed.json", {})
+    except (OSError, ValueError):
+        return {}
+    return {k: v for k, v in state.items() if isinstance(v, dict)} if isinstance(state, dict) else {}
+
+
+def _sync(base: list[str], dirs: list[Path], force: bool, timeout: int) -> list[str]:
+    """Bring the index in line with each directory whose files changed since its last sync (all, with
+    `force`). A failure is recorded with the directory, shown by `ahk doctor`, and retried after RETRY_AFTER
+    or when the files change again. Returns what went wrong."""
+    seen, errors = index_state(), []
+    for d in dict.fromkeys(str(d.resolve()) for d in dirs):
+        sig, last = _signature(Path(d)), seen.get(d, {})
+        if not force and last.get("sig") == sig and (not last.get("error") or time.time() - last.get("at", 0) < RETRY_AFTER):
+            continue
+        error = None
+        try:  # one root per run: a sync prunes only below its own root
+            done = subprocess.run(base + ["sync", "--base-dir", d, d], capture_output=True, text=True, timeout=timeout)
+            if done.returncode:
+                error = (done.stderr or done.stdout).strip()[-400:] or f"exit {done.returncode}"
+        except (subprocess.SubprocessError, OSError) as exc:
+            error = str(exc)
+        if error:
+            errors.append(f"indexing {d} failed: {error}")
+        seen[d] = {"sig": sig, "error": error, "at": time.time()}
+        try:
+            write_json(harness_home() / "rag" / "indexed.json", seen)
+        except OSError as exc:  # the index itself is fine; only the next search syncs again
+            errors.append(f"cannot record the sync of {d}: {exc}")
+    return errors
+
+
+def index(repo: Path, cfg: dict) -> str:
+    """Fill or refresh the RAG index from every scope directory. Searches keep it current on their own; this
+    is for the first index of a large tree, or to see why indexing fails."""
+    base = _rag_cmd(cfg)
+    if base is None or not (harness_home() / "rag" / ".installed").exists():
+        return "local RAG is not installed (ahk install rag): search uses the built-in keyword engine, no index needed"
+    dirs = scopes.dirs_for(list(scopes.SCOPES), repo, cfg)
+    errors = _sync(base, dirs, force=True, timeout=1800)
+    if errors:
+        raise ValueError("; ".join(errors))
+    return f"indexed {len(dirs)} directories: " + ", ".join(str(d.resolve()) for d in dirs)
+
+
+def _rag_cli(query: str, dirs: list[Path], top: int, cfg: dict) -> list[dict] | None:
+    cmd, rag = _rag_cmd(cfg), harness_home() / "rag"
+    if cmd is None or not ((rag / "lancedb").exists() or (rag / ".installed").exists()):
+        return None
+    if not in_eval():  # a replay never changes shared state
+        # A repository root as a docs directory (`knowledge.docs = ["."]`, from the untrusted project config)
+        # is left to an explicit `ahk knowledge index`: every git operation would start a sync of the whole tree.
+        # ponytail: the first index of a large tree may not fit this timeout; `ahk doctor` shows the failure,
+        # `ahk knowledge index` finishes it. No lock: two searches at once may both sync the same directory.
+        _sync(cmd, [d for d in dirs if not (d / ".git").exists()], force=False, timeout=120)
+    cmd = cmd + ["query", query.lstrip("-") or "?"]
     for d in dirs:
         cmd += ["--scope", str(d.resolve())]
     try:

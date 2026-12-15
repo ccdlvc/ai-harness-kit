@@ -5,6 +5,9 @@ Earlier history: `git log`.
 
 ## Unreleased
 
+- The local RAG index is kept current: a search first syncs the scope directories whose files changed
+  since their last sync. Nothing filled the index before, so a search could run against an empty one.
+  `ahk knowledge index` does the same on demand, and `ahk doctor` reports an empty index.
 - Faster start-up: the network stack (`urllib.request`, `http.client`) and the monitor load on first use, so
   hooks and most commands no longer pay for them.
 - Knowledge search asks `npx` for the installed `mcp-local-rag` with `--prefer-offline`: no registry

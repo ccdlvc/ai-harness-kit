@@ -38,6 +38,7 @@ def run(repo: Path) -> dict:
                "ok" if (repo / "graphify-out" / "graph.json").is_file() else "build it with the /graphify skill", "knowledge"),
         _check("local RAG", (harness_home() / "rag" / ".installed").exists() and bool(shutil.which("npx")),
                "ok" if (harness_home() / "rag" / ".installed").exists() else "optional: ahk install rag", "knowledge"),
+        _check("knowledge index", *_index_health(), "knowledge"),
         _check("kev judge", _kev_alive(jcfg.get("kev", {}).get("url", "http://127.0.0.1:8009")),
                "reachable" if _kev_alive(jcfg.get("kev", {}).get("url", "http://127.0.0.1:8009"))
                else "optional: ahk install kev && ahk jev up", "judge"),
@@ -58,6 +59,18 @@ def run(repo: Path) -> dict:
             tier += "+integrations"
     backend = judge_mod.get(cfg).name if cfg else "none"
     return {"checks": checks, "tier": tier, "judge_backend": backend}
+
+
+def _index_health() -> tuple[bool, str]:
+    from .knowledge import search
+    rag = harness_home() / "rag"
+    failed = [f"{d}: {v['error']}" for d, v in search.index_state().items() if v.get("error")]
+    if failed:
+        return False, "last sync failed (ahk knowledge index to retry) — " + "; ".join(failed)[:300]
+    if (rag / "lancedb" / "chunks.lance").exists():
+        return True, "ok"
+    return False, ("empty, search finds nothing: run ahk knowledge index" if (rag / ".installed").exists()
+                   else "optional: ahk install rag")
 
 
 def _kit_detail() -> str:

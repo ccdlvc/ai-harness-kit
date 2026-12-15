@@ -166,6 +166,123 @@ class DoctorInstallTest(TempRepoCase):
         self.assertIn("tier", report)
         self.assertTrue(any(c["name"] == "git" and c["ok"] for c in report["checks"]))
 
+    def test_doctor_says_when_the_rag_index_is_empty(self):
+        check = lambda: next(c for c in doctor.run(self.repo)["checks"] if c["name"] == "knowledge index")
+        (self.home / "rag").mkdir()
+        (self.home / "rag" / ".installed").write_text("")
+        self.assertFalse(check()["ok"])
+        self.assertIn("ahk knowledge index", check()["detail"])
+        (self.home / "rag" / "lancedb" / "chunks.lance").mkdir(parents=True)
+        self.assertTrue(check()["ok"])
+
+    def test_knowledge_index_syncs_every_scope_directory_that_exists(self):
+        from unittest import mock
+        from aiharness.knowledge import search
+        cfg = config.load(self.repo)
+        with mock.patch.object(search.shutil, "which", return_value=None):
+            self.assertIn("ahk install rag", search.index(self.repo, cfg))   # not installed: says so, runs nothing
+        self.write("docs/a.md", "# A\n")
+        (self.home / "rag" / "engineering").mkdir(parents=True)
+        (self.home / "rag" / ".installed").write_text("")
+        done = mock.Mock(returncode=0, stdout="", stderr="")
+        with mock.patch.object(search.shutil, "which", return_value="/usr/bin/npx"), \
+                mock.patch.object(search.subprocess, "run", return_value=done) as run:
+            report = search.index(self.repo, cfg)
+        synced = [c.args[0] for c in run.call_args_list]
+        docs, eng = str((self.repo / "docs").resolve()), str((self.home / "rag" / "engineering").resolve())
+        self.assertEqual(sorted(c[-1] for c in synced), sorted([docs, eng]))
+        for cmd in synced:    # each directory is its own root: a sync never prunes another repository's entries
+            self.assertEqual(cmd[cmd.index("sync"):], ["sync", "--base-dir", cmd[-1], cmd[-1]])
+        self.assertIn("2 directories", report)
+        with mock.patch.object(search.shutil, "which", return_value="/usr/bin/npx"), \
+                mock.patch.object(search.subprocess, "run", return_value=mock.Mock(returncode=1, stdout="", stderr="boom")):
+            with self.assertRaises(ValueError):
+                search.index(self.repo, cfg)
+
+    def _rag(self, fail=False):
+        """Patch npx: records 'sync <dir>' / 'query' calls; a sync times out when `fail`."""
+        from unittest import mock
+        from aiharness.knowledge import search
+        calls = []
+
+        def fake(cmd, **kw):
+            if "sync" in cmd:
+                calls.append("sync " + cmd[-1].rsplit("/", 1)[-1])
+                if fail:
+                    raise search.subprocess.TimeoutExpired(cmd, 1)
+            else:
+                calls.append("query")
+            return mock.Mock(returncode=0, stdout="[]", stderr="")
+        self.enterContext(mock.patch.object(search.shutil, "which", return_value="/usr/bin/npx"))
+        self.enterContext(mock.patch.object(search.subprocess, "run", side_effect=fake))
+        return search, calls
+
+    def test_a_search_syncs_only_directories_whose_files_changed(self):
+        import os
+        from unittest import mock
+        search, calls = self._rag()
+        cfg = config.load(self.repo)
+        doc = self.write("docs/a.md", "# A\n")
+        self.write("notes/n.md", "# N\n")
+        (self.home / "rag" / ".installed").parent.mkdir(parents=True)
+        (self.home / "rag" / ".installed").write_text("")           # installed, never indexed: the search starts it
+        dirs = [self.repo / "docs", self.repo / "notes"]
+
+        def searched():
+            del calls[:]
+            search._rag_cli("a", dirs, 3, cfg)
+            return list(calls)
+        self.assertEqual(searched(), ["sync docs", "sync notes", "query"])
+        self.assertEqual(searched(), ["query"])                      # nothing changed
+        stamp = doc.stat()
+        doc.write_text("# B\n")                                      # same size, change time put back (cp -p)…
+        os.utime(doc, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        self.assertEqual(searched(), ["query"])                      # …is the one edit that goes unseen
+        doc.write_text("# A longer\n")
+        os.utime(doc, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        self.assertEqual(searched(), ["sync docs", "query"])         # only the directory that changed
+        doc.rename(doc.with_name("renamed.md"))
+        self.assertEqual(searched(), ["sync docs", "query"])
+        (self.repo / "docs" / "renamed.md").unlink()
+        self.assertEqual(searched(), ["sync docs", "query"])
+        self.write("docs/b.md", "# B\n")
+        with mock.patch.dict(os.environ, {"AHK_EVAL": "1"}):         # a replay never touches the shared index
+            self.assertEqual(searched(), ["query"])
+        del calls[:]
+        search._rag_cli("a", [self.repo], 3, cfg)                    # a repository root is never synced unasked
+        self.assertEqual(calls, ["query"])
+
+    def test_a_failed_sync_does_not_stop_the_search_is_reported_and_backs_off(self):
+        from unittest import mock
+        search, calls = self._rag(fail=True)
+        cfg = config.load(self.repo)
+        doc = self.write("docs/a.md", "# A\n")
+        (self.home / "rag" / "lancedb").mkdir(parents=True)
+        dirs = [self.repo / "docs"]
+        self.assertEqual(search._rag_cli("a", dirs, 3, cfg), [])
+        search._rag_cli("a", dirs, 3, cfg)                           # no retry right away
+        self.assertEqual(calls, ["sync docs", "query", "query"])
+        check = next(c for c in doctor.run(self.repo)["checks"] if c["name"] == "knowledge index")
+        self.assertFalse(check["ok"])
+        self.assertIn("last sync failed", check["detail"])
+        del calls[:]                                                 # doctor ran its own commands
+        with mock.patch.object(search.time, "time", return_value=search.time.time() + search.RETRY_AFTER + 1):
+            search._rag_cli("a", dirs, 3, cfg)                       # later: tried again
+        doc.write_text("# A changed, longer\n")
+        search._rag_cli("a", dirs, 3, cfg)                           # the files changed: tried again
+        self.assertEqual(calls, ["sync docs", "query", "sync docs", "query"])
+
+    def test_broken_index_state_is_treated_as_none(self):
+        search, calls = self._rag()
+        cfg = config.load(self.repo)
+        self.write("docs/a.md", "# A\n")
+        (self.home / "rag" / "lancedb").mkdir(parents=True)
+        for junk in ("{trunc", "[1]", '{"x": 3}'):
+            (self.home / "rag" / "indexed.json").write_text(junk)
+            del calls[:]
+            self.assertEqual(search._rag_cli("a", [self.repo / "docs"], 3, cfg), [])
+            self.assertEqual(calls, ["sync docs", "query"])
+
     def test_install_dry_run_lists_steps(self):
         for comp in ("rag", "kev", "graph"):
             steps = install.install(comp, dry_run=True)

@@ -23,7 +23,7 @@ from .util import harness_home, in_eval, load_toml, repo_root, safe_id
 # Commands that change state shared beyond the repository; refused inside an eval replay (AHK_EVAL), where
 # the agent's runs are synthetic. None = every action of that command.
 EVAL_BLOCKED = {"memory": ("promote", "mark", "decay", "propose"), "knowledge": ("add", "sync", "publish", "harvest",
-                "link"), "feedback": ("decide",), "ledger": ("label", "index"), "org": None, "install": None,
+                "link", "index"), "feedback": ("decide",), "ledger": ("label", "index"), "org": None, "install": None,
                 "update": None, "notify": None, "skills": ("add", "adopt", "update", "retire")}
 
 KNOWN_ERRORS = (feature.FeatureError, intake.IntakeError, config.ConfigError, experience.ExperienceError,
@@ -223,6 +223,8 @@ def cmd_knowledge(a, repo):
         print(f"written {path}" if path else "unchanged: the stored revision is the same or newer")
     elif a.action == "sync":
         print(wiki.sync(repo, cfg))
+    elif a.action == "index":
+        print(ksearch.index(repo, cfg))
     elif a.action == "cross":
         print(cross.gather(repo, cfg))
     elif a.action == "link":
@@ -363,7 +365,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("text", nargs="?", default=""); s.add_argument("--stage"); s.add_argument("--task-type")
     s.add_argument("--budget", type=int); s.add_argument("--live", action="store_true")
     s = sub.add_parser("knowledge")
-    s.add_argument("action", choices=["search", "link", "harvest", "publish", "add", "sync", "cross"])
+    s.add_argument("action", choices=["search", "link", "harvest", "publish", "add", "sync", "cross", "index"])
     s.add_argument("arg", nargs="?"); s.add_argument("--scope", action="append")
     s.add_argument("--source"); s.add_argument("--revision"); s.add_argument("--title"); s.add_argument("--classification")
     s = sub.add_parser("memory"); s.add_argument("action", choices=["capture", "promote", "recall", "mark", "decay", "propose"])
