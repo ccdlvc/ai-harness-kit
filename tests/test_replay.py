@@ -321,7 +321,8 @@ class StatsTest(unittest.TestCase):
         for value in ['plain', 'quote " and \\ backslash', "tab\tnew\nline", "del \x7f", "emoji \U0001F600",
                       "nul \x00", "line sep \u2028"]:
             self.assertEqual(tomllib.loads(f"v = {toml_value(value)}")["v"], value)
-        self.assertEqual(tomllib.loads(f"v = {toml_value('lone \ud800')}")["v"], "lone \ufffd")
+        lone = toml_value("lone \ud800")  # outside the f-string: Python 3.11 rejects a backslash inside one
+        self.assertEqual(tomllib.loads(f"v = {lone}")["v"], "lone \ufffd")
 
     def test_sign_test(self):
         self.assertEqual(evals.sign_test(5, 0), 0.0625)
