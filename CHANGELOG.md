@@ -5,6 +5,8 @@ Earlier history: `git log`.
 
 ## Unreleased
 
+## 0.7.0 — 2026-12-15
+
 - The local RAG index is kept current: a search first syncs the scope directories whose files changed
   since their last sync. Nothing filled the index before, so a search could run against an empty one.
   `ahk knowledge index` does the same on demand, and `ahk doctor` reports an empty index.
@@ -12,6 +14,8 @@ Earlier history: `git log`.
   hooks and most commands no longer pay for them.
 - Knowledge search asks `npx` for the installed `mcp-local-rag` with `--prefer-offline`: no registry
   round-trip on every query.
+- The kev liveness probe asks `GET /v1/models` instead of `GET /v1/systemone`, so the kev log no longer
+  fills with `405 Method Not Allowed`; `ahk doctor` probes once for its check instead of twice.
 
 ## 0.6.0 — 2026-12-15
 

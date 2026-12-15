@@ -24,10 +24,10 @@ class Judge(Protocol):
 
 def _kev_alive(url: str) -> bool:
     try:
-        kev.open_url(f"{url.rstrip('/')}/v1/systemone", timeout=1)
+        kev.open_url(f"{url.rstrip('/')}/v1/models", timeout=1)
         return True
     except urllib.error.HTTPError:
-        return True  # 405 Method Not Allowed on GET means the server is up
+        return True  # any HTTP answer (401 behind an API key, 404 on an older kev) means the server is up
     except Exception:
         return False
 

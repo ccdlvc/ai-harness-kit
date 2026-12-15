@@ -25,6 +25,7 @@ def run(repo: Path) -> dict:
     jcfg = cfg.get("judge", {})
     intake = cfg.get("intake", {})
     publish = cfg.get("knowledge", {}).get("publish", {})
+    kev_ok = _kev_alive(jcfg.get("kev", {}).get("url", "http://127.0.0.1:8009"))
     checks = [
         _check("git", bool(shutil.which("git")), shutil.which("git") or "missing", "core"),
         _check("python ≥ 3.11", sys.version_info >= (3, 11), sys.version.split()[0], "core"),
@@ -39,9 +40,7 @@ def run(repo: Path) -> dict:
         _check("local RAG", (harness_home() / "rag" / ".installed").exists() and bool(shutil.which("npx")),
                "ok" if (harness_home() / "rag" / ".installed").exists() else "optional: ahk install rag", "knowledge"),
         _check("knowledge index", *_index_health(), "knowledge"),
-        _check("kev judge", _kev_alive(jcfg.get("kev", {}).get("url", "http://127.0.0.1:8009")),
-               "reachable" if _kev_alive(jcfg.get("kev", {}).get("url", "http://127.0.0.1:8009"))
-               else "optional: ahk install kev && ahk jev up", "judge"),
+        _check("kev judge", kev_ok, "reachable" if kev_ok else "optional: ahk install kev && ahk jev up", "judge"),
         _check("llm judge key", bool(os.environ.get(jcfg.get("llm", {}).get("api_key_env", "ANTHROPIC_API_KEY"))),
                "set" if os.environ.get(jcfg.get("llm", {}).get("api_key_env", "ANTHROPIC_API_KEY")) else "optional", "judge"),
         _check("tracker token", bool(os.environ.get(intake.get("jira_token_env", ""))), "optional", "integrations"),
