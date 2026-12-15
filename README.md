@@ -130,6 +130,11 @@ ahk status          # stage table, open questions, next action
 
 In Claude Code: `/feature PROJ-123 <links>` runs the whole flow with the `sdd-harness` skill.
 
+No spec, or one too vague to build from: `/ai-harness:brainstorm [ID] <the change>` walks the change request
+through with you, one question at a time and grounded in the code. Nothing is implemented until you confirm
+the change; then it is recorded as the feature's biz-spec, epic and story (rules you decided are marked as
+yours, rules that belong to product become open questions) and the same flow continues from the impact stage.
+
 New project, no code yet:
 
 ```bash

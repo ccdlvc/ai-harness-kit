@@ -40,6 +40,9 @@ requirements. Gaps become questions for the owner:
 `ahk question add <ID> --text "..." --owner product --affects impact`.
 Record each: `ahk record <ID> --stage story`.
 
+No spec at all, or one too vague to build from (no usable acceptance criteria) → the **brainstorm** skill:
+walk the change through with the developer, then record the confirmed result as these same stages.
+
 ## 2. Design stages (impact → hld → technical-solution → contract) — role: architect
 
 For each stage:

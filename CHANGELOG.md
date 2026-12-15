@@ -3,6 +3,11 @@
 Releases are git tags (`vX.Y.Z`) that match the plugin version in `plugin/.claude-plugin/plugin.json`.
 Earlier history: `git log`.
 
+## 0.6.0 — 2026-12-15
+
+- `brainstorm` skill (`/ai-harness:brainstorm`): walks a change request without a usable business spec
+  through with the developer, then records the confirmed change as the feature's intake stages.
+
 ## 0.5.0 — 2026-12-14
 
 - `ahk eval ab`: replays every golden case with the kit and without it (no plugin, no rendered files, a plain
