@@ -90,10 +90,22 @@ def added_lines(repo: Path, since: str, path: str) -> set[int]:
 def suites(cfg: dict) -> list[dict]:
     """The verify suites the proofs run: [tests] suites, else the first verify suite."""
     from .verify import expand
-    every = [s for s in expand(cfg) if s.get("command")]
+    declared = expand(cfg)
+    every = [s for s in declared if s.get("command")]
     wanted = [str(s) for s in (cfg.get("tests") or {}).get("suites", [])]
     if wanted:
-        return [s for s in every if s["name"] in wanted or s["name"].split(":")[0] in wanted]
+        named = [s for s in declared if s["name"] in wanted or s["name"].split(":")[0] in wanted]
+        known = {s["name"] for s in named} | {s["name"].split(":")[0] for s in named}
+        for name in wanted:  # a proof over fewer suites than [tests] names would prove less than it says
+            if name not in known:
+                names = ", ".join(dict.fromkeys(s["name"].split(":")[0] for s in declared))
+                raise ValueError(f"[tests] suites takes the suite names of [verify] suites ({names}); "
+                                 f"{name} is not one of them")
+        for suite in named:
+            if not suite.get("command"):
+                raise ValueError(f"suite {suite['name']} in [tests] suites cannot run: "
+                                 f"{suite.get('problem') or 'no command configured'}")
+        return named
     testing = [s for s in every if re.search(r"unit|test", s["name"].split(":")[0], re.I)]
     return (testing or every)[:1]  # a suite that runs tests, not lint or a type check
 
@@ -103,14 +115,14 @@ def run_suites(repo: Path, cfg: dict, chosen: list[dict], logdir: Path,
     """Run the suites in the working tree: ("pass" | "fail" | "blocked", seconds, the deciding output's tail).
     The first failure decides."""
     import os
-    from .verify import _classify, _execute
+    from .verify import _classify, _execute, log_path
     vcfg = cfg.get("verify", {})
     logdir.mkdir(parents=True, exist_ok=True)
     started, outcome, last = time.monotonic(), "pass", ""
     for suite in chosen:
         limit = int(timeout or vcfg.get("timeout_seconds", 3600))
         tail, rc = _execute(suite["command"], repo, {**os.environ, **suite["env"]}, limit,
-                            logdir / f"{suite['name'].replace(':', '_')}.log")
+                            log_path(logdir, suite["name"]))
         verdict, last = _classify(rc, tail, vcfg), tail
         if verdict != "pass":
             outcome = verdict

@@ -18,24 +18,74 @@ from .knowledge.redact import redact, sensitive_fields
 from .util import git, git_out, now_iso, read_json, worktree_digest, write_json
 
 MATRIX_SUITE = re.compile(r"^([\w-]+):\$\{matrix\.(\w+)\}$")
+LOG_UNSAFE = re.compile(r"[^\w.-]")
+
+
+def log_path(directory: Path, suite: str) -> Path:
+    """The log file of a suite in this run: its name without the characters a file name should not hold, and
+    never a file another suite of the run already has ("a:b" and "a_b" would otherwise share one)."""
+    stem = LOG_UNSAFE.sub("_", suite)
+    path = directory / f"{stem}.log"
+    while path.exists():
+        stem += "_"
+        path = directory / f"{stem}.log"
+    return path
+
+
+class UnknownSuite(ValueError):
+    """`--suite` named something [verify] suites does not declare: nothing runs, nothing is recorded."""
+
+
+def _matrix_problem(var: str, values: object) -> str | None:
+    """Why this matrix variable cannot be expanded, or None: a non-empty list of unique, non-empty strings."""
+    if values is None or values == []:
+        return f"matrix.{var} is not configured or empty; set [matrix] {var} = [...] in .harness/harness.toml"
+    if not isinstance(values, list) or not all(isinstance(v, str) and v for v in values):
+        return f"matrix.{var} must be a list of strings, each one non-empty; got {values!r}"
+    repeated = next((v for v in values if values.count(v) > 1), None)
+    return f"matrix.{var} has a duplicate value: {repeated}" if repeated else None
 
 
 def expand(cfg: dict) -> list[dict]:
+    """Every declared suite as the entries to run. A matrix suite that cannot be expanded stays in the list
+    under its declared name, without a command and with the `problem`: a declared suite never goes missing."""
     vcfg = cfg.get("verify", {})
     commands = vcfg.get("commands", {})
     matrix = cfg.get("matrix", {})
+    declared = list(dict.fromkeys(vcfg.get("suites", [])))  # the same entry twice is one suite
+    seen = {suite for suite in declared if not MATRIX_SUITE.match(suite)}
     out = []
-    for suite in vcfg.get("suites", []):
+    for suite in declared:
         match = MATRIX_SUITE.match(suite)
-        if match:
-            name, var = match.groups()
-            for value in matrix.get(var, []):
-                cmd = commands.get(name)
-                out.append({"name": f"{name}:{value}", "command": cmd.replace("${" + var + "}", value) if cmd else None,
-                            "env": {f"AHK_MATRIX_{var.upper()}": value}})
-        else:
+        if not match:
             out.append({"name": suite, "command": commands.get(suite), "env": {}})
+            continue
+        name, var = match.groups()
+        values = matrix.get(var)
+        problem = _matrix_problem(var, values)
+        if not problem:
+            clash = next((f"{name}:{value}" for value in values if f"{name}:{value}" in seen), None)
+            problem = f"{clash} is declared more than once in [verify] suites" if clash else None
+        if problem:
+            out.append({"name": suite, "command": None, "env": {}, "problem": problem})
+            continue
+        cmd = commands.get(name)
+        for value in values:
+            seen.add(f"{name}:{value}")
+            out.append({"name": f"{name}:{value}", "command": cmd.replace("${" + var + "}", value) if cmd else None,
+                        "env": {f"AHK_MATRIX_{var.upper()}": value}})
     return out
+
+
+def _selected(suites: list[dict], only: list[str] | None) -> list[dict]:
+    """The suites `--suite` picks: a declared name (every instance of it), one instance, or all of them."""
+    if not only:
+        return suites
+    declared = list(dict.fromkeys(s["name"].split(":")[0] for s in suites)) + ["guardrails"]
+    unknown = [name for name in only if name not in declared and name not in {s["name"] for s in suites}]
+    if unknown:
+        raise UnknownSuite(f"unknown suite: {', '.join(unknown)} (declared: {', '.join(declared)})")
+    return [s for s in suites if s["name"].split(":")[0] in only or s["name"] in only]
 
 
 def _classify(rc: int, output: str, vcfg: dict) -> str:
@@ -155,6 +205,7 @@ def run(repo: Path, fid: str | None = None, only: list[str] | None = None, timeo
         raise inplace.SwapError("an `ahk tests` run is changing files in this repository; verify after it ends")
     cfg = config.load(repo)
     vcfg = cfg.get("verify", {})
+    chosen = _selected(expand(cfg), only)  # an unknown --suite stops here, before a run directory exists
     base = (feature.feature_dir(repo, fid) if fid else repo / ".harness") / "verify"
     previous = runs(base)
     rundir = _run_dir(base)
@@ -162,12 +213,10 @@ def run(repo: Path, fid: str | None = None, only: list[str] | None = None, timeo
     main = threading.current_thread() is threading.main_thread()
     previous_handler = signal.signal(signal.SIGTERM, _on_sigterm) if main else None
     try:
-        for suite in expand(cfg):
-            if only and suite["name"].split(":")[0] not in only and suite["name"] not in only:
-                continue
-            log = rundir / f"{suite['name'].replace(':', '_')}.log"
+        for suite in chosen:
+            log = log_path(rundir, suite["name"])
             if not suite["command"]:
-                log.write_text(f"no command configured for suite {suite['name']}\n")
+                log.write_text(f"{suite.get('problem') or 'no command configured for suite ' + suite['name']}\n")
                 results.append({"name": suite["name"], "outcome": "blocked", "rc": None, "log": log.name, "seconds": 0})
                 continue
             if on_start:
