@@ -7,3 +7,20 @@ local-examples/
 __pycache__/
 *.pyc
 .DS_Store
+
+# ai-harness-kit local state
+.harness/ledger.jsonl
+.harness/events.jsonl
+.harness/context/
+.harness/verify/
+.harness/active
+.harness/_proposal/
+.harness/notify.offset
+.harness/evals/last.json
+.harness/evals/ab.json
+.harness/evals/runs/
+.harness/tmp/
+*.ahk-orig-*
+.harness/hooks.log*
+.harness/proposals/
+.harness/spec/

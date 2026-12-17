@@ -280,8 +280,12 @@ def cmd_feedback(a, repo):
 
 def cmd_verify(a, repo):
     fid = a.id or feature.active(repo)
-    res = verify.run(repo, fid, only=a.suite,
-                     on_start=lambda s: print(f"▶ {s['name']}: {s['command']}  (log: {s['log']})", flush=True))
+    try:
+        res = verify.run(repo, fid, only=a.suite,
+                         on_start=lambda s: print(f"▶ {s['name']}: {s['command']}  (log: {s['log']})", flush=True))
+    except verify.UnknownSuite as exc:  # nothing ran: no conclusion about the code, like a blocked run
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     for s in res["suites"]:
         print(f"{s['outcome']:<8} {s['name']:<24} {s['seconds']}s  {res['dir']}/{s['log']}")
     print(f"outcome: {res['outcome']}" + ("  (interrupted: the suite tree was stopped)" if res.get("interrupted") else ""))

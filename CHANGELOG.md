@@ -5,6 +5,14 @@ Earlier history: `git log`.
 
 ## Unreleased
 
+- `ahk verify` no longer passes when a declared suite was skipped. A matrix suite (`component:${matrix.tenant}`)
+  whose variable is missing, empty, not a list of non-empty strings, or holds a duplicate now shows as one
+  `blocked` row whose log names the variable to fix; before, the suite disappeared and the run could pass.
+  The same holds when its instance clashes with another declared suite.
+- `ahk verify --suite <name>` refuses a name that is not declared (exit 2, nothing recorded) instead of
+  ignoring it.
+- `ahk tests` stops when a suite named in `[tests] suites` cannot run, instead of proving over the others.
+
 ## 0.7.0 — 2026-12-15
 
 - The local RAG index is kept current: a search first syncs the scope directories whose files changed

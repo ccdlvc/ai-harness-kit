@@ -1,0 +1,44 @@
+# Proposed by `ahk init` — review, edit, then: ahk init --accept
+version = 1
+profile = "generic"   # stdlib + unittest: the python profile assumes pytest and ruff, which this repo does not use
+mode = "indie"
+org = "none"
+
+[verify]
+suites = ["unit", "config"]   # the two local steps of .github/workflows/ci.yml
+
+[verify.commands]
+unit = "PYTHONPATH=.:tests python3.12 -m unittest discover -s tests"
+config = "python3.12 -c \"import json, pathlib, tomllib; [tomllib.loads(p.read_text()) for p in pathlib.Path('.').rglob('*.toml')]; [json.loads(p.read_text()) for p in pathlib.Path('.').rglob('*.json')]\""
+
+[test_kinds.unit]
+suite = "unit"
+tool = "unittest"
+guidance = "One behaviour per test, named after the rule and the AC id. Drive the real CLI through tests/helpers.py on a temporary repo; fake only the network (tests/fakeserver.py, tests/shims)."
+
+[layers.code]
+paths = ["aiharness/**", "bin/**", "install.sh"]
+agent = "code-engineer"
+description = "The ahk CLI, the stage engine, the installer and the launcher"
+expertise = "Python >= 3.11, standard library only. Modules stay small and import lazily (startup time is tested). Results the gates read are signed (evidence.py); state is written with util.write_json."
+invariants = ["No runtime dependency outside the standard library and Git.",
+              "CLI exit codes and the on-disk feature, evidence and result schemas stay readable by the previous release."]
+
+[layers.kit]
+paths = ["core/**", "profiles/**"]
+agent = "kit-engineer"
+description = "Kit defaults, stage definitions, modes, templates and stack profiles"
+invariants = ["core/stages.toml and the CLI decide the workflow; skills and agents do not restate it."]
+
+[layers.plugin]
+paths = ["plugin/**"]
+agent = "plugin-engineer"
+description = "Claude Code plugin: skills, commands, agents, hooks"
+invariants = ["A change under plugin/ comes with a new version in plugin/.claude-plugin/plugin.json and a CHANGELOG.md line."]
+
+[layers.test]
+paths = ["tests/**", "examples/**"]
+agent = "test-engineer"
+description = "unittest suites, the fake server and shims, the golden fixture and the example org pack"
+invariants = ["The golden flow over examples/sample-service keeps passing.",
+              "Never delete or skip a test to make the suite green."]
