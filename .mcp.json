@@ -1,0 +1,22 @@
+{
+  "mcpServers": {
+    "ahk": {
+      "command": "/Users/cuongle/.local/bin/ahk",
+      "args": [
+        "mcp"
+      ]
+    },
+    "local-rag": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "mcp-local-rag@0.23.3"
+      ],
+      "env": {
+        "BASE_DIRS": "[\"/Users/cuongle/.ai-harness/rag/company\", \"/Users/cuongle/.ai-harness/rag/cross\", \"/Users/cuongle/.ai-harness/rag/engineering\", \"/Users/cuongle/.ai-harness/rag/experience\", \"/Users/cuongle/.ai-harness/rag/project\"]",
+        "DB_PATH": "/Users/cuongle/.ai-harness/rag/lancedb",
+        "CACHE_DIR": "/Users/cuongle/.ai-harness/cache/models"
+      }
+    }
+  }
+}
