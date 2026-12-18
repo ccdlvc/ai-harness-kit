@@ -125,7 +125,6 @@ def _all_active_reviewers_approve(ctx: dict) -> tuple[bool, str]:
 
 def _verification_passed(ctx: dict) -> tuple[bool, str]:
     import json
-    from .util import worktree_digest
     from .verify import runs
     found = runs(Path(ctx["feature_dir"]) / "verify")
     if not found:
@@ -137,8 +136,14 @@ def _verification_passed(ctx: dict) -> tuple[bool, str]:
                        "written by hand); run: ahk verify <id>")
     if result.get("partial"):
         return False, "latest verification ran only some suites; run the full gate: ahk verify <id>"
-    if result.get("worktree") != worktree_digest(Path(ctx["repo"])):
-        return False, "code changed since the latest verification; run it again"
+    from .verify import outdated
+    why = outdated(result, Path(ctx["repo"]))
+    if why:
+        return False, {
+            "unfingerprinted": "latest verification was recorded before verify inputs were fingerprinted; "
+                               "run: ahk verify <id>",
+            "config": "verify configuration changed since the latest verification; run it again",
+            "code": "code changed since the latest verification; run it again"}[why]
     return result.get("outcome") == "pass", f"latest verification: {result.get('outcome')}"
 
 

@@ -278,6 +278,9 @@ def cmd_feedback(a, repo):
     return 0
 
 
+CHANGED_SHOWN = 5  # files named when the code changed during a verification run
+
+
 def cmd_verify(a, repo):
     fid = a.id or feature.active(repo)
     try:
@@ -289,6 +292,11 @@ def cmd_verify(a, repo):
     for s in res["suites"]:
         print(f"{s['outcome']:<8} {s['name']:<24} {s['seconds']}s  {res['dir']}/{s['log']}")
     print(f"outcome: {res['outcome']}" + ("  (interrupted: the suite tree was stopped)" if res.get("interrupted") else ""))
+    if res.get("inputs_changed"):  # the result is about code that changed under the suites
+        shown = res["changed"][:CHANGED_SHOWN]
+        more = f" and {len(res['changed']) - len(shown)} more" if len(res["changed"]) > len(shown) else ""
+        print(f"changed during the run: {', '.join(shown)}{more}; run it again, or ignore generated files "
+              "in .gitignore")
     return 130 if res.get("interrupted") else {"pass": 0, "fail": 1, "blocked": 2}[res["outcome"]]
 
 

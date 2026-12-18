@@ -5,6 +5,13 @@ Earlier history: `git log`.
 
 ## Unreleased
 
+- A verification result counts only for the inputs it ran on. `ahk verify` fingerprints the code before and
+  after the suites: when it changed in between, a passing run becomes `blocked` and the files that changed
+  are named (a suite writing a file that is not ignored counts; add it to `.gitignore`).
+- The result also stores a digest of the effective `[verify]` and `[matrix]` configuration, whichever layer
+  it comes from (kit, profile, org pack, project, user). The verification gate refuses a result whose
+  digest differs from the current configuration, and one recorded before this release: run `ahk verify` again.
+
 - `ahk verify` no longer passes when a declared suite was skipped. A matrix suite (`component:${matrix.tenant}`)
   whose variable is missing, empty, not a list of non-empty strings, or holds a duplicate now shows as one
   `blocked` row whose log names the variable to fix; before, the suite disappeared and the run could pass.

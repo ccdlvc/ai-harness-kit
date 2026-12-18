@@ -36,7 +36,9 @@ Gates must not rest on what an agent says. Today several do:
 - `write(repo, fid, kind, data)` stores `.harness/features/<id>/evidence/<kind>/<stamp>.json` with `kind`,
   `at`, `head`, `worktree` (digest) and an HMAC-SHA256 `mac` over the rest. `latest(repo, fid, kind)`
   returns the newest record with a valid signature and says whether it is fresh (same working tree).
-- `ahk verify` signs `result.json`; `verification_passed` rejects unsigned or edited results.
+- `ahk verify` signs `result.json`; `verification_passed` rejects unsigned or edited results, a result
+  whose code changed while the suites ran (`inputs_changed`: a pass becomes blocked), and one whose
+  `[verify]` / `[matrix]` configuration digest (`config`) is missing or differs from the current one.
 - `worktree_digest` also covers the content of untracked, not ignored files.
 - `[protected]` adds `.harness/features/*/evidence/**` and `.harness/features/*/verify/**`: agents cannot
   write there with their edit tools; the CLI can.
