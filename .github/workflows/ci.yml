@@ -25,6 +25,22 @@ jobs:
               json.loads(p.read_text())
           print("ok")
           PY
+      - name: Smoke test the installer, the launcher and the minimal flow
+        run: sh tests/smoke.sh
+  macos:
+    # The platform most of the team develops on: /var is a symlink, sh is not dash, readlink is BSD.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Configure git
+        run: git config --global user.email ci@example.com && git config --global user.name ci
+      - name: Unit, integration and golden replay tests
+        run: PYTHONPATH=.:tests python -m unittest discover -s tests -v
+      - name: Smoke test the installer, the launcher and the minimal flow
+        run: sh tests/smoke.sh
   plugin-version:
     # A plugin change must come with a new plugin version, or `claude plugin update` cannot deliver it.
     runs-on: ubuntu-latest
