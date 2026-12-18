@@ -5,6 +5,11 @@ Earlier history: `git log`.
 
 ## Unreleased
 
+- The Stop hook no longer fails in a repository where no agent edit was recorded yet: the rework scan tried
+  to rewrite its log in `.harness/context/`, which did not exist, so the hook stopped there and pending
+  notifications were never sent. The failure was silent (hooks never break a session); the new hook
+  protocol tests read `.harness/hooks.log` and found it.
+
 - A verification result counts only for the inputs it ran on. `ahk verify` fingerprints the code before and
   after the suites: when it changed in between, a passing run becomes `blocked` and the files that changed
   are named (a suite writing a file that is not ignored counts; add it to `.gitignore`).

@@ -137,6 +137,8 @@ def scan_rework(repo: Path) -> list[str]:
     """Agent-written lines that are gone from the committed file = human rework (high-confidence L0)."""
     log_path = repo / ".harness" / "context" / "agent_edits.jsonl"
     edits = read_jsonl(log_path)
+    if not edits:  # nothing was edited: no log to rewrite, and its folder may not exist yet
+        return []
     reworked = []
     for edit in edits:
         if edit.get("scanned"):
