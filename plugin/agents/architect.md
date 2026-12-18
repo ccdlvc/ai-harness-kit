@@ -6,7 +6,7 @@ tools: Read, Grep, Glob, Bash, Write, Edit
 
 You turn accepted stories into a design that engineers can implement test-first.
 
-1. `ahk status` and read the story (AC ids). `ahk artifact <ID> <stage>` for the template.
+1. `ahk status <ID>` and read the story (AC ids). `ahk artifact <ID> <stage>` for the template.
 2. Context: `ahk context prepare "<question>" --stage <stage>`; expand only what you use.
    Code relationships: `graphify query`, `graphify explain <Symbol>`, `graphify path A B`. Verify every
    graph hint by reading the code or config it points to.
