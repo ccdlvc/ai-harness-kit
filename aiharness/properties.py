@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 
 from . import changes, config, evidence
-from .util import read_json, worktree_digest
+from .util import read_json
 
 IDS = re.compile(r"\b(?:PROP|INV)-\d+\b")
 FORMAL_SPECS = ("**/*.tla", "**/*.cfg", "**/*.dfy", "**/*.smt2", "**/*.als", "**/*.lean", "**/*.v", "**/*.thy",
@@ -37,12 +37,18 @@ def definitions(repo: Path, fid: str) -> dict[str, str]:
 
 def _formal_passed(repo: Path, fid: str) -> tuple[bool, str]:
     """A verify suite named `formal` passed in the latest signed verification run of the current code."""
-    from .verify import latest_signed
+    from .verify import latest_signed, outdated
     result = latest_signed(repo, fid)
     if result is None:
         return False, f"no signed verification run: ahk verify {fid} (with a verify suite named formal)"
-    if result.get("worktree") != worktree_digest(repo):
-        return False, "the code changed since the latest verification; run: ahk verify"
+    why = outdated(result, repo)
+    if why:
+        return False, {
+            "unfingerprinted": "the latest verification was recorded before verify inputs were fingerprinted",
+            "config": "the verify configuration changed since the latest verification",
+            "code": "the code changed since the latest verification"}[why] + "; run: ahk verify"
+    if result.get("inputs_changed"):  # the formal suite's own row may say pass, on code that moved under it
+        return False, "the code changed during the latest verification; run: ahk verify"
     formal = [s for s in result.get("suites", []) if str(s.get("name", "")).split(":")[0] == "formal"]
     if not formal:
         return False, "no verify suite named formal ran (configure [verify] suites and commands)"

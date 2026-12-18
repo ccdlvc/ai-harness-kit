@@ -259,7 +259,7 @@ NOISE = ("**/__pycache__/**", "**/*.pyc", "**/.pytest_cache/**", "**/.mypy_cache
 CODE_PATHS = ["--", ".", ":(exclude).harness", *[f":(exclude,glob){p}" for p in NOISE]]
 
 
-def _content_tree(repo: Path, depth: int = 0) -> str:
+def _content_tree(repo: Path, depth: int = 0, files: dict[str, str] | None = None) -> str:
     """The git tree id of the working tree as it is now — tracked and untracked files, not ignored ones, not the
     harness's own state, not tool noise — through a throwaway index: the same content gives the same id
     whether or not it was committed. Submodules and nested repositories add their own content tree."""
@@ -288,18 +288,31 @@ def _content_tree(repo: Path, depth: int = 0) -> str:
         if depth < 2:
             for line in run("ls-files", "-s", "-z").stdout.split("\0"):
                 meta, _, path = line.partition("\t")
+                if files is not None and path:
+                    files[path] = meta
                 if meta.startswith("160000") and (repo / path).is_dir():
                     nested.append(f"{path}:{_content_tree(repo / path, depth + 1)}")
+                    if files is not None:
+                        files[path] = nested[-1]
         return tree.stdout.strip() + ("\n" + "\n".join(nested) if nested else "")
 
 
 def worktree_digest(repo: Path) -> str:
     """Fingerprint of the code as it is now (content, not commits) and of the harness configuration that shapes
     test runs and reviews, to tell whether evidence (a verification run, a proof, an approval) is still current."""
+    return worktree_state(repo)[0]
+
+
+def worktree_state(repo: Path) -> tuple[str, dict[str, str]]:
+    """worktree_digest() and what it is made of, file by file (path → content id): two of these taken at
+    different moments name the files that changed in between."""
+    files: dict[str, str] = {}
+    tree = _content_tree(repo, files=files)
     inputs = [f"{p.relative_to(repo)}:{sha256_file(p)}" for name in HARNESS_INPUTS
               for p in sorted([repo / name] if (repo / name).is_file() else (repo / name).rglob("*"))
               if p.is_file()]
-    return sha256_text(_content_tree(repo) + "\n" + "\n".join(inputs))[:16]
+    files.update(entry.rsplit(":", 1) for entry in inputs)
+    return sha256_text(tree + "\n" + "\n".join(inputs))[:16], files
 
 
 def safe_id(value: str, what: str = "id") -> str:

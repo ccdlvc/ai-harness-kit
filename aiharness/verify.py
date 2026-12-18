@@ -5,6 +5,7 @@ A fail → pass transition leaves an experience candidate with both results as e
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import signal
@@ -15,7 +16,7 @@ from pathlib import Path
 
 from . import config, events, evidence, experience, feature, guardrails
 from .knowledge.redact import redact, sensitive_fields
-from .util import git, git_out, now_iso, read_json, worktree_digest, write_json
+from .util import git, git_out, now_iso, read_json, sha256_text, worktree_digest, worktree_state, write_json
 
 MATRIX_SUITE = re.compile(r"^([\w-]+):\$\{matrix\.(\w+)\}$")
 LOG_UNSAFE = re.compile(r"[^\w.-]")
@@ -30,6 +31,24 @@ def log_path(directory: Path, suite: str) -> Path:
         stem += "_"
         path = directory / f"{stem}.log"
     return path
+
+
+def config_digest(cfg: dict) -> str:
+    """Fingerprint of the configuration that decides what a run does and how it is judged: the merged [verify]
+    and [matrix] tables, whichever layer (kit, profile, org pack, project, user) their values come from."""
+    tables = {"verify": cfg.get("verify", {}), "matrix": cfg.get("matrix", {})}
+    return sha256_text(json.dumps(tables, sort_keys=True, separators=(",", ":"), default=str))[:16]
+
+
+def outdated(result: dict, repo: Path) -> str | None:
+    """Why a signed result does not speak for the repository as it is now, or None while it does:
+    "unfingerprinted" (recorded before the verify configuration was fingerprinted), "config" (the verify
+    configuration changed since) or "code" (the code changed since). Every gate reading a result asks this."""
+    if "config" not in result:
+        return "unfingerprinted"
+    if result["config"] != config_digest(config.load(repo)):
+        return "config"
+    return "code" if result.get("worktree") != worktree_digest(repo) else None
 
 
 class UnknownSuite(ValueError):
@@ -210,6 +229,7 @@ def run(repo: Path, fid: str | None = None, only: list[str] | None = None, timeo
     previous = runs(base)
     rundir = _run_dir(base)
     started, results, interrupted = time.time(), [], False
+    digest_before, before = worktree_state(repo)  # what the suites are about to run on
     main = threading.current_thread() is threading.main_thread()
     previous_handler = signal.signal(signal.SIGTERM, _on_sigterm) if main else None
     try:
@@ -241,15 +261,22 @@ def run(repo: Path, fid: str | None = None, only: list[str] | None = None, timeo
             results.append(rules)
     outcomes = {r["outcome"] for r in results}
     outcome = "fail" if "fail" in outcomes else ("blocked" if "blocked" in outcomes or not results else "pass")
+    digest, after = worktree_state(repo)
+    changed = sorted(path for path in before.keys() | after.keys() if before.get(path) != after.get(path))
+    if digest != digest_before and not changed:  # a tree that cannot be listed still has a digest that moved
+        changed = ["(the working tree could not be listed)"]
+    if changed and outcome == "pass":  # the suites passed on code that is no longer there: that proves nothing
+        outcome = "blocked"
     result = {"outcome": outcome, "suites": results, "started": now_iso(),
               "seconds": round(time.time() - started, 1), "head": git(repo, "rev-parse", "HEAD"),
               "dirty": bool(git(repo, "status", "--porcelain")), "profile": cfg.get("profile"),
               "partial": bool(only) or interrupted, "interrupted": interrupted,
-              "worktree": worktree_digest(repo)}
+              "worktree": digest, "config": config_digest(cfg), "inputs_changed": bool(changed),
+              "changed": changed}
     result.update(feature=fid, repo=evidence.repo_id(repo))
     write_json(rundir / "result.json", evidence.sign(result))  # signed and bound: edited or copied proves nothing
     events.emit(repo, f"verify_{outcome if outcome != 'fail' else 'failed'}", feature=fid,
-                suites=[r["name"] for r in results if r["outcome"] != "pass"])
+                suites=[r["name"] for r in results if r["outcome"] != "pass"], inputs_changed=bool(changed))
     # blocked runs say nothing about the code, so compare with the last decisive run
     decisive = [p for p in previous if read_json(p, {}).get("outcome") in ("pass", "fail")]
     if fid and decisive and read_json(decisive[-1]).get("outcome") == "fail" and outcome == "pass":

@@ -24,3 +24,7 @@ __pycache__/
 .harness/hooks.log*
 .harness/proposals/
 .harness/spec/
+
+# Machine-specific: absolute local paths, local locks
+.mcp.json
+.harness/ledger.lock
