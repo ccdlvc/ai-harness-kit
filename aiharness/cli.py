@@ -376,7 +376,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--force", action="store_true"); s.add_argument("--org")
     s.add_argument("--dry-run", action="store_true")
     s = sub.add_parser("render"); s.add_argument("--dry-run", action="store_true")
-    sub.add_parser("doctor")
+    s = sub.add_parser("doctor"); s.add_argument("--json", action="store_true")
+    s.add_argument("--offline", action="store_true", help="do not probe the kev server")
     s = sub.add_parser("feature-init"); s.add_argument("id"); s.add_argument("--title")
     s.add_argument("--size", choices=["small", "standard"]); s.add_argument("--from", dest="sources", action="append")
     s = sub.add_parser("use"); s.add_argument("id")
@@ -583,7 +584,9 @@ def dispatch(a, repo) -> int:
     if a.cmd in simple:
         return simple[a.cmd](a, repo)
     if a.cmd == "doctor":
-        print(doctor.format_report(doctor.run(repo)))
+        report = doctor.run(repo, offline=a.offline)
+        print(json.dumps(report, indent=2, ensure_ascii=False) if a.json else doctor.format_report(report))
+        return 1 if report["summary"]["fail"] else 0
     elif a.cmd == "use":
         feature.load(repo, a.id)
         feature.set_active(repo, a.id)

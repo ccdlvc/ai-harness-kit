@@ -10,6 +10,11 @@ Earlier history: `git log`.
   command exits 1. The outcome is remembered, so the next `ahk update` retries the plugin step although the
   checkout is current; `ahk update --plugin` runs that step alone. Output lines changed: `checkout: ...`,
   `plugin: ...`.
+- `ahk doctor`: every check has a status (`ok`, `fail`, `warn`, `optional`, `skipped`) and the command to
+  run; `--json` prints the report as one object (`schema_version` 1); `--offline` skips the kev probe. A new
+  `plugin` check shows a plugin refresh that failed. **Exit code:** `ahk doctor` now exits 1 when a
+  requirement is broken (git, Python, a configuration that does not load); it was always 0. A harness
+  configuration that does not parse is reported as a failed check instead of stopping the command.
 - `ahk update --check` remembers its result, so the `kit up to date` line of `ahk doctor` and the session
   digest follow it (before, only the daily background check did). `--check` and `--plugin` do not combine.
 

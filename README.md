@@ -128,6 +128,24 @@ ahk feature-init PROJ-123 --title "Receipt total" \
 ahk status          # stage table, open questions, next action
 ```
 
+Minimal core path, with nothing optional (no graphify, RAG, kev, tokens or network), in a copy of
+`examples/sample-service`; CI runs the same commands on Linux and macOS (`tests/smoke.sh`):
+
+```bash
+~/ai-harness-kit/install.sh --no-graph   # the CLI, the user config, the plugin when Claude Code is installed
+ahk --version
+cp -R ~/ai-harness-kit/examples/sample-service /tmp/sample && cd /tmp/sample
+git init -q . && git add -A && git commit -qm sample
+ahk init --profile python --yes          # set the harness up without questions
+ahk doctor --offline                     # ✔ ok · ✖ broken · ! needs attention · ○ optional, off · – not checked
+ahk render --dry-run                     # what a render would write; writes nothing
+```
+
+`ahk doctor` names what to run on every line that is not ok and exits 1 only when a requirement is broken
+(git, Python, a configuration that does not load). `ahk doctor --json` prints the same report as one JSON
+object (`schema_version`, `tier`, `judge_backend`, `offline`, `summary`, `checks` with `status`, `detail`,
+`action`); `--offline` skips the one network call, the probe of the local kev server.
+
 In Claude Code: `/feature PROJ-123 <links>` runs the whole flow with the `sdd-harness` skill.
 
 No spec, or one too vague to build from: `/ai-harness:brainstorm [ID] <the change>` walks the change request
@@ -201,7 +219,7 @@ entries then go to `.git/info/exclude` instead of `.gitignore`.
 
 ```
 ahk init [--profile P] [--mode indie|company] [--org N] [--spec SRC] [--yes] | --accept [--force] | --accept-stack
-ahk render [--dry-run]     ahk doctor     ahk plan check|status     ahk stack catalog [--json] | check
+ahk render [--dry-run]     ahk doctor [--json] [--offline]     ahk plan check|status     ahk stack catalog [--json] | check
 ahk feature-init <ID> [--size small] [--from URL]…    ahk status|resume [ID]    ahk use <ID>
 ahk intake [ID] --from URL | --paste STAGE [--source URL --revision R] | --refresh
 ahk artifact <ID> <stage>    ahk record [ID] [--stage S] [--confirm]    ahk check [ID] --before S
