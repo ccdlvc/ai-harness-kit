@@ -1,17 +1,19 @@
 """Acceptance tests for status-json-explicit-feature: `ahk status [ID] --json` says where a repository or a
-feature stands in a form a program reads."""
+feature stands in a form a program reads, and the plugin names the feature in every command."""
 import io
 import json
 import os
+import re
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 
-from helpers import TempRepoCase
+from helpers import KIT, TempRepoCase
 from test_plan import GOAL
 from aiharness import cli, config, feature
 from aiharness import stages as stages_mod
 from aiharness.util import sha256_file
 
+PLUGIN = KIT / "plugin"
 INTAKE = ("biz-spec", "epic", "story")
 
 
@@ -236,6 +238,31 @@ class StatusJsonAcceptance(StatusCase):
         self.assertEqual(report["state"], "no_feature")
         self.assertEqual(report["goal"]["goal"]["target"], 50)
         self.assertEqual(self.ahk("status")[0], 0)           # the text form shows the goal and exits 0, as before
+
+
+class PluginCarriesTheId(unittest.TestCase):
+    CHANGING = r"ahk (?:record|check|verify|intake|question (?:add|assume|resolve)|review (?:status|decide))"
+
+    def test_ac_12_state_changing_commands_have_an_id(self):  # AC-12
+        seen = 0
+        for path in sorted(PLUGIN.rglob("*.md")):
+            for found in re.finditer(self.CHANGING + r" ([^\s`]+)", path.read_text()):
+                seen += 1
+                self.assertIn(found.group(1), ("<ID>", "$ARGUMENTS"), f"{path.relative_to(KIT)}: {found.group(0)}")
+        self.assertGreater(seen, 10)
+
+    def test_ac_12_status_names_the_feature(self):  # AC-12
+        for rel in ("commands/feature.md", "skills/sdd-harness/SKILL.md"):
+            text = (PLUGIN / rel).read_text()
+            self.assertIn("ahk status <ID> --json", text, rel)
+            self.assertIn("blocked", text, rel)              # a blocked feature is the user's turn
+            for found in re.finditer(r"ahk status([^`\n]{0,12})", text):   # the one without an ID settles it
+                self.assertRegex(found.group(1), r"^ (<ID>|--json)", f"{rel}: {found.group(0)}")
+        for rel in ("skills/brainstorm/SKILL.md", "agents/architect.md"):
+            self.assertIn("ahk status <ID>", (PLUGIN / rel).read_text(), rel)
+        skill = (PLUGIN / "skills/sdd-harness/SKILL.md").read_text()
+        self.assertIn("ahk tests prove <ID>", skill)
+        self.assertIn("ahk tests audit <ID>", skill)
 
 
 if __name__ == "__main__":

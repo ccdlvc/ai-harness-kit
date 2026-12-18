@@ -11,9 +11,18 @@ The `ahk` CLI holds the state; you do the thinking. Never claim a stage is done 
 ## 0. Orient
 
 ```bash
-ahk status            # active feature, stage table, open questions, next action
-ahk doctor            # tier and judge backend (kev / llm / none)
+ahk status <ID> --json   # the feature you were asked about: state, stage, blockers, next.command
+ahk status --json        # no ID given: the active feature (feature.id), or what to set up first
+ahk doctor               # tier and judge backend (kev / llm / none)
 ```
+
+Settle the feature ID once, here: the one the user named, or `feature.id` from `ahk status --json`. Every
+`ahk` command after that carries this ID, `ahk status <ID> --json` included. The active feature is one marker
+shared by every session in the repository, so another session can change it at any time: do not rely on it
+after this step, and do not switch it yourself to reach a feature.
+
+`state` says what to do: `blocked` (show the user the question in `blockers`), `stale` (re-check the stage
+and record it again), `in_progress` (do the stage, then `next.command`), `done`.
 
 No feature yet → `ahk feature-init <ID> --title "..." --from <tracker-link> --from <wiki-link>`
 (`--size small` for one-layer changes without contract changes: one `feature.md`, one section per stage).
@@ -60,7 +69,9 @@ For each stage:
 `ahk check <ID> --before implementation` must print `clean`. Then dispatch the rendered layer
 agents (`.claude/agents/*-engineer.md`) — in parallel only when layers are independent and the contract
 between them is fixed. Each one: RED (save `evidence/red.log`) → GREEN (`evidence/green.log`) → refactor,
-and tags tests with AC ids. Record `implementation` when evidence exists.
+and tags tests with AC ids. Then `ahk tests audit <ID>` must have nothing open and `ahk tests prove <ID>`
+must say `proven` (signed: red without the change, green with it); `ahk record <ID> --stage implementation`
+refuses without that proof, and a change made after it needs a new one.
 
 ## 4. Review — in parallel
 

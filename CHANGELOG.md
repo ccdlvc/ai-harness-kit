@@ -10,6 +10,9 @@ Earlier history: `git log`.
   `stale`, `in_progress`, `done`), `feature`, `stage`, `stages`, `blockers` (with a `code`, an `owner` and
   the command to run), `questions`, `next`. It exits 0 whenever there is a report; an error goes to stderr
   with exit 1. The text form and its exit codes are unchanged.
+- Plugin 0.7.1: the feature command and the `sdd-harness` skill settle the feature ID once and name it in
+  every `ahk` command (`ahk status <ID> --json` included), so a session stays on its feature when another
+  session changes the active one; the implementation step names `ahk tests audit` and `ahk tests prove`.
 
 - `ahk update` reports the checkout and the plugin separately and no longer calls a failed plugin refresh
   `ok`: a `claude plugin` command that exits non-zero (even with no output) is `plugin: failed (...)` and the

@@ -71,8 +71,8 @@ ahk intake <ID> --paste <first intake stage> --source brainstorm --revision <YYY
 ```
 
 `notes.md` is the confirmed change from step 3 plus the decisions and who made them: the snapshot every
-later line traces back to. The first intake stage is `biz-spec` (in indie mode: `story`); `ahk status`
-shows it. Re-pasting with the same `--source` and a new revision after a later brainstorm marks the stage
+later line traces back to. The first intake stage is `biz-spec` (in indie mode: `story`);
+`ahk status <ID>` shows it. Re-pasting with the same `--source` and a new revision after a later brainstorm marks the stage
 and everything after it stale.
 
 Then write the intake artifacts from the notes, in the shape the **analyst** agent uses (biz-spec: Goal,
@@ -89,6 +89,6 @@ ahk record <ID> --stage biz-spec        # then epic, story
 
 ## 6. Continue
 
-Go on with the **sdd-harness** skill from the stage `ahk status` names next (impact, or implementation in
+Go on with the **sdd-harness** skill from the stage `ahk status <ID>` names next (impact, or implementation in
 indie mode and for what a small feature skips). Carry the approach chosen in step 2 into the
 technical-solution stage instead of deciding it again.
