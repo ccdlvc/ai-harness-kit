@@ -229,10 +229,16 @@ ahk skills search <q> | add <source>/<skill> [--layer L] | adopt <skill> [--acce
 ## Updating
 
 ```bash
-ahk update --check      # how far the kit's checkout is behind its remote
+ahk update --check      # how far the kit's checkout is behind its remote (remembered for `ahk doctor`)
 ahk update              # fast-forward, refresh the Claude Code plugin, then `ahk render` in your repos
+ahk update --plugin     # only the plugin step: no fetch, no Git change
 ahk --version
 ```
+
+`ahk update` reports the checkout and the plugin on separate lines. When the checkout was updated but the
+plugin step failed (`plugin: failed (...)`, exit 1), the outcome is remembered: the next `ahk update` runs the
+plugin step again, `ahk doctor` shows it, and `ahk update --plugin` retries it alone. Restart Claude Code
+after `plugin: refreshed`.
 
 The session-start hook checks in the background at most once a day and the session digest says when an
 update is available. User config (`~/.ai-harness/config.toml`):

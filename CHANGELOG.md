@@ -5,6 +5,14 @@ Earlier history: `git log`.
 
 ## Unreleased
 
+- `ahk update` reports the checkout and the plugin separately and no longer calls a failed plugin refresh
+  `ok`: a `claude plugin` command that exits non-zero (even with no output) is `plugin: failed (...)` and the
+  command exits 1. The outcome is remembered, so the next `ahk update` retries the plugin step although the
+  checkout is current; `ahk update --plugin` runs that step alone. Output lines changed: `checkout: ...`,
+  `plugin: ...`.
+- `ahk update --check` remembers its result, so the `kit up to date` line of `ahk doctor` and the session
+  digest follow it (before, only the daily background check did). `--check` and `--plugin` do not combine.
+
 - The Stop hook no longer fails in a repository where no agent edit was recorded yet: the rework scan tried
   to rewrite its log in `.harness/context/`, which did not exist, so the hook stopped there and pending
   notifications were never sent. The failure was silent (hooks never break a session); the new hook

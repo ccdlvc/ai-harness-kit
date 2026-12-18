@@ -76,20 +76,37 @@ def _marketplace(kit: Path) -> str:
     return (read_json(kit / ".claude-plugin" / "marketplace.json", {}) or {}).get("name", "ai-harness-kit")
 
 
-def _refresh_plugin(kit: Path) -> list[str]:
-    """Let Claude Code load the new plugin (restart Claude Code afterwards)."""
+def _plugin_step(kit: Path) -> tuple[str, str]:
+    """(status, detail) of letting Claude Code load the new plugin: refreshed, failed or skipped."""
     market = _marketplace(kit)
     if not shutil.which("claude"):
-        return [f"claude not found: inside Claude Code run /plugin update ai-harness@{market}"]
-    notes = []
+        return "skipped", f"claude not found: inside Claude Code run /plugin update ai-harness@{market}"
     for cmd in (["claude", "plugin", "marketplace", "update", market],
                 ["claude", "plugin", "update", f"ai-harness@{market}"]):
+        step = " ".join(cmd[1:-1])
         try:
             done = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
-            notes.append(f"{' '.join(cmd[1:])}: {(done.stdout or done.stderr).strip()[-200:] or 'ok'}")
         except (subprocess.SubprocessError, OSError) as exc:
-            notes.append(f"{' '.join(cmd[1:])}: {exc}")
-    return notes + ["restart Claude Code to load the updated plugin"]
+            return "failed", f"{step}: {exc}"
+        if done.returncode != 0:  # the exit code decides; a failure may print nothing at all
+            said = (done.stderr or done.stdout).strip()[-200:]
+            return "failed", f"{step} exited {done.returncode}" + (f": {said}" if said else "")
+    return "refreshed", ""
+
+
+def refresh_plugin(kit: Path | None = None) -> dict:
+    """Run the plugin step alone and remember how it ended, so a failed one is retried by the next update."""
+    kit = kit or kit_root()
+    status, detail = _plugin_step(kit)
+    outcome = {"status": status, "detail": detail, "head": _out(kit, "rev-parse", "--short", "HEAD")}
+    write_json(cache_path(), {**(read_json(cache_path(), {}) or {}), "plugin": outcome})
+    return outcome
+
+
+def plugin_pending() -> dict | None:
+    """The remembered plugin step when it still has to run again (failed, or skipped for want of `claude`)."""
+    outcome = (read_json(cache_path(), {}) or {}).get("plugin") or {}
+    return outcome if outcome.get("status") in ("failed", "skipped") else None
 
 
 def apply(kit: Path | None = None) -> dict:
@@ -104,7 +121,8 @@ def apply(kit: Path | None = None) -> dict:
                           "update it with git yourself")
     if not st["behind"]:
         _remember({**st, "behind": 0})
-        return {"updated": False, "head": st["head"], "upstream": st["upstream"]}
+        return {"updated": False, "head": st["head"], "upstream": st["upstream"],
+                "plugin": refresh_plugin(kit) if plugin_pending() else None}
     old = _out(kit, "rev-parse", "HEAD")
     done = _git(kit, "merge", "--ff-only", "--quiet", "@{u}")
     if done.returncode != 0:
@@ -112,11 +130,20 @@ def apply(kit: Path | None = None) -> dict:
     log = (_out(kit, "log", "--oneline", "--no-decorate", f"{old}..HEAD") or "").splitlines()[:20]
     _remember({**status(kit, fetch=False), "applied": _dt.datetime.now(_dt.timezone.utc).isoformat()})
     return {"updated": True, "from": old[:7] if old else None, "to": _out(kit, "rev-parse", "--short", "HEAD"),
-            "log": log, "plugin": _refresh_plugin(kit)}
+            "log": log, "plugin": refresh_plugin(kit)}
 
 
 def _remember(st: dict) -> None:
-    write_json(cache_path(), {**st, "checked_at": _dt.datetime.now(_dt.timezone.utc).isoformat()})
+    """Replace the cached check; the outcome of the plugin step is not part of a check and stays."""
+    kept = {k: v for k, v in (read_json(cache_path(), {}) or {}).items() if k == "plugin"}
+    write_json(cache_path(), {**st, **kept, "checked_at": _dt.datetime.now(_dt.timezone.utc).isoformat()})
+
+
+def check(kit: Path | None = None) -> dict:
+    """`ahk update --check`: fetch and remember the result, so `ahk doctor` and the session digest show it."""
+    st = status(kit, fetch=True)
+    _remember(st)
+    return st
 
 
 def refresh_cache(kit: Path | None = None) -> dict:

@@ -98,7 +98,8 @@ class KitUpdateTest(TempRepoCase):
         self.assertTrue(result["updated"])
         self.assertEqual((self.kit / "a.txt").read_text(), "2\n")
         self.assertIn("two", "\n".join(result["log"]))
-        self.assertIn("claude not found", " ".join(result["plugin"]))
+        self.assertEqual(result["plugin"]["status"], "skipped")
+        self.assertIn("claude not found", result["plugin"]["detail"])
         self.assertFalse(update.apply(self.kit)["updated"])  # already current
 
     def test_refuses_local_changes_and_local_commits(self):
