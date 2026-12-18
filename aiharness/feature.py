@@ -395,33 +395,71 @@ def resolve(repo: Path, fid: str, qid: str, answer: str) -> None:
     save(repo, state)
 
 
+STATUS_SCHEMA = 1
+
+
+def status(repo: Path, fid: str) -> dict:
+    """Where a feature stands, as data: `ahk status --json` prints it, the text table is built from it.
+
+    `stage` is the first stage, in the configured order, that is not recorded. `state` describes that stage:
+    `blocked` (an open question without an assumption blocks it), `stale`, `in_progress`, or `done` when
+    there is none. `blockers` lists those questions and every stale stage."""
+    refresh(repo, fid)
+    state = load(repo, fid)
+    cfg = config.load(repo)
+    stage_list = stages_mod.load(cfg)  # disabled stages are hidden
+    rows = [{"id": s["id"], "status": state["stages"][s["id"]]["status"],
+             **({"judge": state["stages"][s["id"]]["judge"]} if state["stages"][s["id"]].get("judge") else {})}
+            for s in stage_list]
+    stage = next((s for s in stage_list if state["stages"][s["id"]]["status"] != "recorded"), None)
+    blockers = [{"code": "stage_stale", "stage": s["id"], "owner": (s.get("roles") or [None])[0],
+                 "text": f"stage {s['id']} is stale (its sources changed); re-check it and record again",
+                 "action": f"ahk record {fid} --stage {s['id']}"}
+                for s in stage_list if state["stages"][s["id"]]["status"] == "stale"]
+    asked = []
+    if stage:
+        scope = set(stages_mod.upstream(stage_list, stage["id"])) | {stage["id"]}
+        asked = [{"code": "question_open", "stage": stage["id"], "owner": q["owner"], "id": q["id"], "text": q["text"],
+                  "action": f'ahk question resolve {fid} --qid {q["id"]} --text "<the answer>"'}
+                 for q in _blocking_questions(state, scope)]
+    if not stage:
+        kind = "done"
+        nxt = {"stage": None, "title": None, "verb": None, "artifact": None, "roles": [], "command": None}
+    else:
+        stale = state["stages"][stage["id"]]["status"] == "stale"
+        kind = "blocked" if asked else "stale" if stale else "in_progress"
+        nxt = {"stage": stage["id"], "title": stage["title"],
+               "verb": "re-check" if stale else ("import" if stage.get("intake") else "produce"),
+               "artifact": str(artifact_path(repo, state, stage).relative_to(repo)), "roles": stage.get("roles", []),
+               "command": asked[0]["action"] if asked else f"ahk record {fid} --stage {stage['id']}"}
+    return {"schema_version": STATUS_SCHEMA, "state": kind,
+            "feature": {"id": state["id"], "title": state["title"], "size": state["size"],
+                        "mode": cfg.get("mode", "company")},
+            "stage": stage["id"] if stage else None, "stages": rows, "blockers": asked + blockers,
+            "questions": [q for q in state["questions"] if q["status"] == "open"], "next": nxt}
+
+
+def _next_text(fid: str, nxt: dict) -> str:
+    if not nxt["stage"]:
+        return "all stages recorded — feature done"
+    return (f"{nxt['stage']} ({nxt['title']}): {nxt['verb']} {nxt['artifact']} — roles: {', '.join(nxt['roles'])}; "
+            f"then: ahk record {fid} --stage {nxt['stage']}")
+
+
 def next_action(repo: Path, fid: str) -> str:
-    refresh(repo, fid)
-    state = load(repo, fid)
-    stage_list = stages_mod.load(config.load(repo))
-    for stage in stage_list:
-        status = state["stages"][stage["id"]]["status"]
-        if status != "recorded":
-            roles = ", ".join(stage.get("roles", []))
-            verb = "re-check" if status == "stale" else ("import" if stage.get("intake") else "produce")
-            path = artifact_path(repo, state, stage)
-            return (f"{stage['id']} ({stage['title']}): {verb} {path.relative_to(repo)} — roles: {roles}; "
-                    f"then: ahk record {fid} --stage {stage['id']}")
-    return "all stages recorded — feature done"
+    return _next_text(fid, status(repo, fid)["next"])
 
 
-def status_text(repo: Path, fid: str) -> str:
-    refresh(repo, fid)
-    state = load(repo, fid)
+def status_text(repo: Path, fid: str, report: dict | None = None) -> str:
+    report = report or status(repo, fid)
     marks = {"recorded": "✔", "stale": "!", "pending": "·"}
-    lines = [f"{state['id']} — {state['title']} (size: {state['size']})"]
-    for sid in (s["id"] for s in stages_mod.load(config.load(repo))):  # disabled stages are hidden
-        rec = state["stages"][sid]
-        extra = f"  judge={rec.get('judge')}" if rec.get("judge") else ""
-        lines.append(f"  {marks.get(rec['status'], '?')} {sid:<20} {rec['status']}{extra}")
-    open_q = [q for q in state["questions"] if q["status"] == "open"]
-    for q in open_q:
+    about = report["feature"]
+    lines = [f"{about['id']} — {about['title']} (size: {about['size']})"]
+    for row in report["stages"]:
+        extra = f"  judge={row['judge']}" if row.get("judge") else ""
+        lines.append(f"  {marks.get(row['status'], '?')} {row['id']:<20} {row['status']}{extra}")
+    for q in report["questions"]:
         tag = f" [assumed: {q['assumption']}]" if q.get("assumption") else ""
         lines.append(f"  ? {q['id']} ({q['owner']} → {', '.join(q['affects'])}): {q['text']}{tag}")
-    lines.append(f"Next: {next_action(repo, fid)}")
+    lines.append(f"Next: {_next_text(about['id'], report['next'])}")
     return "\n".join(lines)

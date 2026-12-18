@@ -5,6 +5,12 @@ Earlier history: `git log`.
 
 ## Unreleased
 
+- `ahk status [ID] --json` (and `ahk resume [ID] --json`) prints where a repository or a feature stands as
+  one JSON object: `schema_version` 1, `state` (`not_initialized`, `proposal`, `no_feature`, `blocked`,
+  `stale`, `in_progress`, `done`), `feature`, `stage`, `stages`, `blockers` (with a `code`, an `owner` and
+  the command to run), `questions`, `next`. It exits 0 whenever there is a report; an error goes to stderr
+  with exit 1. The text form and its exit codes are unchanged.
+
 - `ahk update` reports the checkout and the plugin separately and no longer calls a failed plugin refresh
   `ok`: a `claude plugin` command that exits non-zero (even with no output) is `plugin: failed (...)` and the
   command exits 1. The outcome is remembered, so the next `ahk update` retries the plugin step although the

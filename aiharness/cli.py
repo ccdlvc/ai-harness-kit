@@ -64,23 +64,36 @@ def _fid(repo: Path, given: str | None) -> str:
     return fid
 
 
-def _orientation(repo: Path) -> str:
-    """What `ahk status` says with no feature to show: where this repository stands and the next command."""
+def _orientation_report(repo: Path) -> dict:
+    """`ahk status` with no feature to show, as data: where this repository stands and the next command."""
     harness = repo / ".harness"
+    features = []
     if not (harness / "harness.toml").is_file():
-        if (harness / "_proposal").is_dir():
-            return ("the harness is not set up here yet: a proposal waits in .harness/_proposal — review it, then "
-                    "ahk init --accept")
+        state, command = ("proposal", "ahk init --accept") if (harness / "_proposal").is_dir() else \
+            ("not_initialized", "ahk init")
+    else:
+        for fid in sorted(p.parent.name for p in (harness / "features").glob("*/state.json")):
+            try:
+                features.append({"id": fid, "stage": feature.load(repo, fid)["stage"]})
+            except (feature.FeatureError, ValueError, OSError):
+                features.append({"id": fid, "stage": None})
+        state, command = "no_feature", "ahk status <ID> --json" if features else 'ahk feature-init <ID> --title "…"'
+    return {"schema_version": feature.STATUS_SCHEMA, "state": state, "feature": None, "stage": None, "stages": [],
+            "blockers": [], "questions": [], "features": features,
+            "next": {"stage": None, "title": None, "verb": None, "artifact": None, "roles": [], "command": command}}
+
+
+def _orientation(repo: Path) -> str:
+    """The same in words."""
+    report = _orientation_report(repo)
+    if report["state"] == "proposal":
+        return ("the harness is not set up here yet: a proposal waits in .harness/_proposal — review it, then "
+                "ahk init --accept")
+    if report["state"] == "not_initialized":
         return "the harness is not set up here: ahk init"
-    found = sorted(p.parent.name for p in (harness / "features").glob("*/state.json"))
-    if not found:
+    if not report["features"]:
         return 'no feature yet: ahk feature-init <ID> --title "…"'
-    rows = []
-    for fid in found:
-        try:
-            rows.append(f"  {fid}: {feature.load(repo, fid)['stage']}")
-        except (feature.FeatureError, ValueError, OSError):
-            rows.append(f"  {fid}: unreadable")
+    rows = [f"  {f['id']}: {f['stage'] or 'unreadable'}" for f in report["features"]]
     return "no active feature. Features here:\n" + "\n".join(rows) + "\npick one: ahk use <ID>"
 
 
@@ -382,7 +395,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--size", choices=["small", "standard"]); s.add_argument("--from", dest="sources", action="append")
     s = sub.add_parser("use"); s.add_argument("id")
     for name in ("status", "resume"):
-        s = sub.add_parser(name); s.add_argument("id", nargs="?")
+        s = sub.add_parser(name); s.add_argument("id", nargs="?"); s.add_argument("--json", action="store_true")
     s = sub.add_parser("artifact"); s.add_argument("id"); s.add_argument("stage")
     s = sub.add_parser("plan"); s.add_argument("action", choices=["check", "status"])
     s = sub.add_parser("stack"); s.add_argument("action", choices=["catalog", "check"]); s.add_argument("--json", action="store_true")
@@ -592,6 +605,12 @@ def dispatch(a, repo) -> int:
         feature.set_active(repo, a.id)
     elif a.cmd in ("status", "resume"):
         goal = plan.progress(repo)
+        if a.json:  # one object on stdout, exit 0 whenever there is a report; the state is in it
+            fid = a.id or feature.active(repo)
+            if not fid and (repo / ".harness" / "harness.toml").is_file():
+                config.load(repo)  # a configuration that does not load is an error here, not "no feature"
+            _print({**(feature.status(repo, fid) if fid else _orientation_report(repo)), **({"goal": goal} if goal else {})})
+            return 0
         if not (a.id or feature.active(repo)) and goal:
             print(plan.progress_text(goal))
             return 0
@@ -777,5 +796,6 @@ def main(argv: list[str] | None = None) -> int:
             print(f"ahk: warning: {exc}", file=sys.stderr)
         return dispatch(a, repo)
     except KNOWN_ERRORS as exc:
-        print(f"error: {exc}")
+        machine = a.cmd in ("status", "resume") and a.json  # stdout of the JSON form holds the report or nothing
+        print(f"error: {exc}", file=sys.stderr if machine else sys.stdout)
         return 1
