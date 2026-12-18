@@ -76,13 +76,13 @@ def _guarded(judge: Judge, cfg: dict, bcfg: dict) -> Judge:
     return Guarded(judge, cfg, bcfg.get("provider", judge.name))
 
 
-def get(cfg: dict) -> Judge:
+def get(cfg: dict, probe: bool = True) -> Judge:
     jcfg = cfg.get("judge", {})
     backend = os.environ.get("AHK_JUDGE") or jcfg.get("backend", "auto")
     thresholds = jcfg.get("thresholds", {})
     if backend in ("kev", "auto"):
         kcfg = jcfg.get("kev", {})
-        if backend == "kev" or _kev_alive(kcfg.get("url", "http://127.0.0.1:8009")):
+        if backend == "kev" or (probe and _kev_alive(kcfg.get("url", "http://127.0.0.1:8009"))):
             return _guarded(kev.KevJudge(kcfg, thresholds.get("kev", {})), cfg, kcfg)
     if backend in ("llm", "auto"):
         lcfg = jcfg.get("llm", {})

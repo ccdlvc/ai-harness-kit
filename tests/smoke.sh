@@ -69,6 +69,7 @@ rm -rf "$TMP/repo/golden"
   git add -A && git commit -q -m sample || exit 60
   "$AHK_BIN/ahk" init --profile python --yes > "$TMP/init.log" 2>&1 || exit 61
   git add -A && git commit -q -m harness || exit 60
+  "$AHK_BIN/ahk" doctor --offline > "$TMP/doctor.log" 2>&1 || exit 65
   # a rendered file goes missing: a dry run has something to say, and must not bring it back
   RENDERED="$(ls .claude/agents/*.md | sed -n 1p)"
   [ -n "$RENDERED" ] && rm "$RENDERED" || exit 63
@@ -77,7 +78,7 @@ rm -rf "$TMP/repo/golden"
   "$AHK_BIN/ahk" render --dry-run > "$TMP/render.log" 2>&1 || exit 62
   git status --porcelain > "$TMP/after.txt"
   [ ! -e "$RENDERED" ] || exit 64
-) || fail AC-6 "step $? failed (60: git, 61: ahk init, 62: ahk render --dry-run, 63: nothing rendered, 64: the dry run wrote the file)"
+) || fail AC-6 "step $? failed (60: git, 61: ahk init, 62: ahk render --dry-run, 63: nothing rendered, 64: the dry run wrote the file, 65: ahk doctor --offline)"
 grep -qF -- "$(cat "$TMP/rendered.txt")" "$TMP/render.log" || fail AC-6 "the dry run did not name the missing file"
 cmp -s "$TMP/before.txt" "$TMP/after.txt" || fail AC-6 "ahk render --dry-run changed the repository"
 ok AC-6 "sample service: ahk init --profile python --yes exit 0; ahk render --dry-run exit 0, git status --porcelain is unchanged"

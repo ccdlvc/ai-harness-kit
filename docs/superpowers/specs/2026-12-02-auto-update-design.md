@@ -30,6 +30,10 @@ has; the kit itself has no runtime dependencies).
   what changed, then refreshes the Claude Code plugin (`claude plugin marketplace update` +
   `claude plugin update`; restart Claude Code to load it) and reminds to run `ahk render` in initialized
   repositories so generated agents pick up new templates.
+- The checkout and the plugin are reported separately. A plugin command that exits non-zero is
+  `plugin: failed (...)` and `ahk update` exits 1; the outcome is kept in the update cache, so the next
+  `ahk update` runs the plugin step again although the checkout is current, `ahk doctor` shows it, and
+  `ahk update --plugin` runs that step alone (no fetch, no Git change).
 - Notification: the session-start hook starts a background check at most once a day; the session digest
   shows "update available" from the cached result. User config:
   ```toml

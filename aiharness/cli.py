@@ -33,6 +33,26 @@ KNOWN_ERRORS = (feature.FeatureError, intake.IntakeError, config.ConfigError, ex
                 subprocess.CalledProcessError, tomllib.TOMLDecodeError, stack.StackError)
 
 
+def _update(a) -> int:
+    """`ahk update [--plugin]`: the checkout and the plugin are reported separately; 1 when the plugin step failed."""
+    result = {"updated": False, "plugin": update.refresh_plugin()} if a.plugin else update.apply()
+    if result["updated"]:
+        print(f"checkout: updated {result['from']} → {result['to']}")
+        print("\n".join(f"  {line}" for line in result["log"]))
+    elif not a.plugin:
+        print(f"checkout: up to date ({result['head']} = {result['upstream']})")
+    plugin = result["plugin"]
+    if plugin:  # the step ran now
+        print(f"plugin: {plugin['status']}" + (f" ({plugin['detail']})" if plugin["detail"] else ""))
+        if plugin["status"] == "failed":
+            print("run ahk update again to retry the plugin step")
+        elif plugin["status"] == "refreshed":
+            print("restart Claude Code to load the updated plugin")
+    if result["updated"]:
+        print("In each initialized repository run `ahk render` so generated agents pick up new templates.")
+    return 1 if plugin and plugin["status"] == "failed" else 0
+
+
 def _repo() -> Path:
     return repo_root(Path.cwd())
 
@@ -343,7 +363,9 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("monitor"); s.add_argument("--port", type=int, default=8765)
     s.add_argument("--no-open", action="store_true"); s.add_argument("--html", metavar="FILE")
-    s = sub.add_parser("update"); s.add_argument("--check", action="store_true")
+    s = sub.add_parser("update"); only = s.add_mutually_exclusive_group()
+    only.add_argument("--check", action="store_true")
+    only.add_argument("--plugin", action="store_true", help="only refresh the Claude Code plugin (no fetch, no Git change)")
     s.add_argument("--refresh-cache", action="store_true", help=argparse.SUPPRESS)
     s = sub.add_parser("versions"); s.add_argument("action", choices=["check"]); s.add_argument("--write", action="store_true")
     s.add_argument("--min-age-days", type=int, default=components.MIN_AGE_DAYS)
@@ -354,7 +376,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--force", action="store_true"); s.add_argument("--org")
     s.add_argument("--dry-run", action="store_true")
     s = sub.add_parser("render"); s.add_argument("--dry-run", action="store_true")
-    sub.add_parser("doctor")
+    s = sub.add_parser("doctor"); s.add_argument("--json", action="store_true")
+    s.add_argument("--offline", action="store_true", help="do not probe the kev server")
     s = sub.add_parser("feature-init"); s.add_argument("id"); s.add_argument("--title")
     s.add_argument("--size", choices=["small", "standard"]); s.add_argument("--from", dest="sources", action="append")
     s = sub.add_parser("use"); s.add_argument("id")
@@ -561,7 +584,9 @@ def dispatch(a, repo) -> int:
     if a.cmd in simple:
         return simple[a.cmd](a, repo)
     if a.cmd == "doctor":
-        print(doctor.format_report(doctor.run(repo)))
+        report = doctor.run(repo, offline=a.offline)
+        print(json.dumps(report, indent=2, ensure_ascii=False) if a.json else doctor.format_report(report))
+        return 1 if report["summary"]["fail"] else 0
     elif a.cmd == "use":
         feature.load(repo, a.id)
         feature.set_active(repo, a.id)
@@ -663,19 +688,12 @@ def dispatch(a, repo) -> int:
             update.refresh_cache()
             return 0
         if a.check:
-            st = update.status()
+            st = update.check()
             print(st["error"] if st.get("error") else
                   f"ahk {update.version()}: {st['behind']} new commit(s) on {st['upstream']}"
                   + ("; local changes present" if st["dirty"] else "") + (f"; {st['ahead']} local commit(s)" if st["ahead"] else ""))
             return 1 if st.get("error") else 0
-        result = update.apply()
-        if not result["updated"]:
-            print(f"ahk is up to date ({result['head']} = {result['upstream']})")
-            return 0
-        print(f"updated {result['from']} → {result['to']}:")
-        print("\n".join(f"  {line}" for line in result["log"]))
-        print("\n".join(result["plugin"]))
-        print("In each initialized repository run `ahk render` so generated agents pick up new templates.")
+        return _update(a)
     elif a.cmd == "versions":
         rows = components.check(min_age_days=a.min_age_days)
         print(components.report(rows, a.min_age_days))
