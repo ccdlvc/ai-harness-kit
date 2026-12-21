@@ -5,6 +5,17 @@ Earlier history: `git log`.
 
 ## Unreleased
 
+- Two `ahk` processes on one feature no longer lose each other's updates. Every change of a feature's state
+  is applied under a per-feature file lock to the state as it is at that moment: questions added at the same
+  time are all kept, two pastes get two snapshots, a status that marks stages stale does not overwrite a
+  question added meanwhile, and a new review verdict is one round however many processes see it.
+- `ahk record` checks again, when it writes, that nothing it relied on changed while it waited for the judge
+  (upstream stages, blocking questions, its artifact, the stage's intake). If something did, it writes nothing
+  and prints `error: conflict: <stage> changed while it was being recorded (...); run the command again`
+  (exit 1). Before, it recorded the stage with content the judge had not seen.
+- The active-feature marker is replaced atomically. `ahk render` ignores the new `state.lock` files and the
+  ledger's lock file.
+
 - `ahk status [ID] --json` (and `ahk resume [ID] --json`) prints where a repository or a feature stands as
   one JSON object: `schema_version` 1, `state` (`not_initialized`, `proposal`, `no_feature`, `blocked`,
   `stale`, `in_progress`, `done`), `feature`, `stage`, `stages`, `blockers` (with a `code`, an `owner` and

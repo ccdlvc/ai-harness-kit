@@ -185,7 +185,14 @@ def _learn(repo: Path, fid: str, role: str, before: Path, after: Path) -> None:
 
 
 def sync(repo: Path, fid: str) -> None:
-    """Snapshot changed verdicts; emit review_changes_requested; escalate after two rounds; learn from fixes."""
+    """Snapshot changed verdicts; emit review_changes_requested; escalate after two rounds; learn from fixes.
+    Under the feature's lock: a verdict that several processes see at once is one snapshot and one round."""
+    tree = worktree_digest(repo)  # git, so before the lock
+    with feature.locked(repo, fid):
+        _sync(repo, fid, tree)
+
+
+def _sync(repo: Path, fid: str, tree: str | None) -> None:
     fdir = feature.feature_dir(repo, fid)
     rdir = fdir / "review"
     for vfile in sorted(rdir.glob("*.json")) if rdir.is_dir() else []:
@@ -199,11 +206,11 @@ def sync(repo: Path, fid: str) -> None:
         if isinstance(last, dict) and _key(data) == _key(last):
             # the same approval written again after the code changed: the reviewer looked again
             again = data.get("verdict") == "approve" and vfile.stat().st_mtime > snaps[-1].stat().st_mtime \
-                and last.get("_digest") != worktree_digest(repo)
+                and last.get("_digest") != tree
             if again:
-                _snapshot(fdir, vfile.stem, {**data, "_digest": worktree_digest(repo)})
+                _snapshot(fdir, vfile.stem, {**data, "_digest": tree})
             continue
-        snap = _snapshot(fdir, vfile.stem, {**data, "_digest": worktree_digest(repo)})
+        snap = _snapshot(fdir, vfile.stem, {**data, "_digest": tree})
         if data.get("verdict") == "changes_requested":
             rounds = _rounds(fdir, vfile.stem)
             events.emit(repo, "review_changes_requested", feature=fid, role=vfile.stem, round=rounds)
@@ -221,6 +228,11 @@ def decide(repo: Path, fid: str, role: str, choice: str, reason: str) -> None:
         raise ValueError("choice must be accept or rework")
     if not reason.strip():
         raise ValueError("--reason is required: it is recorded with the decision")
+    with feature.locked(repo, fid):
+        _decide(repo, fid, role, choice, reason)
+
+
+def _decide(repo: Path, fid: str, role: str, choice: str, reason: str) -> None:
     fdir = feature.feature_dir(repo, fid)
     vfile = fdir / "review" / f"{role}.json"
     current = read_json(vfile)

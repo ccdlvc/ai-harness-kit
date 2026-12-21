@@ -169,14 +169,16 @@ def _skeleton(repo: Path, fid: str, stage: str, snapshot: Path) -> None:
 
 
 def _store(repo: Path, fid: str, stage: str, data: dict) -> dict:
-    state = feature.load(repo, fid)
-    n = 1 + sum(1 for e in state["intake"] if e.get("stage") == stage)
-    snap = _snapshot(repo, fid, stage, n, data)
-    entry = {"url": data["url"], "adapter": data["adapter"], "stage": stage, "revision": data["revision"],
-             "title": data["title"], "snapshot": str(snap.relative_to(repo)), "sha256": sha256_file(snap),
-             "fetched_at": now_iso()}
-    state["intake"].append(entry)
-    feature.save(repo, state)
+    def add(state: dict) -> tuple[dict, Path]:
+        # numbered and written under the lock: two stores at once never share a snapshot file
+        n = 1 + sum(1 for e in state["intake"] if e.get("stage") == stage)
+        snap = _snapshot(repo, fid, stage, n, data)
+        entry = {"url": data["url"], "adapter": data["adapter"], "stage": stage, "revision": data["revision"],
+                 "title": data["title"], "snapshot": str(snap.relative_to(repo)), "sha256": sha256_file(snap),
+                 "fetched_at": now_iso()}
+        state["intake"].append(entry)
+        return entry, snap
+    entry, snap = feature.update(repo, fid, add)
     if feature.load(repo, fid)["size"] == "standard":
         _skeleton(repo, fid, stage, snap)
     events.emit(repo, "intake_added", feature=fid, stage=stage, adapter=data["adapter"])
@@ -208,16 +210,17 @@ def add_paste(repo: Path, fid: str, stage: str, text: str, source: str | None = 
     data = {"adapter": "mcp" if source else "paste", "url": source or "paste",
             "title": f"{stage} ({'via MCP' if source else 'pasted'})", "text": text,
             "revision": revision or sha256_text(text)[:12]}
-    if source:
-        state = feature.load(repo, fid)
-        for entry in state["intake"]:
-            if entry["url"] == source and entry["stage"] == stage:
-                if entry["revision"] != data["revision"]:
-                    _update(repo, fid, entry, data)
-                    feature.save(repo, state)
-                    feature.refresh(repo, fid)
-                return entry
-    return _store(repo, fid, stage, data)
+    with feature.locked(repo, fid):  # find-or-add is one step: the same source pasted twice is one entry
+        if source:
+            state = feature.load(repo, fid)
+            for entry in state["intake"]:
+                if entry["url"] == source and entry["stage"] == stage:
+                    if entry["revision"] != data["revision"]:
+                        _update(repo, fid, entry, data)
+                        feature.save(repo, state)
+                        feature.refresh(repo, fid)
+                    return entry
+        return _store(repo, fid, stage, data)
 
 
 def mcp_sources(repo: Path, fid: str) -> list[str]:
@@ -235,9 +238,8 @@ def _update(repo: Path, fid: str, entry: dict, data: dict) -> None:
 def refresh(repo: Path, fid: str) -> list[str]:
     """Re-fetch remote sources; rewrite changed snapshots; return stages that became stale."""
     cfg = config.load(repo)
-    state = feature.load(repo, fid)
-    failed = []
-    for entry in state["intake"]:
+    failed, fetched = [], []
+    for entry in feature.load(repo, fid)["intake"]:  # the network, without the lock
         if entry["adapter"] in ("paste", "mcp"):
             continue
         try:
@@ -246,8 +248,14 @@ def refresh(repo: Path, fid: str) -> list[str]:
             failed.append(str(exc))
             continue
         if data["revision"] != entry["revision"]:
-            _update(repo, fid, entry, data)
-    feature.save(repo, state)
+            fetched.append((entry["snapshot"], entry["revision"], data))
+
+    def apply(state: dict) -> None:
+        for snapshot, read, data in fetched:  # only what is still as it was read: another session may have moved it
+            for entry in state["intake"]:
+                if entry["snapshot"] == snapshot and entry["revision"] == read:
+                    _update(repo, fid, entry, data)
+    feature.update(repo, fid, apply)
     stale = feature.refresh(repo, fid)
     if failed:
         events.emit(repo, "intake_refresh_failed", feature=fid, count=len(failed))
