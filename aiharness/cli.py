@@ -439,6 +439,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--case", action="append", help="replay/ab: only this case (repeatable)")
     s.add_argument("--trials", type=int, help="replay/ab: runs per case, per arm for ab (default [evals] trials)")
     s.add_argument("--keep", action="store_true", help="replay/ab: keep the worktrees for inspection")
+    s.add_argument("--seed", type=int, help="ab: decides which arm goes first in which trial (default: a new one)")
+    s.add_argument("--expect", choices=list(replay.OUTCOMES),
+                   help="capture: the outcome every trial of this case must have, else a replay exits 1 "
+                        "(kept when captured again; to drop it, delete the line in the case's case.toml)")
     s.add_argument("--baseline", action="store_true", dest="save_baseline",
                    help="replay/retrieval: save this run as the baseline later runs compare with")
     s = sub.add_parser("claims"); s.add_argument("id", nargs="?")
@@ -650,13 +654,13 @@ def dispatch(a, repo) -> int:
         elif a.action == "capture":
             if not a.feature:
                 raise replay.EvalError("usage: ahk eval capture <feature id> [--head REV]")
-            print(f"golden case written to {replay.capture(repo, a.feature, a.head)}")
+            print(f"golden case written to {replay.capture(repo, a.feature, a.head, a.expect)}")
         elif a.action == "replay":
             res = replay.replay(repo, a.case, a.trials, a.keep, a.save_baseline)
             print(replay.report(res))
-            return 1 if (res.get("compare") or {}).get("regressions") else 0
+            return 1 if (res.get("compare") or {}).get("regressions") or res["unexpected"] else 0
         elif a.action == "ab":
-            print(replay.ab_report(replay.ab(repo, a.case, a.trials, a.keep)))
+            print(replay.ab_report(replay.ab(repo, a.case, a.trials, a.keep, a.seed)))
         elif a.action == "retrieval":
             res = evals.retrieval(repo, a.save_baseline)
             errors = [c for c in res["cases"] if c.get("error")]

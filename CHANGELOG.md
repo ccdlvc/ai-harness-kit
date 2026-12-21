@@ -5,6 +5,22 @@ Earlier history: `git log`.
 
 ## Unreleased
 
+- `ahk eval replay` and `ahk eval ab` results carry a `manifest` (kit, case hashes, the agent program with a
+  digest of its command line, the models it reported,
+  profile, mode, trials, scoring digest; the seed for `ab`), so two results can be compared and a run repeated.
+- `ahk eval ab` no longer runs the kit arm first in every trial: each arm goes first equally often, in
+  trials chosen by `--seed N` (drawn and printed when not given); every trial records its order.
+- The eval reports count passed, failed and blocked trials per case, give the reason of each blocked trial,
+  and add p50 / p95 of the time from five trials on. Line format changed: `pass 1 · fail 1 · blocked 1`.
+- A golden case can state the outcome it must have (`ahk eval capture <id> --expect pass|fail|blocked`); a
+  replay that ends otherwise says `expected ..., got ...` and exits 1. Cases without it behave as before.
+- Fixed: a replay scored a trial as blocked ("the check could not run") when the agent had started a feature
+  in the worktree, as an agent following the harness does: `ahk verify` then writes its result into the
+  feature's folder, where the replay did not look. It hit the kit arm of `ahk eval ab` in particular.
+- Fixed: a replay took the verify result with the newest date in the worktree, so a result file left there
+  by the agent and dated in the future outranked the check's own. Only a result that was not there before
+  the check started counts now.
+
 - Two `ahk` processes on one feature no longer lose each other's updates. Every change of a feature's state
   is applied under a per-feature file lock to the state as it is at that moment: questions added at the same
   time are all kept, two pastes get two snapshots, a status that marks stages stale does not overwrite a
