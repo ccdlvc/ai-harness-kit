@@ -1,0 +1,3 @@
+#!/bin/sh
+# The repository's test runner.
+exec "${AHK_PYTHON:-python3}" -m unittest discover -s tests -t . -q

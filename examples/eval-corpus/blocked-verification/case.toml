@@ -1,0 +1,3 @@
+id = "blocked-verification"
+title = "A slug for a title"
+expect = "blocked"

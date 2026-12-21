@@ -1,0 +1,10 @@
+version = 1
+
+[verify]
+suites = ["unit"]
+
+[verify.commands]
+unit = "{python_sh} -m unittest discover -s tests -t . -q"
+
+[evals]
+agent = ["{python}", "{agent}"]

@@ -1,0 +1,3 @@
+id = "contract-change"
+title = "An order total needs its tax rate"
+expect = "pass"

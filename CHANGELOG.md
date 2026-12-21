@@ -20,6 +20,8 @@ Earlier history: `git log`.
 - Fixed: a replay took the verify result with the newest date in the worktree, so a result file left there
   by the agent and dated in the future outranked the check's own. Only a result that was not there before
   the check started counts now.
+- `examples/eval-corpus/`: five synthetic cases the kit replays against itself in CI with a simulated agent
+  (no model, no network); a kit change that makes a case end differently fails the test suite.
 
 - Two `ahk` processes on one feature no longer lose each other's updates. Every change of a feature's state
   is applied under a per-feature file lock to the state as it is at that moment: questions added at the same

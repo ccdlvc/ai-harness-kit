@@ -1,0 +1,10 @@
+version = 1
+
+[verify]
+suites = ["unit"]
+
+[verify.commands]
+unit = "./bin/check"
+
+[evals]
+agent = ["{python}", "{agent}"]
