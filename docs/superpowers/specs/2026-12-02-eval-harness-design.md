@@ -115,7 +115,8 @@ again.
 LLM rubric grading, parallel trials, agent runs in CI, golden sets for review triggers and gates (unit
 tests cover those).
 
-Added 2026-12-14: `ahk eval ab` (`replay.ab`) runs each case in two arms, alternating per trial. The bare
+Added 2026-12-14: `ahk eval ab` (`replay.ab`) runs each case in two arms, alternating per trial (since
+2026-12-21 balanced and seeded, and every result has a manifest: `2026-12-21-eval-release-gate-design.md`). The bare
 arm skips `ahk render`, removes rendered kit files the repository commits (`_strip_kit`: the harness block
 of `AGENTS.md`, generated agents, managed skills, `.mcp.json`), drops `--plugin-dir` from the agent argv
 (or uses `[evals] agent_bare`) and swaps the closing instruction for one that does not mention the harness.

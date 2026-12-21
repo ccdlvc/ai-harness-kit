@@ -106,6 +106,12 @@ def sign_test(better: int, worse: int) -> float:
     return float(f"{min(1.0, 2 * tail):.4g}")  # significant digits: a tiny p-value never reads as 0
 
 
+def percentile(values, q: float) -> float | None:
+    """Nearest-rank percentile: a value that was measured, never an interpolation between two runs."""
+    values = sorted(v for v in values if isinstance(v, (int, float)) and not isinstance(v, bool))
+    return values[max(0, math.ceil(q / 100 * len(values)) - 1)] if values else None
+
+
 def mean(values) -> float | None:
     values = [v for v in values if isinstance(v, (int, float)) and not isinstance(v, bool)]
     return round(sum(values) / len(values), 3) if values else None

@@ -1,0 +1,3 @@
+id = "stale-intake"
+title = "A shipping fee under a threshold"
+expect = "pass"

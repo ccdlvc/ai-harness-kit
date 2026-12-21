@@ -340,6 +340,7 @@ ahk eval replay --trials 3 --baseline   # replay with the current kit and keep i
 ahk eval replay --trials 3         # pass rate, tokens, cost and time per case, compared with the baseline
 ahk eval mine && ahk eval retrieval --baseline   # retrieval cases from real use, then hit rate / recall / MRR
 ahk eval ab --trials 3             # is the kit worth it here: every case with the kit and without it
+ahk eval capture PROJ-9 --expect blocked   # a case that must end this way: a replay that ends otherwise exits 1
 ```
 
 A replay checks out the commit the feature started from in a throwaway worktree, renders it with the kit
@@ -351,11 +352,25 @@ agent runs are noisy; a case that always passed and now passes none exits 1. An 
 (no credentials, API down) makes the trial *blocked*, not failed. Replays spend real tokens: start with one
 case and one trial. A replay runs the repository's own commands, so only replay repositories you trust.
 
+Every result (`.harness/evals/runs/<run>/result.json`) has a `manifest`: the kit version, the cases with a
+hash of their prompt and hidden tests, the agent program with a digest of its command line (the arguments
+are not stored) and the models it reported, profile, mode, trials,
+and a digest of the scoring conditions (the check commands and this checkout's `[verify]` configuration). Two
+results compare when their case hashes and scoring digests are equal. The report counts passed, failed and
+blocked trials per case, says why a trial was blocked, and adds the median and the 95th percentile of the
+time from five trials on.
+
+A case captured with `--expect` must end that way in every trial, blocked ones included: one trial that
+could not run (no credentials, an outage) also makes `ahk eval replay` exit 1. The case keeps its expectation
+when it is captured again; delete the `expect` line in its `case.toml` to drop it.
+
 `ahk eval ab` runs every case twice per trial: once as a replay, and once without the kit — no plugin, no
 rendered agents, skills, instructions or MCP servers (also when the repository commits them; the team's own
 `AGENTS.md` text, agents and skills stay), and an instruction that only says to work test first and run
 `ahk verify`. Both arms get the same tools and are scored by the same hidden tests in the same rendered
-worktree. It costs twice a replay, and one case with one trial proves nothing: read the interval and the
+worktree. Which arm goes first changes from trial to trial: each arm goes first equally often, and
+`--seed N` decides in which trials (without it a seed is drawn, printed and kept in the manifest, so the run
+can be repeated). It costs twice a replay, and one case with one trial proves nothing: read the interval and the
 sign test. The latest result is kept in `.harness/evals/ab.json`.
 
 ## Skills from public sources

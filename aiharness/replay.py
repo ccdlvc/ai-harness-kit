@@ -4,8 +4,10 @@ Design: docs/superpowers/specs/2026-12-02-eval-harness-design.md
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import random
 import shutil
 import signal
 import subprocess
@@ -14,9 +16,11 @@ import time
 import traceback
 from pathlib import Path, PurePosixPath
 
-from . import changes, config, egress, evals, feature, update
+from . import changes, config, egress, evals, feature, update, verify
 from . import stages as stages_mod
-from .util import git, glob_match, kit_root, load_toml, now_iso, read_json, safe_id, toml_value, write_json
+from .knowledge.redact import redact
+from .util import (git, glob_match, kit_root, load_toml, now_iso, read_json, safe_id, sha256_file, toml_value,
+                   write_json)
 
 INSTRUCTION = ("Implement this feature in this repository, test first, following the repository's harness "
                "instructions. You are done when `ahk verify` passes. No one will answer questions during this "
@@ -27,6 +31,9 @@ BARE_INSTRUCTION = ("Implement this feature in this repository, test first. Run 
 ARMS = ("kit", "bare")  # ahk eval ab: the same case with the kit, and without it
 USAGE_KEYS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
 CONFIG_SUFFIXES = (".toml", ".md")  # the top-level .harness files that define how a run is scored
+OUTCOMES = ("pass", "fail", "blocked")
+MANIFEST_SCHEMA = 1
+PERCENTILES_FROM = 5  # trials of a case before a median and a 95th percentile of its time mean anything
 
 
 class EvalError(Exception):
@@ -130,7 +137,7 @@ def _prompt(repo: Path, cfg: dict, state: dict) -> str:
     return egress.text(cfg, "\n\n".join(parts))
 
 
-def _build(repo: Path, cfg: dict, state: dict, base: str, head: str, out: Path) -> dict:
+def _build(repo: Path, cfg: dict, state: dict, base: str, head: str, out: Path, expect: str | None = None) -> dict:
     ecfg = cfg.get("evals", {})
     hidden, removed = _changed_tests(repo, base, head, changes.test_globs(cfg))
     modes = _modes(repo, head, hidden)
@@ -147,15 +154,18 @@ def _build(repo: Path, cfg: dict, state: dict, base: str, head: str, out: Path) 
     fields = {"id": state["id"], "title": state.get("title") or state["id"], "base": base, "head": head,
               "hidden": hidden, "removed": removed, "executable": [p for p in hidden if modes.get(p) == "100755"],
               "skipped": skipped, "check": ecfg.get("check", "ahk verify"), "captured": now_iso(),
-              "kit": update.version()}
+              "kit": update.version(), **({"expect": expect} if expect else {})}
     (out / "case.toml").write_text("".join(f"{k} = {toml_value(v)}\n" for k, v in fields.items()))
     return _load_case(out)
 
 
-def capture(repo: Path, fid: str, head: str | None = None) -> Path:
+def capture(repo: Path, fid: str, head: str | None = None, expect: str | None = None) -> Path:
     """Turn a shipped feature into a golden case: its start commit, its pre-implementation artifacts as the
     prompt, the test files it changed as the hidden tests. The case must fail at the start commit (otherwise
-    it cannot tell a working agent from an idle one); an earlier case is replaced only by a valid new one."""
+    it cannot tell a working agent from an idle one); an earlier case is replaced only by a valid new one.
+    `expect` is the outcome every replay of it must have; a case captured again keeps the one it had."""
+    if expect not in (None, *OUTCOMES):
+        raise EvalError(f"expect must be one of {', '.join(OUTCOMES)}")
     state = feature.load(repo, fid)
     cfg = config.load(repo)
     base = _commit(repo, state.get("base") or "", "base")
@@ -167,7 +177,11 @@ def capture(repo: Path, fid: str, head: str | None = None) -> Path:
     building = Path(tempfile.mkdtemp(prefix=f".{safe_id(fid, 'feature id')}-", dir=root))
     out = root / safe_id(fid, "feature id")
     try:
-        case = _build(repo, cfg, state, base, head, building)
+        try:  # a case captured again keeps what it expects; a damaged one is simply replaced
+            earlier = load_toml(out / "case.toml").get("expect") if (out / "case.toml").is_file() else None
+        except (OSError, ValueError):
+            earlier = None
+        case = _build(repo, cfg, state, base, head, building, expect or earlier)
         rundir = evals.run_dir(repo, "capture")
         idle = _trial(repo, case, 0, rundir, cfg.get("evals", {}), keep=False, agent=False)
         if idle["outcome"] == "pass":
@@ -194,6 +208,8 @@ def _load_case(path: Path) -> dict:
     missing = [k for k in ("id", "base") if not case.get(k)]
     if missing:
         raise EvalError(f"{path / 'case.toml'}: missing {', '.join(missing)}")
+    if case.get("expect") not in (None, *OUTCOMES):
+        raise EvalError(f"{path / 'case.toml'}: expect must be one of {', '.join(OUTCOMES)}")
     return {**case, "dir": path, "hidden": [_safe_rel(p) for p in case.get("hidden", [])],
             "removed": [_safe_rel(p) for p in case.get("removed", [])],
             "executable": [_safe_rel(p) for p in case.get("executable", [])]}
@@ -346,7 +362,8 @@ def _agent(wt: Path, prompt: str, ecfg: dict, env: dict, logs: Path) -> dict:
     subtype = str(data.get("subtype") or "")
     record = {"rc": rc, "cost": _number(data.get("total_cost_usd")), "turns": _number(data.get("num_turns")),
               "tokens": sum(int(_number(used.get(k)) or 0) for k in USAGE_KEYS) if used else None,
-              "session": data.get("session_id") if isinstance(data.get("session_id"), str) else None}
+              "session": data.get("session_id") if isinstance(data.get("session_id"), str) else None,
+              **({"models": sorted(map(str, data["modelUsage"]))} if isinstance(data.get("modelUsage"), dict) else {})}
     if rc is None:
         return {**record, "decisive": True, "error": "agent timed out"}       # too slow is the kit's result
     if subtype.startswith("error_max"):
@@ -384,20 +401,28 @@ def _restore(case: dict, wt: Path) -> None:
                 target.chmod(0o755)
 
 
-def _verify_outcome(wt: Path, since: float) -> str | None:
-    """The outcome `ahk verify` recorded (its exit code 1 also means "could not run")."""
-    runs = sorted((wt / ".harness" / "verify").glob("*/result.json"), key=lambda p: p.stat().st_mtime)
-    fresh = [p for p in runs if p.stat().st_mtime >= since]
-    return (read_json(fresh[-1], {}) or {}).get("outcome") if fresh else None
+def _verify_results(wt: Path) -> set[Path]:
+    """Every verify result in the worktree. An agent that follows the harness starts a feature, and with an
+    active feature `ahk verify` writes its run into that feature's folder."""
+    return {*(wt / ".harness" / "verify").glob("*/result.json"),
+            *(wt / ".harness" / "features").glob("*/verify/*/result.json")}
+
+
+def _verify_outcome(wt: Path, before: set[Path]) -> str | None:
+    """The outcome `ahk verify` recorded (its exit code 1 also means "could not run"). Only a result that
+    was not there before the check counts: whatever the agent left in the worktree, whenever it is dated,
+    is not the check's word."""
+    new = sorted(_verify_results(wt) - before, key=lambda p: p.stat().st_mtime)
+    return (read_json(new[-1], {}) or {}).get("outcome") if new else None
 
 
 def _score(case: dict, wt: Path, env: dict, ecfg: dict, logs: Path) -> dict:
     check = str(case.get("check") or ecfg.get("check") or "ahk verify")
-    started = time.time()
+    before = _verify_results(wt)
     rc, out, err = _run(check, wt, env, float(ecfg.get("timeout_minutes", 45)) * 60, shell=True)
     (logs / "check.log").write_text((out or "") + (err or ""))
     if check.split()[:2] == ["ahk", "verify"]:
-        outcome = _verify_outcome(wt, started - 1)
+        outcome = _verify_outcome(wt, before)
         outcome = outcome if outcome in ("pass", "fail") else "blocked"
     else:
         outcome = "pass" if rc == 0 else "fail" if rc == 1 else "blocked"
@@ -458,18 +483,84 @@ def _trial(repo: Path, case: dict, n: int, rundir: Path, ecfg: dict, keep: bool,
             shutil.rmtree(tmp, ignore_errors=True)
             subprocess.run(["git", "-C", str(repo), "worktree", "prune"], capture_output=True)
     result.pop("decisive", None)
+    if result.get("error"):  # agent or tool output: it is printed in reports and stored
+        result["error"] = redact("".join(ch if ch.isprintable() else " " for ch in str(result["error"])))
     return {"trial": n, **result, "seconds": round(time.monotonic() - started, 1),
             **({"worktree": str(wt)} if keep else {})}
 
 
-def _summary(runs: list[dict]) -> dict:
+def _summary(runs: list[dict], spread: bool = False) -> dict:
+    """`spread`: the median and the 95th percentile of the time, for the trials of one case that were scored
+    (a blocked trial often ends in a fraction of a second), once there are enough of them."""
     decisive = [r for r in runs if r["outcome"] in ("pass", "fail")]
     passes = sum(r["outcome"] == "pass" for r in decisive)
+    times = [r.get("seconds") for r in decisive] if spread and len(decisive) >= PERCENTILES_FROM else []
     return {"trials": len(runs), "decisive": len(decisive), "passes": passes,
+            "fails": len(decisive) - passes, "blocked": len(runs) - len(decisive),
             "pass_rate": round(passes / len(decisive), 3) if decisive else None,
             "interval": evals.wilson(passes, len(decisive)) if decisive else None,
             "tokens": evals.mean(r.get("tokens") for r in runs), "cost": evals.mean(r.get("cost") for r in runs),
-            "seconds": evals.mean(r.get("seconds") for r in runs)}
+            "seconds": evals.mean(r.get("seconds") for r in runs),
+            "p50": evals.percentile(times, 50), "p95": evals.percentile(times, 95)}
+
+
+def _row(case: dict, runs: list[dict]) -> dict:
+    """One case of a result. A case that says what it expects lists the outcomes that were something else."""
+    row = {"id": case["id"], "title": case.get("title"), **_summary(runs, spread=True), "runs": runs}
+    if case.get("expect"):
+        row.update(expect=case["expect"], unexpected=sorted({r["outcome"] for r in runs} - {case["expect"]}))
+    return row
+
+
+def _case_hash(case: dict) -> str:
+    """What a case is: its fields (not when or by which kit it was captured), its prompt, its hidden tests."""
+    digest = hashlib.sha256()
+    fields = {k: v for k, v in load_toml(case["dir"] / "case.toml").items() if k not in ("captured", "kit")}
+    digest.update(json.dumps(fields, sort_keys=True, default=str).encode())
+    for rel in ["prompt.md", *(f"hidden/{p}" for p in sorted(case.get("hidden", [])))]:
+        path = case["dir"] / rel
+        content = sha256_file(path) if path.is_file() and not path.is_symlink() else "-"
+        digest.update(f"\0{rel}\0{content}".encode())
+    return digest.hexdigest()
+
+
+def _command(argv) -> dict:
+    """An agent command in a manifest: its program and a digest of the whole of it. The arguments themselves
+    stay out: they may hold a path or a credential, and a result can be committed (the baseline)."""
+    argv = [str(a) for a in argv or []]
+    return {"program": Path(argv[0]).name if argv else None,
+            "digest": hashlib.sha256(json.dumps(argv).encode()).hexdigest()}
+
+
+def _manifest(cfg: dict, cases: list[dict], trials: int, suite: str, seed: int | None = None) -> dict:
+    """What a result was measured on: enough to tell whether two results compare, and to run this one again.
+    `scoring` is over this checkout's configuration; a configuration the repository commits is also fixed by
+    each case's start commit, which is part of the case hash."""
+    ecfg = cfg.get("evals", {})
+    checks = {c["id"]: str(c.get("check") or ecfg.get("check") or "ahk verify") for c in cases}
+    scoring = json.dumps({"checks": checks, "verify": verify.config_digest(cfg)}, sort_keys=True)
+    return {"schema_version": MANIFEST_SCHEMA, "suite": suite, "kit": update.version(),
+            "cases": [{"id": c["id"], "hash": _case_hash(c)} for c in cases],
+            "agent": _command(ecfg.get("agent")), "models": [],
+            **({"agent_bare": _command(ecfg.get("agent_bare") or _bare_argv(ecfg.get("agent", [])))}
+               if suite == "ab" else {}),
+            "profile": cfg.get("profile"), "mode": cfg.get("mode", "company"), "trials": trials,
+            "budget_usd": ecfg.get("budget_usd"), "timeout_minutes": ecfg.get("timeout_minutes"),
+            "scoring": hashlib.sha256(scoring.encode()).hexdigest(), **({} if seed is None else {"seed": seed})}
+
+
+def _models(runs) -> list[str]:
+    return sorted({model for run in runs for model in run.get("models", [])})
+
+
+def arm_order(seed: int, case_id: str, trials: int) -> list[list[str]]:
+    """For each trial of a case, which arm runs first. Over the trials each arm goes first equally often (one
+    more for one of them when the number is odd); the seed decides which trials, and gives them again."""
+    rnd = random.Random(f"{seed}:{case_id}")
+    turn = rnd.randrange(len(ARMS))
+    firsts = [ARMS[(turn + n) % len(ARMS)] for n in range(trials)]
+    rnd.shuffle(firsts)
+    return [[first, *(arm for arm in ARMS if arm != first)] for first in firsts]
 
 
 def _delta(now, before) -> float | None:
@@ -498,30 +589,36 @@ def compare(current: dict, baseline: dict) -> dict:
 
 
 def _plan(repo: Path, case_ids: list[str] | None, trials: int | None) -> tuple[dict, list[dict], int]:
-    ecfg = config.load(repo).get("evals", {})
+    cfg = config.load(repo)
     cases = load_cases(repo, case_ids)
-    trials = int(trials or ecfg.get("trials", 1))
+    trials = int(trials or cfg.get("evals", {}).get("trials", 1))
     if trials < 1:
         raise EvalError("trials must be at least 1")
-    return ecfg, cases, trials
+    return cfg, cases, trials
 
 
-def ab(repo: Path, case_ids: list[str] | None = None, trials: int | None = None, keep: bool = False) -> dict:
+def ab(repo: Path, case_ids: list[str] | None = None, trials: int | None = None, keep: bool = False,
+       seed: int | None = None) -> dict:
     """Every case with the kit and without it (no plugin, no rendered files, the plain instruction), scored by
-    the same hidden tests. Trials alternate between the arms so both see the same conditions."""
-    ecfg, cases, trials = _plan(repo, case_ids, trials)
+    the same hidden tests. Which arm goes first changes from trial to trial, balanced and decided by the seed
+    (`arm_order`), so that whatever drifts during a run does not favour one arm."""
+    cfg, cases, trials = _plan(repo, case_ids, trials)
+    ecfg = cfg.get("evals", {})
+    seed = random.SystemRandom().randrange(2 ** 31) if seed is None else int(seed)
+    manifest = _manifest(cfg, cases, trials, "ab", seed)
     rundir = evals.run_dir(repo, "ab")
     rows: dict[str, list[dict]] = {arm: [] for arm in ARMS}
     for case in cases:
         runs: dict[str, list[dict]] = {arm: [] for arm in ARMS}
-        for n in range(1, trials + 1):
-            for arm in ARMS:
-                runs[arm].append(_trial(repo, case, n, rundir, ecfg, keep, arm=arm))
+        for n, order in enumerate(arm_order(seed, case["id"], trials), start=1):
+            for arm in order:
+                runs[arm].append({**_trial(repo, case, n, rundir, ecfg, keep, arm=arm), "order": order})
         for arm in ARMS:
-            rows[arm].append({"id": case["id"], "title": case.get("title"), **_summary(runs[arm]), "runs": runs[arm]})
+            rows[arm].append(_row(case, runs[arm]))
     arms = {arm: {"cases": rows[arm], "overall": _summary([r for row in rows[arm] for r in row["runs"]])}
             for arm in ARMS}
-    result = {"kit": update.version(), "run": rundir.name, "arms": arms,
+    manifest["models"] = _models(r for arm in ARMS for row in rows[arm] for r in row["runs"])
+    result = {"kit": update.version(), "run": rundir.name, "manifest": manifest, "arms": arms,
               "compare": compare(arms["kit"], {**arms["bare"], "kit": "no kit"})}
     write_json(rundir / "result.json", result)
     write_json(repo / ".harness" / "evals" / "ab.json", result)  # the latest measurement
@@ -532,14 +629,35 @@ def _rate(row: dict) -> str:
     return "n/a (blocked)" if row["pass_rate"] is None else f"{row['passes']}/{row['decisive']}"
 
 
+def _counts(row: dict) -> str:
+    """Every trial, by how it ended. A result written before the counts existed still has what gives them."""
+    fails = row.get("fails", row["decisive"] - row["passes"])
+    blocked = row.get("blocked", row["trials"] - row["decisive"])
+    spread = f" · p50 {row['p50']}s · p95 {row['p95']}s" if row.get("p50") is not None else ""
+    return f"pass {row['passes']} · fail {fails} · blocked {blocked}{spread}"
+
+
+def _blocked(row: dict, label: str = "") -> list[str]:
+    """Why each blocked trial of a case could not be scored."""
+    return [f"    blocked ({label}trial {r.get('trial')}): {r.get('error') or 'the check could not run'}"
+            for r in row.get("runs", []) if r.get("outcome") == "blocked"]
+
+
 def ab_report(result: dict) -> str:
     kit, bare = result["arms"]["kit"], result["arms"]["bare"]
-    lines = [f"kit {result['kit']} · run {result['run']} · with the kit vs without it"]
+    manifest = result.get("manifest") or {}
+    lines = [f"kit {result['kit']} · run {result['run']} · with the kit vs without it",
+             "controlled comparison: the same cases, hidden tests and scoring in both arms"
+             + (f" · seed {manifest['seed']}" if "seed" in manifest else "")]
+    if manifest.get("trials") == 1:
+        lines.append("one trial per arm: this run only checks that the pipeline works, it measures nothing")
     pairs = list(zip(kit["cases"], bare["cases"])) + [({"id": "overall", **kit["overall"]}, bare["overall"])]
     for with_kit, without in pairs:
         lines.append(f"  {with_kit['id']}: with the kit {_rate(with_kit)} · without {_rate(without)} · tokens "
                      f"{with_kit['tokens']} vs {without['tokens']} · ${with_kit['cost']} vs ${without['cost']} · "
                      f"{with_kit['seconds']}s vs {without['seconds']}s")
+        lines.append(f"    with the kit: {_counts(with_kit)} · without: {_counts(without)}")
+        lines += _blocked(with_kit, "with the kit, ") + _blocked(without, "without, ")
     cmp_ = result["compare"]
     lines.append(f"cases where the kit did better: {cmp_['better']}, worse: {cmp_['worse']} (sign test "
                  f"p={cmp_['p']}; a difference needs several cases and trials to mean anything)")
@@ -548,14 +666,15 @@ def ab_report(result: dict) -> str:
 
 def replay(repo: Path, case_ids: list[str] | None = None, trials: int | None = None, keep: bool = False,
            save_baseline: bool = False) -> dict:
-    ecfg, cases, trials = _plan(repo, case_ids, trials)
+    cfg, cases, trials = _plan(repo, case_ids, trials)
+    ecfg = cfg.get("evals", {})
+    manifest = _manifest(cfg, cases, trials, "replay")
     rundir = evals.run_dir(repo, "replay")
-    rows = []
-    for case in cases:
-        runs = [_trial(repo, case, n, rundir, ecfg, keep) for n in range(1, trials + 1)]
-        rows.append({"id": case["id"], "title": case.get("title"), **_summary(runs), "runs": runs})
+    rows = [_row(case, [_trial(repo, case, n, rundir, ecfg, keep) for n in range(1, trials + 1)]) for case in cases]
     every = [r for row in rows for r in row["runs"]]
-    result = {"kit": update.version(), "run": rundir.name, "cases": rows, "overall": _summary(every)}
+    manifest["models"] = _models(every)
+    result = {"kit": update.version(), "run": rundir.name, "manifest": manifest, "cases": rows,
+              "overall": _summary(every), "unexpected": [row["id"] for row in rows if row.get("unexpected")]}
     baseline = read_json(_baseline_file(repo), None)
     if isinstance(baseline, dict):
         result["compare"] = compare(result, baseline)
@@ -570,12 +689,16 @@ def report(result: dict) -> str:
     lines = [f"kit {result['kit']} · run {result['run']}"]
     deltas = {c["id"]: c for c in (result.get("compare") or {}).get("cases", [])}
     for case in result["cases"] + [{"id": "overall", **result["overall"]}]:
-        rate = _rate(case)
         interval = f" [{case['interval'][0]:.2f}–{case['interval'][1]:.2f}]" if case.get("interval") else ""
         change = deltas.get(case["id"])
         note = f" · Δ pass {change['pass_rate']:+.2f}" if change else ""
-        lines.append(f"  {case['id']}: pass {rate}{interval} · tokens {case['tokens']} · ${case['cost']} · "
+        if case.get("unexpected"):  # the case says how it must end
+            note += f" · expected {case['expect']}, got {', '.join(case['unexpected'])}"
+        lines.append(f"  {case['id']}: {_counts(case)}{interval} · tokens {case['tokens']} · ${case['cost']} · "
                      f"{case['seconds']}s{note}")
+        lines += _blocked(case)
+    if result.get("unexpected"):
+        lines.append(f"not as expected: {', '.join(result['unexpected'])}")
     if result.get("compare"):
         cmp_ = result["compare"]
         lines.append(f"vs baseline {cmp_['baseline_kit']}: {cmp_['better']} better, {cmp_['worse']} worse "
