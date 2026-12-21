@@ -1,7 +1,11 @@
 """Feature checkpoint: stage records with checksums, stale propagation, questions, next action."""
 from __future__ import annotations
 
+import contextlib
+import os
 import re
+import tempfile
+import threading
 from pathlib import Path
 
 from . import checks, config, events, projects, stages as stages_mod
@@ -10,11 +14,21 @@ from .judge import ledger
 from .judge.kev import JudgeUnavailable
 from .util import git, kit_root, now_iso, read_json, safe_id, sha256_file, sha256_text, write_json
 
+try:
+    import fcntl
+except ImportError:  # no file locks here: writers are not serialized, as for the ledger
+    fcntl = None
+
 OK_VERDICTS = {"approve", "auto-approve"}
+_HELD = threading.local()  # lock files this thread holds, so a writer can call another writer
 
 
 class FeatureError(Exception):
     pass
+
+
+class Conflict(FeatureError):
+    """The feature changed under a command that had already read it: nothing was written, run it again."""
 
 
 class NeedsConfirmation(FeatureError):
@@ -49,15 +63,58 @@ def save(repo: Path, state: dict) -> None:
     write_json(state_path(repo, state["id"]), state)
 
 
+@contextlib.contextmanager
+def locked(repo: Path, fid: str):
+    """Hold the feature's lock: one writer of its state at a time, across processes and threads.
+
+    Keep it short: read, modify, write. Nothing that waits (network, judge, test runs) belongs inside. The
+    thread that holds it may take it again. A killed holder releases it; waiting has no timeout."""
+    path = feature_dir(repo, fid) / "state.lock"
+    held = _HELD.__dict__.setdefault("paths", set())
+    if fcntl is None or str(path) in held or not path.parent.is_dir():
+        yield
+        return
+    with path.open("a") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+        except OSError:  # a mount without lock support: go on unserialized, as where there is no fcntl
+            yield
+            return
+        held.add(str(path))
+        try:
+            yield
+        finally:
+            held.discard(str(path))
+            fcntl.flock(handle, fcntl.LOCK_UN)
+
+
+def update(repo: Path, fid: str, change):
+    """Apply `change(state)` to the state as it is now, under the feature's lock, and save it. Every writer
+    goes through here (or holds `locked` itself), so two of them never overwrite each other."""
+    with locked(repo, fid):
+        state = load(repo, fid)
+        result = change(state)
+        save(repo, state)
+        return result
+
+
 def active(repo: Path) -> str | None:
     marker = repo / ".harness" / "active"
     return marker.read_text().strip() if marker.is_file() else None
 
 
 def set_active(repo: Path, fid: str) -> None:
+    """Replace the marker in one step: a reader sees the old feature or the new one, never an empty file."""
     marker = repo / ".harness" / "active"
     marker.parent.mkdir(parents=True, exist_ok=True)
-    marker.write_text(fid + "\n")
+    fd, tmp = tempfile.mkstemp(dir=marker.parent, prefix=".active.")
+    try:
+        with os.fdopen(fd, "w") as handle:
+            handle.write(fid + "\n")
+        os.replace(tmp, marker)
+    except OSError:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def _small_template(fid: str, title: str, stage_list: list[dict]) -> str:
@@ -154,10 +211,8 @@ def _rel(repo: Path, path: Path) -> str:
         raise FeatureError(f"{path} is outside the repository") from exc
 
 
-def refresh(repo: Path, fid: str) -> list[str]:
-    """Mark stages whose pinned files changed, and everything downstream, as stale."""
-    state = load(repo, fid)
-    stage_list = stages_mod.load(config.load(repo))
+def _mark_stale(repo: Path, state: dict, stage_list: list[dict]) -> list[str]:
+    """In `state`: stages whose pinned files changed, and everything downstream, become stale."""
     changed = []
     for sid, rec in state["stages"].items():
         if rec.get("status") != "recorded":
@@ -171,8 +226,18 @@ def refresh(repo: Path, fid: str) -> list[str]:
         for down in stages_mod.downstream(stage_list, sid):
             if state["stages"].get(down, {}).get("status") == "recorded":
                 state["stages"][down]["status"] = "stale"
+    return changed
+
+
+def refresh(repo: Path, fid: str) -> list[str]:
+    """Mark stages whose pinned files changed, and everything downstream, as stale."""
+    stage_list = stages_mod.load(config.load(repo))
+    with locked(repo, fid):  # comparing digests is local and quick; a writer waits rather than being overwritten
+        state = load(repo, fid)
+        changed = _mark_stale(repo, state, stage_list)
+        if changed:
+            save(repo, state)
     if changed:
-        save(repo, state)
         events.emit(repo, "stale", feature=fid, stages=changed)
     return changed
 
@@ -184,8 +249,11 @@ def _blocking_questions(state: dict, scope: set[str]) -> list[dict]:
 
 def check_before(repo: Path, fid: str, target: str) -> list[str]:
     refresh(repo, fid)
-    state = load(repo, fid)
-    stage_list = stages_mod.load(config.load(repo))
+    return _problems(load(repo, fid), stages_mod.load(config.load(repo)), target)
+
+
+def _problems(state: dict, stage_list: list[dict], target: str) -> list[str]:
+    """What stands in the way of `target` in this state."""
     problems = []
     for sid in stages_mod.upstream(stage_list, target):
         status = state["stages"].get(sid, {}).get("status", "pending")
@@ -301,13 +369,12 @@ def record(repo: Path, fid: str, sid: str, artifacts: list[str] | None = None,
     for extra in artifacts or []:
         path = Path(extra)
         art_entries.append({"path": _rel(repo, path), "sha256": sha256_file(repo / _rel(repo, path))})
+    judged = [(a["path"], a["sha256"]) for a in art_entries] + _snapshots(repo, state, sid)
     ctx = {"text": text, "feature_dir": fdir, "repo": repo, "stage": sid}
     failed = [msg for name in stage.get("exit", {}).get("checks", []) for ok, msg in [checks.run(name, ctx)] if not ok]
     if failed:
         raise FeatureError(f"exit checks failed for {sid}:\n  " + "\n  ".join(failed))
-    refs = [f"{a['path']}@{a['sha256'][:12]}" for a in art_entries]
-    refs += [f"{s['snapshot']}@{(sha256_file(repo / s['snapshot']) or '')[:12]}"
-             for s in state.get("intake", []) if s.get("stage") == sid and s.get("snapshot")]
+    refs = [f"{path}@{(digest or '')[:12]}" for path, digest in judged]
     backend, failing = _judge_checks(repo, cfg, fid, sid, text, stage.get("exit", {}).get("judge", []), refs)
     carried = None
     if failing and not confirm:
@@ -321,14 +388,26 @@ def record(repo: Path, fid: str, sid: str, artifacts: list[str] | None = None,
         if carried is None:
             _save_confirmation(fdir, sid, failing)
     pin_entries = [{"path": _rel(repo, Path(p)), "sha256": sha256_file(repo / _rel(repo, Path(p)))} for p in pins]
-    pin_entries += [{"path": s["snapshot"], "sha256": sha256_file(repo / s["snapshot"])}
-                    for s in state.get("intake", []) if s.get("stage") == sid and s.get("snapshot")]
-    state["stages"][sid] = {"status": "recorded", "recorded_at": now_iso(), "artifacts": art_entries,
-                            "pins": pin_entries, "judge": backend,
-                            "user_confirmed": "carried" if carried is not None else bool(failing)}
-    nxt = next((s["id"] for s in stage_list if state["stages"][s["id"]]["status"] != "recorded"), None)
-    state["stage"] = nxt or "done"
-    save(repo, state)
+    with locked(repo, fid):  # everything above ran without the lock: the feature may have moved on meanwhile
+        state = load(repo, fid)
+        gone_stale = _mark_stale(repo, state, stage_list)  # in memory: a conflict writes nothing
+        moved = _problems(state, stage_list, sid)
+        now = _inputs(repo, state, stage, sid, artifacts)
+        moved += [f"{path} changed" for path, digest in judged if (path, digest) not in now]
+        moved += [f"{path} was added" for path, _ in now if path not in {p for p, _ in judged}]
+        if moved:
+            raise Conflict(f"conflict: {sid} changed while it was being recorded ({'; '.join(moved)}); "
+                           "run the command again")
+        pin_entries += [{"path": s["snapshot"], "sha256": sha256_file(repo / s["snapshot"])}
+                        for s in state.get("intake", []) if s.get("stage") == sid and s.get("snapshot")]
+        state["stages"][sid] = {"status": "recorded", "recorded_at": now_iso(), "artifacts": art_entries,
+                                "pins": pin_entries, "judge": backend,
+                                "user_confirmed": "carried" if carried is not None else bool(failing)}
+        nxt = next((s["id"] for s in stage_list if state["stages"][s["id"]]["status"] != "recorded"), None)
+        state["stage"] = nxt or "done"
+        save(repo, state)
+    if gone_stale:  # a later stage whose sources changed during the wait
+        events.emit(repo, "stale", feature=fid, stages=gone_stale)
     events.emit(repo, "stage_recorded", feature=fid, stage=sid, judge=backend)
     if nxt is None:
         events.emit(repo, "feature_done", feature=fid)
@@ -336,6 +415,21 @@ def record(repo: Path, fid: str, sid: str, artifacts: list[str] | None = None,
     elif stages_mod.get(stage_list, nxt).get("task_type") == "implement":
         state["skeletons"] = _skeletons(repo, fid)  # reported by the caller, not saved
     return state
+
+
+def _inputs(repo: Path, state: dict, stage: dict, sid: str, artifacts: list[str] | None) -> list[tuple]:
+    """(path, digest) of what a record of this stage rests on: its artifact (the section, for a small
+    feature), the extra artifacts, and the intake snapshots of the stage."""
+    main = artifact_path(repo, state, stage)
+    entry = {"path": _rel(repo, main), **({"section": sid} if state["size"] == "small" else {})}
+    found = [(entry["path"], _digest(repo, state, entry))]
+    found += [(_rel(repo, Path(extra)), sha256_file(repo / _rel(repo, Path(extra)))) for extra in artifacts or []]
+    return found + _snapshots(repo, state, sid)
+
+
+def _snapshots(repo: Path, state: dict, sid: str) -> list[tuple]:
+    return [(s["snapshot"], sha256_file(repo / s["snapshot"]))
+            for s in state.get("intake", []) if s.get("stage") == sid and s.get("snapshot")]
 
 
 def _skeletons(repo: Path, fid: str) -> list[dict]:
@@ -366,11 +460,12 @@ def _close(repo: Path, fid: str, fdir: Path) -> None:
 
 
 def add_question(repo: Path, fid: str, text: str, owner: str = "product", affects: list[str] | None = None) -> str:
-    state = load(repo, fid)
-    qid = f"Q{len(state['questions']) + 1}"
-    state["questions"].append({"id": qid, "text": text, "owner": owner, "affects": affects or [],
-                               "status": "open", "created": now_iso()})
-    save(repo, state)
+    def add(state: dict) -> str:
+        qid = f"Q{len(state['questions']) + 1}"  # numbered under the lock: two adds never share an id
+        state["questions"].append({"id": qid, "text": text, "owner": owner, "affects": affects or [],
+                                   "status": "open", "created": now_iso()})
+        return qid
+    qid = update(repo, fid, add)
     events.emit(repo, "question_added", feature=fid, question=qid, owner=owner)
     return qid
 
@@ -383,16 +478,11 @@ def _question(state: dict, qid: str) -> dict:
 
 
 def assume(repo: Path, fid: str, qid: str, assumption: str) -> None:
-    state = load(repo, fid)
-    _question(state, qid)["assumption"] = assumption
-    save(repo, state)
+    update(repo, fid, lambda state: _question(state, qid).update(assumption=assumption))
 
 
 def resolve(repo: Path, fid: str, qid: str, answer: str) -> None:
-    state = load(repo, fid)
-    q = _question(state, qid)
-    q.update(status="resolved", answer=answer, resolved=now_iso())
-    save(repo, state)
+    update(repo, fid, lambda state: _question(state, qid).update(status="resolved", answer=answer, resolved=now_iso()))
 
 
 STATUS_SCHEMA = 1
