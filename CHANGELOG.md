@@ -48,6 +48,9 @@ Earlier history: `git log`.
   there with a message. Links inside the repository are followed as before.
 - Security: the `id` and `artifact` of a stage in `[[stage_overrides]]` must be plain names: a repository's own
   `harness.toml` could make `ahk artifact` and `ahk intake` create a file of its choice anywhere.
+  **Rename before you update** if yours use anything but ASCII letters, digits, `.`, `_` and `-`, or do not start
+  with a letter or digit: `Biz spec.md` or `design/api.md` now stops every command that reads the stages. The
+  same holds for the `id` of an eval case (those from `ahk eval capture` are fine).
 - `ahk update` refreshes the plugin from the kit's folder, so an install made only for one project is updated
   with `claude plugin update` there.
 - `ahk eval retrieval --runs N`: p50 / p95 of prepare and expand time, how often each engine answered and the
