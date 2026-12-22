@@ -28,6 +28,10 @@ Earlier history: `git log`.
   as a trusted layer. A `.harness/context/packs` that points outside the
   repository is refused, and pruning deletes pack files only. `expand` also checks the classification the
   document has now.
+- Security: code in the opened repository no longer runs through `ahk`. The launcher starts Python isolated (`-I`), so an
+  `aiharness/` folder or a `json.py` there is not imported (every command and hook was affected). `npx` starts
+  mcp-local-rag with `--prefix <harness home>/rag`, so the repository's `node_modules` and `.npmrc` are ignored;
+  run `ahk render` to refresh the `local-rag` entry of an existing `.mcp.json`.
 - `ahk eval retrieval --runs N`: p50 / p95 of prepare and expand time, how often each engine answered and the
   fallbacks by reason. `examples/retrieval-corpus/`: a fixed synthetic corpus to measure on.
 

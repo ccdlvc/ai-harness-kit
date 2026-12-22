@@ -35,6 +35,12 @@ def harness_home() -> Path:
     return Path(os.environ.get("AHK_HOME", Path.home() / ".ai-harness")).expanduser()
 
 
+def npx_rag(version: str, *flags: str) -> list[str]:
+    """The command line of mcp-local-rag. npx prefers a package in `node_modules`, and settings in `.npmrc`, of
+    the project it runs in; `--prefix` makes that the harness home, never the opened repository."""
+    return ["npx", "--prefix", str(harness_home().absolute() / "rag"), "-y", *flags, f"mcp-local-rag@{version}"]
+
+
 def load_toml(path: Path) -> dict:
     if not path.is_file():
         return {}

@@ -21,7 +21,7 @@ from pathlib import Path
 from .. import egress
 from .. import judge as judge_mod
 from ..judge.kev import JudgeUnavailable
-from ..util import harness_home, in_eval, read_json, sha256_text, words, write_json
+from ..util import harness_home, in_eval, npx_rag, read_json, sha256_text, words, write_json
 from . import frontmatter, scopes
 
 DROP_STATUS = {"deprecated", "archived"}
@@ -68,8 +68,9 @@ def _rag_cmd(cfg: dict) -> list[str] | None:
     version = cfg.get("knowledge", {}).get("rag_version", "0.23.3")
     # --prefer-offline: the version is pinned and installed by `ahk install rag`, so the registry is not asked
     # on every call (measured: 0.3-10 s per call, with stalls up to the timeout)
-    return ["npx", "-y", "--prefer-offline", f"mcp-local-rag@{version}", "--db-path",
-            str(harness_home() / "rag" / "lancedb"), "--cache-dir", str(harness_home() / "cache" / "models")]
+    home = harness_home().absolute()  # `_run` starts it in another directory
+    return [*npx_rag(version, "--prefer-offline"), "--db-path", str(home / "rag" / "lancedb"),
+            "--cache-dir", str(home / "cache" / "models")]
 
 
 RETRY_AFTER = 600  # seconds before a directory whose sync failed is tried again, unless its files change
@@ -87,9 +88,10 @@ def _budget(cfg: dict) -> float:
 def _run(argv: list[str], timeout: float) -> subprocess.CompletedProcess:
     """subprocess.run in its own process group: on a timeout or an interrupt (Ctrl-C does not reach another
     session) the whole group is stopped, because `npx` starts `node`, which would go on syncing (and writing
-    the index) after `npx` itself was killed."""
+    the index) after `npx` itself was killed. It runs in the RAG's own folder: mcp-local-rag reads a
+    configuration from the current directory, which may be a cloned repository."""
     with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                          start_new_session=True) as proc:
+                          cwd=harness_home() / "rag", start_new_session=True) as proc:
         try:
             out, err = proc.communicate(timeout=max(timeout, 0.01))
         except BaseException:

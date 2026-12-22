@@ -15,7 +15,7 @@ from unittest import mock
 
 import fake_rag
 from helpers import KIT, TempRepoCase
-from aiharness import cli, config, context, doctor, evals, mcp_server
+from aiharness import cli, config, context, doctor, evals, init, install, mcp_server
 from aiharness.knowledge import search
 
 DOC = "# Refunds\n\nA carrier is refunded when a door fault prevents the drop.\n"
@@ -384,6 +384,29 @@ class ReviewSearchTest(RagCase):
                 self.write(".harness/harness.toml", f"version = 1\n{line}\n")
                 with self.subTest(line), self.assertRaises(config.ConfigError):
                     config.load(self.repo)
+
+    def test_npx_never_resolves_the_rag_package_from_the_clone(self):
+        """npx prefers `node_modules` and `.npmrc` of the directory it runs in, and the RAG reads a config there."""
+        npx, ran = self.tmp / "bin" / "npx", self.tmp / "ran-in"
+        npx.write_text(f'#!/bin/sh\npwd -P >> "{ran}"\necho "[]"\n')
+        cwd = os.getcwd()
+        self.addCleanup(os.chdir, cwd)
+        os.chdir(self.repo)
+        cfg, rag = config.load(self.repo), self.home / "rag"
+        self.assertEqual(self.find()[1]["engine"], "rag")
+        self.assertEqual(set(ran.read_text().split()), {str(rag.resolve())})      # the sync and the query
+        served = json.loads(init._mcp(self.repo, cfg))["mcpServers"]["local-rag"]
+        for argv in (search._rag_cmd(cfg), install.install("rag", dry_run=True)[0].split(),
+                     [served["command"], *served["args"]]):
+            self.assertEqual(argv[:3], ["npx", "--prefix", str(rag)])
+
+    def test_the_rag_installs_into_a_new_harness_home(self):
+        """npx fails when its --prefix folder does not exist."""
+        npx = self.tmp / "bin" / "npx"
+        npx.write_text('#!/bin/sh\n[ "$1" = --prefix ] && [ -d "$2" ]\n')
+        shutil.rmtree(self.home / "rag")
+        install.install("rag")
+        self.assertTrue((self.home / "rag" / ".installed").exists())
 
     def test_an_mcp_search_logs_its_engine(self):
         with self.env(QUERY_EXIT=1):
