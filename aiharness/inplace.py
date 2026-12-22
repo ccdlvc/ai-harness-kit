@@ -10,6 +10,7 @@ working. Safety rules:
 - restores are atomic (temporary copy, then rename), run with SIGINT/SIGTERM blocked, entry by entry;
 - a file whose backup is missing is never deleted; a file someone else changed during the swap is kept and
   its original saved beside it as `<file>.ahk-orig-<time>`;
+- a journal counts only when this machine wrote it for this checkout (signed): a clone can commit one;
 - journal entries are validated (paths inside the repository, backups inside the swap folder) before use;
 - `recover`, run by every `ahk` command, finishes what an interrupted run left (kill -9, power loss).
 """
@@ -26,6 +27,8 @@ import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
+
+from . import evidence
 
 
 class SwapError(Exception):
@@ -62,11 +65,17 @@ def _touch(path: Path) -> None:
         pass  # a read-only or foreign file: content is right, only the build-cache hint is lost
 
 
+def _reserved(parts: tuple[str, ...]) -> bool:
+    """A git folder anywhere or the harness folder, in any letter case: macOS and Windows open `.GIT` as `.git`."""
+    names = [p.casefold() for p in parts]
+    return ".git" in names or names[0] == ".harness"
+
+
 def _check_path(repo: Path, rel: object, existing: bool) -> Path:
     parts = PurePosixPath(str(rel)).parts
     path = repo / str(rel)
     if not isinstance(rel, str) or not parts or PurePosixPath(rel).is_absolute() or ".." in parts \
-            or parts[0] in (".git", ".harness") or not path.parent.resolve().is_relative_to(repo.resolve()) \
+            or _reserved(parts) or not path.parent.resolve().is_relative_to(repo.resolve()) \
             or path.is_symlink() or (existing and path.exists() and not path.is_file()):
         raise SwapError(f"{rel}: not a regular file inside the repository")
     return path
@@ -90,9 +99,10 @@ def _fsync_dir(folder: Path) -> None:
 def _write_journal(repo: Path, entries: list[dict]) -> None:
     folder = _dir(repo)
     folder.mkdir(parents=True, exist_ok=True)
+    journal = evidence.sign({"pid": os.getpid(), "repo": str(repo.resolve()), "entries": entries})
     tmp = folder / "journal.json.tmp"
     with tmp.open("w") as handle:
-        handle.write(json.dumps({"pid": os.getpid(), "entries": entries}))
+        handle.write(json.dumps(journal))
         handle.flush()
         os.fsync(handle.fileno())
     os.replace(tmp, folder / "journal.json")
@@ -103,7 +113,10 @@ def _read_journal(repo: Path) -> list[dict]:
     """Validated journal entries; SwapError when the journal cannot be trusted (left in place for a person)."""
     path = _dir(repo) / "journal.json"
     try:
-        entries = json.loads(path.read_text())["entries"]
+        journal = json.loads(path.read_text())
+        entries = journal["entries"]
+        if not evidence.valid(journal) or journal.get("repo") != str(repo.resolve()):
+            raise ValueError("not written by ahk on this machine for this checkout")
         if not isinstance(entries, list):
             raise ValueError("entries is not a list")
         for entry in entries:
@@ -113,7 +126,7 @@ def _read_journal(repo: Path) -> list[dict]:
                     or not all(_plain_dir(d) for d in entry.get("made_dirs") or []):
                 raise ValueError("malformed entry")
             _check_path(repo, entry.get("path"), existing=False)
-    except (OSError, ValueError, KeyError, TypeError, SwapError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, SwapError, evidence.EvidenceError) as exc:
         raise SwapError(f"the swap journal {path} cannot be trusted ({exc}); its backups in {_dir(repo) / 'files'} "
                         "hold the original files — restore them by hand, then delete the journal") from exc
     return entries
@@ -122,7 +135,7 @@ def _read_journal(repo: Path) -> list[dict]:
 def _plain_dir(value: object) -> bool:
     parts = PurePosixPath(str(value)).parts
     return isinstance(value, str) and bool(parts) and not PurePosixPath(value).is_absolute() and ".." not in parts \
-        and parts[0] not in (".git", ".harness")
+        and not _reserved(parts)
 
 
 def _replace_with(path: Path, backup: Path) -> None:
@@ -194,7 +207,7 @@ def _recover_held(repo: Path) -> list[str]:
 @contextmanager
 def _lock(repo: Path, wait: bool):
     _dir(repo).mkdir(parents=True, exist_ok=True)
-    with (_dir(repo) / "lock").open("w") as handle:
+    with (_dir(repo) / "lock").open("a") as handle:
         try:
             fcntl.flock(handle, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
         except BlockingIOError:

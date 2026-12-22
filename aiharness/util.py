@@ -35,6 +35,17 @@ def harness_home() -> Path:
     return Path(os.environ.get("AHK_HOME", Path.home() / ".ai-harness")).expanduser()
 
 
+# git for a repository someone else may have made: a subfolder laid out as a bare repository is not taken for one,
+# because its config could name commands for git to run (git >= 2.38; older versions ignore the setting)
+GIT = ("git", "-c", "safe.bareRepository=explicit")
+
+
+def isolated_env() -> dict[str, str]:
+    """The environment for a Python tool started in the opened repository: it and the Pythons it starts import
+    nothing from the current directory."""
+    return {**{k: v for k, v in os.environ.items() if k != "PYTHONPATH"}, "PYTHONSAFEPATH": "1"}
+
+
 def npx_rag(version: str, *flags: str) -> list[str]:
     """The command line of mcp-local-rag. npx prefers a package in `node_modules`, and settings in `.npmrc`, of
     the project it runs in; `--prefix` makes that the harness home, never the opened repository."""
@@ -83,7 +94,7 @@ def today() -> _dt.date:
 def _run_git(repo: Path, args: tuple) -> tuple[int, str]:
     """git's exit code and stdout, decoded as UTF-8 without newline translation: a file in another encoding must
     not crash a gate, and a `\r` in a file name must not turn into a different name."""
-    result = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, check=False)
+    result = subprocess.run([*GIT, "-C", str(repo), *args], capture_output=True, check=False)
     return result.returncode, result.stdout.decode("utf-8", "replace")
 
 
@@ -282,7 +293,7 @@ def _content_tree(repo: Path, depth: int = 0, files: dict[str, str] | None = Non
             (Path(tmp) / "objects").mkdir()
             env["GIT_OBJECT_DIRECTORY"] = str(Path(tmp) / "objects")
             env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = objects
-        run = lambda *args: subprocess.run(["git", "-C", str(repo), *args], env=env, capture_output=True, text=True)
+        run = lambda *args: subprocess.run([*GIT, "-C", str(repo), *args], env=env, capture_output=True, text=True)
         added = run("add", "-A", *CODE_PATHS)
         # tracked harness state and tool noise leave the tree too: committing them changes no code
         run("rm", "-r", "--cached", "--quiet", "--ignore-unmatch", "--", ".harness",

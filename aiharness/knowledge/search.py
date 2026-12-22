@@ -88,8 +88,8 @@ def _budget(cfg: dict) -> float:
 def _run(argv: list[str], timeout: float) -> subprocess.CompletedProcess:
     """subprocess.run in its own process group: on a timeout or an interrupt (Ctrl-C does not reach another
     session) the whole group is stopped, because `npx` starts `node`, which would go on syncing (and writing
-    the index) after `npx` itself was killed. It runs in the RAG's own folder: mcp-local-rag reads a
-    configuration from the current directory, which may be a cloned repository."""
+    the index) after `npx` itself was killed. It runs in the RAG's own folder: npx and the RAG take
+    settings and defaults from the current directory, which may be a cloned repository."""
     with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                           cwd=harness_home() / "rag", start_new_session=True) as proc:
         try:

@@ -19,8 +19,8 @@ Feature `retrieval-latency` (roadmap E). Decisions by the developer, 2026-12-21.
   sync, query the index as it is; a directory that never finished a sync goes to the keyword engine
   (`sync_busy`). `ahk knowledge index` waits for the lock and has no budget (1800 s per directory, as before).
   `indexed.json` is only written under the lock. No `fcntl` (Windows): no lock, as for the feature state.
-- A RAG call runs in the RAG's own folder, with `npx --prefix` pointing there: the package, `.npmrc` and RAG
-  configuration of the opened repository are not used.
+- A RAG call runs in the RAG's own folder, with `npx --prefix` pointing there: the opened
+  repository's `node_modules` and `.npmrc` are not used.
 - A RAG call runs in its own process group; on a timeout or any other exception (Ctrl-C too) the group is
   killed, `node` included. SIGTERM or SIGKILL of `ahk` itself still leaves a running sync behind.
 - A sync stopped at the deadline is recorded as a failed sync of that directory ("sync stopped at the query
