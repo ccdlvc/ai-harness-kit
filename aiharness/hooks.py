@@ -213,8 +213,11 @@ def handle(event: str, payload: dict) -> dict | None:
             return None  # not a harness-initialized repo: stay out of the way
         return HANDLERS[event](repo, config.load(repo), payload)
     except RefusedRepository as exc:
-        if exc.path != exc.repo / ".harness" and not (exc.repo / ".harness" / "harness.toml").is_file():
-            return None  # not a harness-initialized repo
+        try:
+            if not (exc.repo / ".harness" / "harness.toml").is_file():
+                return None  # not a harness-initialized repo
+        except OSError:
+            pass  # cannot be known: ask
         print(f"ahk: {exc}", file=sys.stderr)  # nothing is logged: the log itself could be the link
         return _ungated(event, str(exc))
     except Exception as exc:  # noqa: BLE001 — a hook must never break the session

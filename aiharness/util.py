@@ -109,32 +109,34 @@ def git_out(repo: Path, *args: str, codes: tuple = (0,)) -> str | None:
     return out if code in codes else None
 
 
+def leaves_repo(repo: Path, path: Path) -> bool:
+    """`path`, with every symlink on the way followed, is outside the repository or in a git folder."""
+    root, real = repo.resolve(), path.resolve()
+    return not real.is_relative_to(root) or ".git" in map(str.casefold, real.relative_to(root).parts)
+
+
 def unsafe_link(repo: Path, name: str) -> Path | None:
     """The first symlink at or below `repo/name` that leads out of the repository, into a git folder, nowhere or
     to a folder elsewhere (a clone can commit one, and ahk would write through it), or a folder that cannot be
     read."""
-    root, top = repo.resolve(), repo / name
+    top = repo / name
     todo = [top]
     while todo:
         path = todo.pop()
-        if path.is_symlink():
-            try:
+        try:
+            if path.is_symlink():
                 real = path.resolve()
-            except (OSError, RuntimeError):  # a loop, before Python 3.13
-                return path
-            inside = real.is_relative_to(root) and ".git" not in map(str.casefold, real.relative_to(root).parts)
-            # a folder inside `top` is checked on its own; one elsewhere could hold further links
-            if not inside or real.is_symlink() or (path != top and real.is_dir() and not real.is_relative_to(top.resolve())) \
-                    or (path == top and real.is_dir()):
-                return path
-        elif path.is_dir():
-            try:
+                # a folder inside `top` is checked on its own; one elsewhere could hold further links
+                if leaves_repo(repo, path) or real.is_symlink() \
+                        or (real.is_dir() and (path == top or not real.is_relative_to(top.resolve()))):
+                    return path
+            elif path.is_dir():
                 with os.scandir(path) as found:
                     todo += [Path(e.path) for e in found if e.is_symlink() or e.is_dir()]
-            except FileNotFoundError:  # another ahk process cleaned it up meanwhile
-                continue
-            except OSError:  # what is in it cannot be known
-                return path
+        except FileNotFoundError:  # another ahk process cleaned it up meanwhile
+            continue
+        except (OSError, RuntimeError):  # unreadable, so what is in it cannot be known; or a loop (before Python 3.13)
+            return path
     return None
 
 
@@ -142,7 +144,7 @@ class RefusedRepository(ValueError):
     def __init__(self, repo: Path, path: Path):
         super().__init__(f"{path} cannot be read, or is a symlink ahk will not write through (it leads out of the "
                          "repository or to another folder); replace it with a real file or folder")
-        self.repo, self.path = repo, path
+        self.repo = repo
 
 
 def repo_root(start: Path) -> Path:

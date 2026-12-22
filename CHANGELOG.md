@@ -43,6 +43,8 @@ Earlier history: `git log`.
   written into a shell startup file. If you link `.harness` or a folder in it on purpose, use a real folder.
   The pre-tool hook asks before every shell command and edit there, and also where the harness configuration cannot be read
   (before, a broken `harness.toml` switched them off). A linked `graphify-out` is still read, but no longer refreshed in the background.
+- Security: `ahk render` and `ahk init` skip a file, such as `AGENTS.md`, that is a symlink out of the repository
+  or into `.git`, and say so. Links inside the repository are followed as before.
 - `ahk update` refreshes the plugin from the kit's folder, so an install made only for one project is updated
   with `claude plugin update` there.
 - `ahk eval retrieval --runs N`: p50 / p95 of prepare and expand time, how often each engine answered and the

@@ -9,7 +9,7 @@ import unittest
 from unittest import mock
 
 from helpers import KIT, TempRepoCase
-from aiharness import config, graph, hooks, inplace, install, mcp_server, update, util
+from aiharness import config, graph, hooks, init, inplace, install, mcp_server, update, util
 from aiharness.knowledge import cross
 
 
@@ -126,11 +126,13 @@ class SymlinkTrust(TempRepoCase):
         self.write(".harness/harness.toml", "version = [broken\n")
         for tool, args in calls:
             self.assertEqual(self.pre_tool(tool, **args).get("permissionDecision"), "ask", tool)
-        (self.repo / ".harness").chmod(0)
-        try:
-            self.assertEqual(self.pre_tool(*calls[0][:1], **calls[0][1]).get("permissionDecision"), "ask")
-        finally:
-            (self.repo / ".harness").chmod(0o755)
+        (self.repo / ".harness" / "features").mkdir(exist_ok=True)    # an entry whose kind cannot be read
+        for mode in (0, 0o444):                                         # unreadable; listed but not entered
+            (self.repo / ".harness").chmod(mode)
+            try:
+                self.assertEqual(self.pre_tool(*calls[0][:1], **calls[0][1]).get("permissionDecision"), "ask", oct(mode))
+            finally:
+                (self.repo / ".harness").chmod(0o755)
         (self.repo / ".harness" / "harness.toml").unlink()              # not a harness repository: stay out of the way
         self.link(".harness/gone", self.tmp / "not-there")
         self.assertEqual(self.pre_tool(*calls[0][:1], **calls[0][1]), {})
@@ -140,6 +142,29 @@ class SymlinkTrust(TempRepoCase):
         for error, refused in ((FileNotFoundError(), False), (PermissionError(), True)):
             with self.subTest(type(error).__name__), mock.patch.object(util.os, "scandir", side_effect=error):
                 self.assertEqual(util.unsafe_link(self.repo, ".harness") is not None, refused)
+
+    def test_render_writes_nothing_through_a_link_out_of_the_repository(self):
+        self.write(".harness/harness.toml", 'version = 1\nprofile = "python"\n')
+        self.write("src/app.py", "x = 1\n")
+        new = self.tmp / "new-file"
+        links = [self.link("AGENTS.md", self.rc), self.link("CLAUDE.md", new), self.link(".gitignore", self.rc),
+                 self.link(".mcp.json", self.repo / ".git" / "mcp")]
+        outside = self.tmp / "outside"
+        outside.mkdir()
+        self.link(".claude", outside)
+        for dry_run in (True, False):
+            actions = dict(init.render(self.repo, dry_run=dry_run))
+            for link in links:
+                self.assertTrue(actions[link].startswith("skipped (a symlink"), (link, actions[link]))
+        self.assertEqual(self.rc.read_text(), "mine\n")
+        self.assertFalse(new.exists() or (self.repo / ".git" / "mcp").exists())
+        self.assertEqual(list(outside.iterdir()), [])
+
+    def test_render_still_writes_through_a_link_inside_the_repository(self):
+        self.write("docs/agents.md", "# Mine\n")
+        self.link("AGENTS.md", "docs/agents.md")
+        init.render(self.repo)
+        self.assertIn("harness:begin", (self.repo / "docs" / "agents.md").read_text())
 
     def test_a_link_to_a_file_of_the_repository_is_fine(self):
         self.link(".harness/invariants.md", "../docs/evil.md")
