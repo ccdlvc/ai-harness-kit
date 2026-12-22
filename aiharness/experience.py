@@ -7,14 +7,13 @@ from __future__ import annotations
 
 import datetime as _dt
 import re
-import shutil
 from pathlib import Path
 
 from . import config, egress, events, feature, graph
 from . import judge as judge_mod
 from .judge.kev import JudgeUnavailable
 from .knowledge import frontmatter
-from .util import git, harness_home, jaccard, kit_root, load_toml, now_iso, safe_id, similarity, slugify, today
+from .util import git, harness_home, jaccard, kit_root, load_toml, now_iso, safe_id, similarity, slugify, today, write_new
 
 PROMOTE_CHECKS = ["Is this lesson reusable beyond the task where it was learned?",
                   "Is it specific and actionable?",
@@ -303,7 +302,6 @@ def propose_proven(repo: Path) -> list[Path]:
                 and meta.get("reuse_scope") == "project" and meta.get("status", "active") == "active"):
             target = repo / "docs" / "experience" / path.name
             if not target.exists():
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(path, target)
+                write_new(repo, target, path.read_text())
                 out.append(target)
     return out

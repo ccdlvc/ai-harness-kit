@@ -133,6 +133,12 @@ class SymlinkTrust(TempRepoCase):
                 self.assertEqual(self.pre_tool(*calls[0][:1], **calls[0][1]).get("permissionDecision"), "ask", oct(mode))
             finally:
                 (self.repo / ".harness").chmod(0o755)
+        (self.repo / ".harness" / "features").rmdir()                   # nothing left to walk, the config is still unreadable
+        (self.repo / ".harness").chmod(0o444)
+        try:
+            self.assertEqual(self.pre_tool(*calls[0][:1], **calls[0][1]).get("permissionDecision"), "ask")
+        finally:
+            (self.repo / ".harness").chmod(0o755)
         (self.repo / ".harness" / "harness.toml").unlink()              # not a harness repository: stay out of the way
         self.link(".harness/gone", self.tmp / "not-there")
         self.assertEqual(self.pre_tool(*calls[0][:1], **calls[0][1]), {})
@@ -147,7 +153,7 @@ class SymlinkTrust(TempRepoCase):
         self.write(".harness/harness.toml", 'version = 1\nprofile = "python"\n')
         self.write("src/app.py", "x = 1\n")
         new = self.tmp / "new-file"
-        links = [self.link("AGENTS.md", self.rc), self.link("CLAUDE.md", new), self.link(".gitignore", self.rc),
+        links = [self.link("AGENTS.md", self.rc), self.link("CLAUDE.md", "CLAUDE.md"), self.link(".gitignore", new),
                  self.link(".mcp.json", self.repo / ".git" / "mcp")]
         outside = self.tmp / "outside"
         outside.mkdir()
@@ -159,6 +165,20 @@ class SymlinkTrust(TempRepoCase):
         self.assertEqual(self.rc.read_text(), "mine\n")
         self.assertFalse(new.exists() or (self.repo / ".git" / "mcp").exists())
         self.assertEqual(list(outside.iterdir()), [])
+
+    def test_a_new_document_is_not_written_through_a_link_out_of_the_repository(self):
+        """Harvest and `ahk memory propose` add documents under docs/: a linked folder or file must stop them."""
+        outside = self.tmp / "outside"
+        outside.mkdir()
+        new = self.tmp / "zshenv"
+        for name, target in (("docs/adr", outside), ("docs/contracts/X.md", new), ("docs/loop.md", "loop.md")):
+            link = self.link(name, target)
+            with self.subTest(name), self.assertRaises(ValueError):
+                util.write_new(self.repo, link / "0001.md" if target == outside else link, "text")
+            link.unlink()
+        self.assertEqual((list(outside.iterdir()), new.exists()), ([], False))
+        util.write_new(self.repo, self.repo / "docs" / "adr" / "0001.md", "text")
+        self.assertEqual((self.repo / "docs" / "adr" / "0001.md").read_text(), "text")
 
     def test_render_still_writes_through_a_link_inside_the_repository(self):
         self.write("docs/agents.md", "# Mine\n")

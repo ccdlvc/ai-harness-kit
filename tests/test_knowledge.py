@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import unittest
 
 from fakeserver import FakeServer
@@ -121,6 +122,15 @@ class HarvestTest(TempRepoCase):
         # second run does not duplicate the ADR
         harvest.harvest(self.repo, "PROJ-1")
         self.assertEqual(len(list((self.repo / "docs" / "adr").glob("*.md"))), 1)
+        for name in ("docs/adr", "docs/contracts"):  # a linked folder: nothing is written outside the repository
+            shutil.rmtree(self.repo / name)
+            (self.tmp / "outside").mkdir(exist_ok=True)
+            (self.repo / name).symlink_to(self.tmp / "outside")
+            with self.subTest(name), self.assertRaises(ValueError):
+                harvest.harvest(self.repo, "PROJ-1")
+            self.assertEqual(list((self.tmp / "outside").iterdir()), [])
+            (self.repo / name).unlink()
+            harvest.harvest(self.repo, "PROJ-1")
 
     def test_adr_is_named_after_the_feature_not_its_first_decision_bullet(self):
         feature.init_feature(self.repo, "PROJ-2", title="Receipt refunds")

@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import tomllib
@@ -110,9 +111,23 @@ def git_out(repo: Path, *args: str, codes: tuple = (0,)) -> str | None:
 
 
 def leaves_repo(repo: Path, path: Path) -> bool:
-    """`path`, with every symlink on the way followed, is outside the repository or in a git folder."""
-    root, real = repo.resolve(), path.resolve()
-    return not real.is_relative_to(root) or ".git" in map(str.casefold, real.relative_to(root).parts)
+    """`path`, with every symlink on the way followed, is outside the repository, in a git folder or cannot be
+    known (a link to itself)."""
+    try:
+        root, real = repo.resolve(), path.resolve()
+        loop = real.is_symlink()
+    except (OSError, RuntimeError):  # RuntimeError: a loop, before Python 3.13
+        return True
+    return loop or not real.is_relative_to(root) or ".git" in map(str.casefold, real.relative_to(root).parts)
+
+
+def write_new(repo: Path, path: Path, text: str) -> None:
+    """Add a document to the repository, never through a symlink out of it."""
+    if leaves_repo(repo, path):
+        raise ValueError(f"{path} would land outside the repository or in .git (a symlink); replace it with a real "
+                         "file or folder")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
 
 
 def unsafe_link(repo: Path, name: str) -> Path | None:
@@ -124,13 +139,14 @@ def unsafe_link(repo: Path, name: str) -> Path | None:
     while todo:
         path = todo.pop()
         try:
-            if path.is_symlink():
+            mode = os.lstat(path).st_mode  # Path.is_dir and the like hide a permission error from Python 3.14 on
+            if stat.S_ISLNK(mode):
                 real = path.resolve()
                 # a folder inside `top` is checked on its own; one elsewhere could hold further links
-                if leaves_repo(repo, path) or real.is_symlink() \
-                        or (real.is_dir() and (path == top or not real.is_relative_to(top.resolve()))):
+                if leaves_repo(repo, path) or (
+                        real.is_dir() and (path == top or not real.is_relative_to(top.resolve()))):
                     return path
-            elif path.is_dir():
+            elif stat.S_ISDIR(mode):
                 with os.scandir(path) as found:
                     todo += [Path(e.path) for e in found if e.is_symlink() or e.is_dir()]
         except FileNotFoundError:  # another ahk process cleaned it up meanwhile

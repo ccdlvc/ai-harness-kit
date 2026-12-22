@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+import stat
 import sys
 import time
 import traceback
@@ -202,6 +203,14 @@ HANDLERS = {"pre-tool": pre_tool, "post-tool": post_tool, "session-start": sessi
             "prompt-submit": prompt_submit, "stop": stop}
 
 
+def _initialized(repo: Path) -> bool:
+    """The repository has a harness. OSError when that cannot be known (Path.is_file hides it from Python 3.14 on)."""
+    try:
+        return stat.S_ISREG((repo / ".harness" / "harness.toml").stat().st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+
+
 def handle(event: str, payload: dict) -> dict | None:
     repo = None
     try:
@@ -209,12 +218,12 @@ def handle(event: str, payload: dict) -> dict | None:
         if not cwd.is_dir():
             return None
         repo = repo_root(cwd)
-        if not (repo / ".harness" / "harness.toml").is_file():
+        if not _initialized(repo):
             return None  # not a harness-initialized repo: stay out of the way
         return HANDLERS[event](repo, config.load(repo), payload)
     except RefusedRepository as exc:
         try:
-            if not (exc.repo / ".harness" / "harness.toml").is_file():
+            if not _initialized(exc.repo):
                 return None  # not a harness-initialized repo
         except OSError:
             pass  # cannot be known: ask
