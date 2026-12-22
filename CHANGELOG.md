@@ -5,6 +5,8 @@ Earlier history: `git log`.
 
 ## Unreleased
 
+## 0.8.0 — 2026-12-22
+
 - Knowledge search answers within `[knowledge] query_budget_seconds` (default 10): the RAG's inline sync and
   query share it, and over it the keyword engine answers. It says which engine answered and why
   (`engine: keyword (fallback: sync_timeout)` in `ahk knowledge search`, `retrieval` in a prepare, the pack
