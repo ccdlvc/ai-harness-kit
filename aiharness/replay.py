@@ -208,6 +208,7 @@ def _load_case(path: Path) -> dict:
     missing = [k for k in ("id", "base") if not case.get(k)]
     if missing:
         raise EvalError(f"{path / 'case.toml'}: missing {', '.join(missing)}")
+    safe_id(case["id"], "case id")  # names the folder of its logs
     if case.get("expect") not in (None, *OUTCOMES):
         raise EvalError(f"{path / 'case.toml'}: expect must be one of {', '.join(OUTCOMES)}")
     return {**case, "dir": path, "hidden": [_safe_rel(p) for p in case.get("hidden", [])],

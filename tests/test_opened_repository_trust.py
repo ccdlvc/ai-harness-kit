@@ -9,7 +9,7 @@ import unittest
 from unittest import mock
 
 from helpers import KIT, TempRepoCase
-from aiharness import config, graph, hooks, init, inplace, install, mcp_server, update, util
+from aiharness import config, graph, hooks, init, inplace, install, mcp_server, replay, update, util
 from aiharness.knowledge import cross
 
 
@@ -179,6 +179,33 @@ class SymlinkTrust(TempRepoCase):
         self.assertEqual((list(outside.iterdir()), new.exists()), ([], False))
         util.write_new(self.repo, self.repo / "docs" / "adr" / "0001.md", "text")
         self.assertEqual((self.repo / "docs" / "adr" / "0001.md").read_text(), "text")
+
+    def test_a_stage_of_the_repository_names_no_file_outside_the_feature(self):
+        """`[[stage_overrides]]` comes with the clone, and `ahk artifact` / `ahk intake` create the file it names."""
+        out = self.tmp / "zshenv"
+        up = os.path.relpath(out, self.repo.resolve() / ".harness" / "features" / "F1")
+        config_file = self.repo / ".harness" / "harness.toml"
+        self.assertEqual(self.ahk("feature-init", "F1").returncode, 0)
+        bad = [("biz-spec", str(out)), ("biz-spec", up), ("biz-spec", "../../../.git/hooks/pre-commit"),
+               ("biz-spec", ".."), ("../" * 5 + "x", "x.md")]
+        for sid, artifact in bad:
+            config_file.write_text(f'version = 1\n[[stage_overrides]]\nid = "{sid}"\nartifact = "{artifact}"\n'
+                                   'title = "x"\nrequired_sections = ["x\\ntouch pwned"]\n')
+            before = sorted(p for p in self.tmp.rglob("*") if ".harness" not in p.parts)
+            for args, stdin in ((("artifact", "F1", sid), ""), (("intake", "F1", "--paste", sid), "pasted")):
+                with self.subTest(sid=sid, artifact=artifact, command=args[0]):
+                    done = self.ahk(*args, stdin=stdin)
+                    self.assertEqual(done.returncode, 1, done.stdout)
+                    self.assertIn("invalid stage", done.stdout)
+                    self.assertEqual(sorted(p for p in self.tmp.rglob("*") if ".harness" not in p.parts), before)
+        config_file.write_text('version = 1\n[[stage_overrides]]\nid = "biz-spec"\nartifact = "spec.md"\n')
+        self.assertEqual(self.ahk("artifact", "F1", "biz-spec").returncode, 0)
+        self.assertTrue((self.repo / ".harness" / "features" / "F1" / "spec.md").is_file())
+
+    def test_an_eval_case_names_no_folder(self):
+        self.write(".harness/evals/golden/x/case.toml", 'id = "../../../../x"\nbase = "HEAD"\n')
+        with self.assertRaises(ValueError):
+            replay._load_case(self.repo / ".harness" / "evals" / "golden" / "x")
 
     def test_render_still_writes_through_a_link_inside_the_repository(self):
         self.write("docs/agents.md", "# Mine\n")
