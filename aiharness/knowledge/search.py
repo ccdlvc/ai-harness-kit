@@ -6,11 +6,14 @@ directory it was found in, never the document's own claim, because the egress fl
 """
 from __future__ import annotations
 
+import contextlib
 import datetime as _dt
 import json
 import math
+import os
 import re
 import shutil
+import signal
 import subprocess
 import time
 from pathlib import Path
@@ -70,6 +73,53 @@ def _rag_cmd(cfg: dict) -> list[str] | None:
 
 
 RETRY_AFTER = 600  # seconds before a directory whose sync failed is tried again, unless its files change
+QUERY_BUDGET = 10  # seconds a search may spend on the RAG, sync and query together ([knowledge] query_budget_seconds)
+INDEX_TIMEOUT = 1800  # seconds per directory for `ahk knowledge index`, which has no budget
+
+
+def _budget(cfg: dict) -> float:
+    value = cfg.get("knowledge", {}).get("query_budget_seconds", QUERY_BUDGET)
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 else QUERY_BUDGET
+
+
+def _run(argv: list[str], timeout: float) -> subprocess.CompletedProcess:
+    """subprocess.run in its own process group: on a timeout the whole group is stopped, because `npx` starts
+    `node`, which would go on syncing (and writing the index) after `npx` itself was killed."""
+    with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                          start_new_session=True) as proc:
+        try:
+            out, err = proc.communicate(timeout=max(timeout, 0.01))
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (AttributeError, OSError):  # no process groups (Windows), or already gone
+                proc.kill()
+            proc.communicate()
+            raise
+    return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+
+
+@contextlib.contextmanager
+def _sync_lock(wait: bool):
+    """Yields True while this process holds the RAG sync lock, False when another one does (wait=False).
+    Without fcntl (Windows) or file locks there is no lock and it yields True."""
+    try:
+        import fcntl
+        path = harness_home() / "rag" / "sync.lock"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handle = open(path, "a")
+    except (ImportError, OSError):
+        yield True
+        return
+    with handle:  # the lock goes with the handle
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+            held = True
+        except BlockingIOError:
+            held = False
+        except OSError:  # a file system without locks: go on unlocked, as without fcntl
+            held = True
+        yield held
 
 
 def _signature(d: Path) -> str:
@@ -95,20 +145,26 @@ def index_state() -> dict:
     return {k: v for k, v in state.items() if isinstance(v, dict)} if isinstance(state, dict) else {}
 
 
-def _sync(base: list[str], dirs: list[Path], force: bool, timeout: int) -> list[str]:
+def _sync(base: list[str], dirs: list[Path], force: bool, deadline: float | None = None) -> tuple[list[str], bool]:
     """Bring the index in line with each directory whose files changed since its last sync (all, with
-    `force`). A failure is recorded with the directory, shown by `ahk doctor`, and retried after RETRY_AFTER
-    or when the files change again. Returns what went wrong."""
+    `force`). Call it holding the sync lock: it reads, changes and writes `indexed.json`. A failure is recorded
+    with the directory, shown by `ahk doctor`, and retried after RETRY_AFTER or when the files change again.
+    With a `deadline` (time.monotonic) a sync that reaches it is stopped and recorded as failed. Returns what
+    went wrong, and whether the deadline stopped it."""
     seen, errors = index_state(), []
     for d in dict.fromkeys(str(d.resolve()) for d in dirs):
         sig, last = _signature(Path(d)), seen.get(d, {})
         if not force and last.get("sig") == sig and (not last.get("error") or time.time() - last.get("at", 0) < RETRY_AFTER):
             continue
-        error = None
+        timeout = INDEX_TIMEOUT if deadline is None else deadline - time.monotonic()
+        error, stopped = None, False
         try:  # one root per run: a sync prunes only below its own root
-            done = subprocess.run(base + ["sync", "--base-dir", d, d], capture_output=True, text=True, timeout=timeout)
+            done = _run(base + ["sync", "--base-dir", d, d], timeout)
             if done.returncode:
                 error = (done.stderr or done.stdout).strip()[-400:] or f"exit {done.returncode}"
+        except subprocess.TimeoutExpired as exc:
+            stopped = deadline is not None
+            error = "sync stopped at the query budget; run: ahk knowledge index" if stopped else str(exc)
         except (subprocess.SubprocessError, OSError) as exc:
             error = str(exc)
         if error:
@@ -118,7 +174,9 @@ def _sync(base: list[str], dirs: list[Path], force: bool, timeout: int) -> list[
             write_json(harness_home() / "rag" / "indexed.json", seen)
         except OSError as exc:  # the index itself is fine; only the next search syncs again
             errors.append(f"cannot record the sync of {d}: {exc}")
-    return errors
+        if stopped:
+            return errors, True
+    return errors, False
 
 
 def index(repo: Path, cfg: dict) -> str:
@@ -128,31 +186,46 @@ def index(repo: Path, cfg: dict) -> str:
     if base is None or not (harness_home() / "rag" / ".installed").exists():
         return "local RAG is not installed (ahk install rag): search uses the built-in keyword engine, no index needed"
     dirs = scopes.dirs_for(list(scopes.SCOPES), repo, cfg)
-    errors = _sync(base, dirs, force=True, timeout=1800)
+    with _sync_lock(wait=True):  # waits for a search's sync to finish
+        errors, _ = _sync(base, dirs, force=True)
     if errors:
         raise ValueError("; ".join(errors))
     return f"indexed {len(dirs)} directories: " + ", ".join(str(d.resolve()) for d in dirs)
 
 
-def _rag_cli(query: str, dirs: list[Path], top: int, cfg: dict) -> list[dict] | None:
+def _rag_cli(query: str, dirs: list[Path], top: int, cfg: dict) -> tuple[list[dict] | None, str | None]:
+    """(hits, None) from the RAG, or (None, why the keyword engine has to answer), within the query budget."""
     cmd, rag = _rag_cmd(cfg), harness_home() / "rag"
     if cmd is None or not ((rag / "lancedb").exists() or (rag / ".installed").exists()):
-        return None
+        return None, "not_installed"
+    deadline = time.monotonic() + _budget(cfg)
     if not in_eval():  # a replay never changes shared state
         # A repository root as a docs directory (`knowledge.docs = ["."]`, from the untrusted project config)
         # is left to an explicit `ahk knowledge index`: every git operation would start a sync of the whole tree.
-        # ponytail: the first index of a large tree may not fit this timeout; `ahk doctor` shows the failure,
-        # `ahk knowledge index` finishes it. No lock: two searches at once may both sync the same directory.
-        _sync(cmd, [d for d in dirs if not (d / ".git").exists()], force=False, timeout=120)
+        # A sync that does not fit the budget is stopped; `ahk doctor` shows it, `ahk knowledge index` finishes it.
+        syncable = [d for d in dirs if not (d / ".git").exists()]
+        with _sync_lock(wait=False) as mine:
+            if mine:
+                if _sync(cmd, syncable, force=False, deadline=deadline)[1]:
+                    return None, "sync_timeout"
+            elif any(str(d.resolve()) not in index_state() for d in syncable):
+                return None, "sync_busy"  # another process is syncing; this directory has no index yet
     cmd = cmd + ["query", query.lstrip("-") or "?"]
     for d in dirs:
         cmd += ["--scope", str(d.resolve())]
     try:
-        out = subprocess.run(cmd, capture_output=True, text=True, timeout=120, check=True).stdout
-        raw = json.loads(out)
-    except (subprocess.SubprocessError, json.JSONDecodeError, OSError):
-        return None
-    return _rows_to_hits(raw.get("results", raw) if isinstance(raw, dict) else raw, top)
+        done = _run(cmd, deadline - time.monotonic())
+    except subprocess.TimeoutExpired:
+        return None, "query_timeout"
+    except (subprocess.SubprocessError, OSError):
+        return None, "query_error"
+    try:
+        raw = json.loads(done.stdout) if not done.returncode else None
+    except json.JSONDecodeError:
+        raw = None
+    if not isinstance(raw, (dict, list)):
+        return None, "query_error"
+    return _rows_to_hits(raw.get("results", raw) if isinstance(raw, dict) else raw, top), None
 
 
 def _rows_to_hits(rows: list, top: int) -> list[dict]:
@@ -185,15 +258,22 @@ def _annotate(hit: dict, cfg: dict, found: list[str]) -> dict:
             "ref": f"{hit['path']}#{hit.get('chunk', 0)}", "digest": sha256_text(hit["text"])[:12]}
 
 
-def search(repo: Path, cfg: dict, query: str, scope_list: list[str], top: int = 8,
-           engine: str = "auto") -> list[dict]:
+def find(repo: Path, cfg: dict, query: str, scope_list: list[str], top: int = 8,
+         engine: str = "auto") -> tuple[list[dict], dict]:
+    """Hits, and {"engine": "rag" | "keyword", "fallback": None | why the keyword engine answered}."""
     dirs = scopes.dirs_for(scope_list, repo, cfg)
-    hits = None if engine == "builtin" else _rag_cli(query, dirs, top * 2, cfg)
+    hits, why = (None, "requested") if engine == "builtin" else _rag_cli(query, dirs, top * 2, cfg)
     if hits is None:
         hits = _builtin(query, dirs, top * 2)
     kept = [h for h in hits if h.get("meta", {}).get("status", "active") not in DROP_STATUS
             and not _foreign_decision(h["path"], repo)]
-    return [_annotate(h, cfg, scopes.trusted_scopes(h["path"], repo)) for h in kept][:top]
+    info = {"engine": "keyword" if why else "rag", "fallback": why}
+    return [_annotate(h, cfg, scopes.trusted_scopes(h["path"], repo)) for h in kept][:top], info
+
+
+def search(repo: Path, cfg: dict, query: str, scope_list: list[str], top: int = 8,
+           engine: str = "auto") -> list[dict]:
+    return find(repo, cfg, query, scope_list, top, engine)[0]
 
 
 def _foreign_decision(path: str, repo: Path) -> bool:
@@ -204,10 +284,12 @@ def _foreign_decision(path: str, repo: Path) -> bool:
 
 
 def search_guarded(repo: Path, cfg: dict, query: str, scope_list: list[str], top: int = 8,
-                   engine: str = "auto") -> tuple[list[dict], list[dict]]:
-    """Search, then the egress guard: run it before verify, because the llm judge is an egress too."""
-    found = egress.guard(repo, cfg, [{**h, "source": "rag"} for h in search(repo, cfg, query, scope_list, top, engine)])
-    return [h for h in found if not h.get("withheld")], [h for h in found if h.get("withheld")]
+                   engine: str = "auto") -> tuple[list[dict], list[dict], dict]:
+    """Search, then the egress guard: run it before verify, because the llm judge is an egress too.
+    Returns kept hits, withheld placeholders and which engine answered (see `find`)."""
+    hits, info = find(repo, cfg, query, scope_list, top, engine)
+    found = egress.guard(repo, cfg, [{**h, "source": "rag"} for h in hits])
+    return [h for h in found if not h.get("withheld")], [h for h in found if h.get("withheld")], info
 
 
 def verify(cfg: dict, task: str, hits: list[dict], use_judge: bool = True) -> list[dict]:

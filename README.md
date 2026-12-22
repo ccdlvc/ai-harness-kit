@@ -224,9 +224,10 @@ ahk feature-init <ID> [--size small] [--from URL]…    ahk status|resume [ID] [
 ahk intake [ID] --from URL | --paste STAGE [--source URL --revision R] | --refresh
 ahk artifact <ID> <stage>    ahk record [ID] [--stage S] [--confirm]    ahk check [ID] --before S
 ahk question add|resolve|assume [ID] --text … [--owner …] [--affects a,b] [--qid Q1]
-ahk context prepare "<task>" [--stage S] [--task-type T] [--live] | expand <item> | l0
+ahk context prepare "<task>" [--stage S] [--task-type T] [--live] | expand <item> [--pack P] | l0   # each pack has an id
 ahk knowledge search "<q>" [--scope …] | link | harvest [ID] | publish [ID]
 ahk knowledge index                      # local RAG only: (re)index every scope now; searches keep the index current on their own
+                                         # within [knowledge] query_budget_seconds (10), else the keyword engine answers and says why
 ahk knowledge add --source URL --revision R [--title T] < page.md | sync | cross   # company wiki, sibling repos
 ahk memory capture|promote|recall|mark|decay|propose …     # promote: several --name at once
 ahk ledger label <entry> good|bad --evidence … | export [--out F] | index
@@ -239,7 +240,7 @@ ahk notify flush|test    ahk judge gate|rank … | calibrate [--backend kev|llm]
 ahk tests audit | prove | properties | mutate | check [ID] [--accept ID --reason …]   ahk claims [ID]
 ahk eval report | run | baseline | capture <ID> [--head REV] | replay [--case ID] [--trials N] [--keep] [--baseline]
 ahk eval ab [--case ID] [--trials N] [--keep]   # the same cases with the kit and without it
-ahk eval retrieval [--baseline] | mine        # measure kit changes: see “Evaluating kit changes”
+ahk eval retrieval [--baseline] [--runs N] | mine   # measure kit changes: see “Evaluating kit changes”
 ahk hook <event>    ahk mcp    ahk monitor [--port N] [--no-open] [--html FILE]
 ahk skills search <q> | add <source>/<skill> [--layer L] | adopt <skill> [--accept ID] | status | verify [--upstream] | update | retire
 ```
@@ -339,6 +340,7 @@ ahk eval replay --trials 3 --baseline   # replay with the current kit and keep i
 # ...change or update the kit...
 ahk eval replay --trials 3         # pass rate, tokens, cost and time per case, compared with the baseline
 ahk eval mine && ahk eval retrieval --baseline   # retrieval cases from real use, then hit rate / recall / MRR
+ahk eval retrieval --runs 3       # plus p50 / p95 of prepare and expand, engines and fallback reasons
 ahk eval ab --trials 3             # is the kit worth it here: every case with the kit and without it
 ahk eval capture PROJ-9 --expect blocked   # a case that must end this way: a replay that ends otherwise exits 1
 ```

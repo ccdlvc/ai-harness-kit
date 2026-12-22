@@ -5,6 +5,21 @@ Earlier history: `git log`.
 
 ## Unreleased
 
+- Knowledge search answers within `[knowledge] query_budget_seconds` (default 10): the RAG's inline sync and
+  query share it, and over it the keyword engine answers. It says which engine answered and why
+  (`engine: keyword (fallback: sync_timeout)` in `ahk knowledge search`, `retrieval` in a prepare, the pack
+  header and the context log). A timeout now stops the whole RAG process group, `node` included.
+- The inline sync takes a lock and does not wait for it: another session syncing means the existing index is
+  queried (a directory never indexed goes to the keyword engine). `indexed.json` no longer loses a record when
+  two syncs run at once; `ahk knowledge index` waits for the lock. A sync stopped at the budget shows in
+  `ahk doctor`.
+- Context packs have ids: every prepare (hooks too) writes its own pack under `.harness/context/packs/`, and
+  `ahk context expand <item> [--pack <id>]` finds items of earlier packs; packs expire after 24 hours, at most
+  50 are kept. `expand` checks a cached body against the current `[egress]` rules and masking again. Packs of
+  earlier versions are still read; their RAG items are withheld, since they carry no scope.
+- `ahk eval retrieval --runs N`: p50 / p95 of prepare and expand time, how often each engine answered and the
+  fallbacks by reason. `examples/retrieval-corpus/`: a fixed synthetic corpus to measure on.
+
 - `ahk eval replay` and `ahk eval ab` results carry a `manifest` (kit, case hashes, the agent program with a
   digest of its command line, the models it reported,
   profile, mode, trials, scoring digest; the seed for `ab`), so two results can be compared and a run repeated.

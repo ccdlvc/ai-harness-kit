@@ -232,7 +232,7 @@ def cmd_context(a, repo):
     if a.action == "prepare":
         print(context.prepare(repo, a.text, stage=a.stage, task_type_=a.task_type, budget=a.budget, live=a.live)["text"])
     elif a.action == "expand":
-        print(context.expand(repo, a.text))
+        print(context.expand(repo, a.text, a.pack))
     elif a.action == "l0":
         print(context.l0(repo))
     return 0
@@ -241,8 +241,9 @@ def cmd_context(a, repo):
 def cmd_knowledge(a, repo):
     cfg = config.load(repo)
     if a.action == "search":
-        kept, withheld = ksearch.search_guarded(repo, cfg, a.arg, a.scope or list(scopes.SCOPES[:4]))
+        kept, withheld, info = ksearch.search_guarded(repo, cfg, a.arg, a.scope or list(scopes.SCOPES[:4]))
         hits = ksearch.verify(cfg, a.arg, kept)
+        print(f"engine: {info['engine']}" + (f" (fallback: {info['fallback']})" if info["fallback"] else ""))
         for w in withheld:
             print(f"- {w['id']} [withheld: {w['withheld']}] — ask the user for this source")
         for h in hits:
@@ -412,6 +413,7 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("context"); s.add_argument("action", choices=["prepare", "expand", "l0"])
     s.add_argument("text", nargs="?", default=""); s.add_argument("--stage"); s.add_argument("--task-type")
     s.add_argument("--budget", type=int); s.add_argument("--live", action="store_true")
+    s.add_argument("--pack", help="expand: the pack the item came from (its header names it)")
     s = sub.add_parser("knowledge")
     s.add_argument("action", choices=["search", "link", "harvest", "publish", "add", "sync", "cross", "index"])
     s.add_argument("arg", nargs="?"); s.add_argument("--scope", action="append")
@@ -439,6 +441,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--case", action="append", help="replay/ab: only this case (repeatable)")
     s.add_argument("--trials", type=int, help="replay/ab: runs per case, per arm for ab (default [evals] trials)")
     s.add_argument("--keep", action="store_true", help="replay/ab: keep the worktrees for inspection")
+    s.add_argument("--runs", type=int, default=1, help="retrieval: runs per case, for the time percentiles")
     s.add_argument("--seed", type=int, help="ab: decides which arm goes first in which trial (default: a new one)")
     s.add_argument("--expect", choices=list(replay.OUTCOMES),
                    help="capture: the outcome every trial of this case must have, else a replay exits 1 "
@@ -662,7 +665,7 @@ def dispatch(a, repo) -> int:
         elif a.action == "ab":
             print(replay.ab_report(replay.ab(repo, a.case, a.trials, a.keep, a.seed)))
         elif a.action == "retrieval":
-            res = evals.retrieval(repo, a.save_baseline)
+            res = evals.retrieval(repo, a.save_baseline, a.runs)
             errors = [c for c in res["cases"] if c.get("error")]
             _print({"metrics": res["metrics"], "regressions": res["regressions"], "errors": errors})
             return 1 if res["regressions"] or errors else 0

@@ -186,7 +186,7 @@ class DoctorInstallTest(TempRepoCase):
         (self.home / "rag" / ".installed").write_text("")
         done = mock.Mock(returncode=0, stdout="", stderr="")
         with mock.patch.object(search.shutil, "which", return_value="/usr/bin/npx"), \
-                mock.patch.object(search.subprocess, "run", return_value=done) as run:
+                mock.patch.object(search, "_run", return_value=done) as run:
             report = search.index(self.repo, cfg)
         synced = [c.args[0] for c in run.call_args_list]
         docs, eng = str((self.repo / "docs").resolve()), str((self.home / "rag" / "engineering").resolve())
@@ -195,26 +195,26 @@ class DoctorInstallTest(TempRepoCase):
             self.assertEqual(cmd[cmd.index("sync"):], ["sync", "--base-dir", cmd[-1], cmd[-1]])
         self.assertIn("2 directories", report)
         with mock.patch.object(search.shutil, "which", return_value="/usr/bin/npx"), \
-                mock.patch.object(search.subprocess, "run", return_value=mock.Mock(returncode=1, stdout="", stderr="boom")):
+                mock.patch.object(search, "_run", return_value=mock.Mock(returncode=1, stdout="", stderr="boom")):
             with self.assertRaises(ValueError):
                 search.index(self.repo, cfg)
 
     def _rag(self, fail=False):
-        """Patch npx: records 'sync <dir>' / 'query' calls; a sync times out when `fail`."""
+        """Patch npx: records 'sync <dir>' / 'query' calls; a sync exits 1 when `fail`."""
         from unittest import mock
         from aiharness.knowledge import search
         calls = []
 
-        def fake(cmd, **kw):
+        def fake(cmd, timeout):
             if "sync" in cmd:
                 calls.append("sync " + cmd[-1].rsplit("/", 1)[-1])
                 if fail:
-                    raise search.subprocess.TimeoutExpired(cmd, 1)
+                    return mock.Mock(returncode=1, stdout="", stderr="boom")
             else:
                 calls.append("query")
             return mock.Mock(returncode=0, stdout="[]", stderr="")
         self.enterContext(mock.patch.object(search.shutil, "which", return_value="/usr/bin/npx"))
-        self.enterContext(mock.patch.object(search.subprocess, "run", side_effect=fake))
+        self.enterContext(mock.patch.object(search, "_run", side_effect=fake))
         return search, calls
 
     def test_a_search_syncs_only_directories_whose_files_changed(self):
@@ -259,7 +259,7 @@ class DoctorInstallTest(TempRepoCase):
         doc = self.write("docs/a.md", "# A\n")
         (self.home / "rag" / "lancedb").mkdir(parents=True)
         dirs = [self.repo / "docs"]
-        self.assertEqual(search._rag_cli("a", dirs, 3, cfg), [])
+        self.assertEqual(search._rag_cli("a", dirs, 3, cfg), ([], None))
         search._rag_cli("a", dirs, 3, cfg)                           # no retry right away
         self.assertEqual(calls, ["sync docs", "query", "query"])
         check = next(c for c in doctor.run(self.repo)["checks"] if c["name"] == "knowledge index")
@@ -280,7 +280,7 @@ class DoctorInstallTest(TempRepoCase):
         for junk in ("{trunc", "[1]", '{"x": 3}'):
             (self.home / "rag" / "indexed.json").write_text(junk)
             del calls[:]
-            self.assertEqual(search._rag_cli("a", [self.repo / "docs"], 3, cfg), [])
+            self.assertEqual(search._rag_cli("a", [self.repo / "docs"], 3, cfg), ([], None))
             self.assertEqual(calls, ["sync docs", "query"])
 
     def test_install_dry_run_lists_steps(self):

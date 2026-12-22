@@ -1,0 +1,73 @@
+# Fixed retrieval cases over docs/: the before and after measurement of retrieval-latency.
+
+[[case]]
+id = "pickup-code-validity"
+query = "how long is a pickup code valid"
+task_type = "docs"
+expect = ["docs/pickup-codes.md"]
+
+[[case]]
+id = "wrong-code-lockout"
+query = "what happens after several wrong code entries"
+task_type = "docs"
+expect = ["docs/pickup-codes.md"]
+
+[[case]]
+id = "controller-retries"
+query = "retry backoff for locker controller calls"
+task_type = "docs"
+expect = ["docs/retry-policy.md"]
+
+[[case]]
+id = "failed-messages"
+query = "where do messages go when every retry failed and how are they replayed"
+task_type = "docs"
+expect = ["docs/dead-letter-queue.md"]
+
+[[case]]
+id = "carrier-throttling"
+query = "carrier gets 429 too many requests"
+task_type = "docs"
+expect = ["docs/rate-limits.md"]
+
+[[case]]
+id = "chilled-groceries"
+query = "groceries cold storage doors"
+task_type = "docs"
+expect = ["docs/temperature-zones.md"]
+
+[[case]]
+id = "night-charges"
+query = "when are carriers charged and how is the total rounded"
+task_type = "docs"
+expect = ["docs/billing-run.md"]
+
+[[case]]
+id = "fault-refund"
+query = "carrier refunded after a broken door"
+task_type = "docs"
+expect = ["docs/refunds.md", "docs/door-faults.md"]
+
+[[case]]
+id = "quiet-hours"
+query = "messages to customers at night"
+task_type = "docs"
+expect = ["docs/notification-channels.md"]
+
+[[case]]
+id = "battery"
+query = "what happens to the lockers without electricity"
+task_type = "docs"
+expect = ["docs/power-outage.md"]
+
+[[case]]
+id = "personal-data"
+query = "how long phone numbers and camera images are kept"
+task_type = "docs"
+expect = ["docs/data-retention.md"]
+
+[[case]]
+id = "uncollected"
+query = "parcel never picked up by the customer"
+task_type = "docs"
+expect = ["docs/returns.md"]

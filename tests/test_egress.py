@@ -229,7 +229,7 @@ class TrustedClassificationTest(TempRepoCase):
         (self.repo / "docs").mkdir()
         (self.repo / "docs" / "notes.md").symlink_to(company / "plan.md")
         cfg = _with(config.load(self.repo), company="confidential")
-        kept, withheld = ksearch.search_guarded(self.repo, cfg, "acquisition margin target", ["project"],
+        kept, withheld, _ = ksearch.search_guarded(self.repo, cfg, "acquisition margin target", ["project"],
                                                 engine="builtin")
         self.assertNotIn("40 percent", json.dumps(kept))
         self.assertTrue(withheld)
@@ -239,7 +239,7 @@ class TrustedClassificationTest(TempRepoCase):
         outside.write_text("# Notes\nPersonal salary figures.\n")
         (self.repo / "docs").mkdir()
         (self.repo / "docs" / "notes.md").symlink_to(outside)
-        kept, withheld = ksearch.search_guarded(self.repo, config.load(self.repo), "salary figures", ["project"],
+        kept, withheld, _ = ksearch.search_guarded(self.repo, config.load(self.repo), "salary figures", ["project"],
                                                 engine="builtin")
         self.assertEqual(kept, [])
         self.assertTrue(withheld)

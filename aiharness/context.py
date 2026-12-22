@@ -5,7 +5,9 @@ L0 at session start, L1 pointers at stage start or on a detected signal, L2 bodi
 from __future__ import annotations
 
 import json
+import os
 import re
+import time
 from pathlib import Path
 
 from . import config, egress, experience, feature, graph, plan, runtime, update
@@ -14,7 +16,7 @@ from . import stages as stages_mod
 from .knowledge import search as ksearch
 from .knowledge.redact import redact
 from .util import (append_jsonl, deep_merge, estimate_tokens, git_out, kit_root, load_toml, now_iso, overlap,
-                   read_json, read_jsonl, stem_words, write_json)
+                   read_json, read_jsonl, sha256_text, stem_words, write_json)
 
 POINTER_TOKENS = 60
 STACK = re.compile(r"Traceback \(most recent call last\)|^\s+at [\w.$]+\([\w.]*:\d+\)|Exception in thread|^panic:", re.M)
@@ -29,6 +31,8 @@ ADAPTIVE = ("rag", "code", "experience")     # sources whose share is learned fr
 ID_SOURCE = {"rag": "rag", "graph": "code", "graph:cross": "rag", "cochange": "code", "exp": "experience"}
 MIN_PACKS, RECENT_PACKS, PRIOR = 20, 500, 20  # learned shares: data needed, window, pseudo-observations
 LOG_TAIL_BYTES = 4_000_000
+PACKS_KEPT, PACK_HOURS = 50, 24  # each prepare keeps the newest 50 packs, none older than a day
+PACK_ID = re.compile(r"p[0-9a-f]{6}")
 KEYWORDS = [("refactor", re.compile(r"\b(refactor|rename|extract|restructure)\b", re.I)),
             ("review", re.compile(r"\b(review|audit)\b", re.I)),
             ("docs", re.compile(r"\b(document|readme|docs?)\b", re.I)),
@@ -83,8 +87,8 @@ def _rules(repo: Path, cfg: dict) -> list[dict]:
     return items
 
 
-def _rag(repo: Path, cfg: dict, query: str, scopes: list[str], n: int, light: bool = False) -> list[dict]:
-    kept, withheld = ksearch.search_guarded(repo, cfg, query, scopes, top=n, engine="builtin" if light else "auto")
+def _rag(repo: Path, cfg: dict, query: str, scopes: list[str], n: int, light: bool = False) -> tuple[list[dict], dict]:
+    kept, withheld, info = ksearch.search_guarded(repo, cfg, query, scopes, top=n, engine="builtin" if light else "auto")
     hits = ksearch.verify(cfg, query, kept, use_judge=not light)
     items = [{"id": f"rag:{h['id']}", "source": "rag", "scope": h["scope"], "scopes": h["scopes"],
               "title": h.get("title", ""),
@@ -93,7 +97,7 @@ def _rag(repo: Path, cfg: dict, query: str, scopes: list[str], n: int, light: bo
               "full": h["text"], "ref": h["ref"], "note": "unverified" if h["verdict"] == "unverified" else ""}
              for h in hits]
     items += [{**w, "score": 0} for w in withheld]  # opaque placeholders from the guard
-    return items[:n]
+    return items[:n], info
 
 
 def _code(repo: Path, query: str, n: int) -> list[dict]:
@@ -272,8 +276,10 @@ def learned_shares(repo: Path, ttype: str, shares: dict, cfg: dict) -> dict:
 def prepare(repo: Path, query: str, stage: str | None = None, task_type_: str | None = None,
             feature_id: str | None = None, budget: int | None = None, light: bool = False, live: bool = False,
             record: bool = True, **kw) -> dict:
-    """light=True (hooks): built-in search only, no subprocesses, separate pack file.
-    record=False (evals): no pack file and no log line, so measuring never moves the precision metric."""
+    """light=True (hooks): built-in search only, no subprocesses.
+    record=False (evals): no pack file and no log line, so measuring never moves the precision metric.
+    The result has the pack id ("pack", None without a record) and which engine answered the knowledge search
+    ("retrieval", None when the recipe has no knowledge share)."""
     cfg = config.load(repo)
     ttype = task_type(cfg, explicit=task_type_ or kw.get("task_type"), stage=stage, prompt=query)
     recipe = load_toml(kit_root() / "core" / "context.toml")["recipes"][ttype]
@@ -286,7 +292,7 @@ def prepare(repo: Path, query: str, stage: str | None = None, task_type_: str | 
     if stage:
         scopes = stages_mod.get(stages_mod.load(cfg), stage).get("retrieval", {}).get("scopes", scopes)
     fid = feature_id or kw.get("feature") or feature.active(repo)
-    rag_items = _rag(repo, cfg, query, scopes, cap["rag"], light) if recipe["shares"]["rag"] else []
+    rag_items, info = _rag(repo, cfg, query, scopes, cap["rag"], light) if recipe["shares"]["rag"] else ([], None)
     code = [] if light else _code(repo, query, cap["code"])
     if not light and ttype in COCHANGE_TASKS:
         code += _cochange(repo, query, cap["code"])
@@ -296,32 +302,101 @@ def prepare(repo: Path, query: str, stage: str | None = None, task_type_: str | 
     items = (_rules(repo, cfg)[: cap["rules"]] + live_items + rag_items + code  # invariants first, always
              + (_experience(repo, query, cap["experience"]) if recipe["shares"]["experience"] else []))
     items = interleave(egress.guard(repo, cfg, items, log=record), shares)
-    kept, lines, used = fill(items, budget, f"Context ({ttype}) — expand with: ahk context expand <id>",
-                             float(cfg.get("context", {}).get("duplicate_similarity", 0.8)))
-    result = {"task_type": ttype, "items": kept, "tokens": used, "text": "\n".join(lines)}
+    pid = "p" + sha256_text(f"{time.time_ns()}:{os.getpid()}:{query}")[:6] if record else None
+    header = (f"Context ({ttype}) · pack {pid} — expand with: ahk context expand <id> --pack {pid}" if pid
+              else f"Context ({ttype}) — expand with: ahk context expand <id>")
+    if info and info["fallback"] not in (None, "requested"):
+        header += f" · keyword search ({info['fallback']})"
+    kept, lines, used = fill(items, budget, header, float(cfg.get("context", {}).get("duplicate_similarity", 0.8)))
+    result = {"task_type": ttype, "items": kept, "tokens": used, "text": "\n".join(lines), "pack": pid,
+              "retrieval": info}
     if not record:
         return result
-    store = _store(repo) / ("pack-signal.json" if light else "pack.json")
-    write_json(store, {i["id"]: {"source": i["source"], "full": i["full"], "ref": i.get("ref"),
-                                 "withheld": i.get("withheld")} for i in kept})
-    _log(repo, kind="pack", feature=fid, stage=stage, task_type=ttype, query=redact(query)[:200],
-         injected=[i["id"] for i in kept], tokens=used,
+    write_json(_packs(repo) / f"{pid}.json", {"id": pid, "at": now_iso(), "light": light,
+                                              "items": {i["id"]: _entry(i) for i in kept}})
+    _prune(repo)
+    _log(repo, kind="pack", feature=fid, stage=stage, task_type=ttype, query=redact(query)[:200], pack=pid,
+         injected=[i["id"] for i in kept], tokens=used, **(info or {}),
          full_tokens=sum(estimate_tokens(str(i.get("full") or "")) for i in kept))  # what bodies would have cost
     if recipe["shares"]["rag"] and not rag_items and ttype in ("discovery", "docs"):
         _log(repo, kind="gap", feature=fid, stage=stage, query=redact(query)[:200], scopes=scopes)
     return result
 
 
-def expand(repo: Path, item_id: str) -> str:
-    pack = {**read_json(_store(repo) / "pack-signal.json", {}), **read_json(_store(repo) / "pack.json", {})}
-    if item_id not in pack:
-        raise KeyError(f"{item_id} is not in the last context pack; run: ahk context prepare")
-    cls = pack[item_id].get("withheld")
-    _log(repo, kind="expand", id=item_id, tokens=0 if cls else estimate_tokens(str(pack[item_id].get("full") or "")))
+def _packs(repo: Path) -> Path:
+    return _store(repo) / "packs"
+
+
+def _entry(item: dict) -> dict:
+    """What `expand` needs: the body, and what the egress guard classifies it by, to check it again then."""
+    own = (item.get("meta") or {}).get("classification")
+    return {"source": item["source"], "full": item["full"], "ref": item.get("ref"), "withheld": item.get("withheld"),
+            "scope": item.get("scope"), "scopes": item.get("scopes"),
+            **({"meta": {"classification": own}} if own is not None else {})}
+
+
+def _fresh_packs(repo: Path) -> list[Path]:
+    """Pack files younger than PACK_HOURS, newest first."""
+    cutoff, found = time.time() - PACK_HOURS * 3600, []
+    for path in _packs(repo).glob("p*.json"):
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:  # pruned by another prepare meanwhile
+            continue
+        found.append((mtime, path))
+    return [p for m, p in sorted(found, reverse=True) if m >= cutoff]
+
+
+def _prune(repo: Path) -> None:
+    keep = set(_fresh_packs(repo)[:PACKS_KEPT])
+    for path in _packs(repo).glob("p*.json"):
+        if path not in keep:
+            path.unlink(missing_ok=True)
+
+
+def _items(path: Path) -> dict:
+    try:
+        items = read_json(path, {}).get("items")
+    except (OSError, ValueError, AttributeError):
+        return {}
+    return items if isinstance(items, dict) else {}
+
+
+def _lookup(repo: Path, item_id: str, pack: str | None) -> tuple[dict, str | None]:
+    if pack is not None:
+        if not PACK_ID.fullmatch(pack):
+            raise ValueError(f"{pack!r} is not a pack id (p and six hex digits, as the pack header shows)")
+        path = _packs(repo) / f"{pack}.json"
+        if path not in _fresh_packs(repo):
+            raise ValueError(f"pack {pack} expired; run: ahk context prepare")
+        items = _items(path)
+        if item_id not in items:
+            raise KeyError(f"{item_id} is not in pack {pack}; run: ahk context prepare")
+        return items[item_id], pack
+    for path in _fresh_packs(repo):
+        items = _items(path)
+        if item_id in items:
+            return items[item_id], path.stem
+    legacy = {**read_json(_store(repo) / "pack-signal.json", {}), **read_json(_store(repo) / "pack.json", {})}
+    if item_id in legacy:  # the single pack files of versions before pack ids
+        return legacy[item_id], None
+    raise KeyError(f"{item_id} is not in a recent context pack; run: ahk context prepare")
+
+
+def expand(repo: Path, item_id: str, pack: str | None = None) -> str:
+    """The body of an item from pack `pack`, else from the newest recent pack holding it, checked again
+    against the current egress rules and masking."""
+    entry, pid = _lookup(repo, item_id, pack)
+    cfg = config.load(repo)
+    cls = entry.get("withheld")
+    if not cls:
+        [entry] = egress.guard(repo, cfg, [{**entry, "id": item_id, "full": str(entry.get("full") or "")}], log=False)
+        cls = entry.get("withheld")
+    _log(repo, kind="expand", id=item_id, pack=pid, tokens=0 if cls else estimate_tokens(entry["full"]))
     if cls:
-        provider = egress.provider(config.load(repo))
-        return f"withheld: classification {cls} is not allowed for provider {provider}; ask the user for this source"
-    return pack[item_id]["full"]
+        return (f"withheld: classification {cls} is not allowed for provider {egress.provider(cfg)}; "
+                "ask the user for this source")
+    return entry["full"]
 
 
 def signal_pointers(repo: Path, text: str) -> str:
