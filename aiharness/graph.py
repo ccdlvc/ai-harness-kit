@@ -8,7 +8,7 @@ from collections import Counter, defaultdict
 from functools import lru_cache
 from pathlib import Path
 
-from .util import git, isolated_env
+from .util import git, isolated_env, unsafe_link
 
 
 def available() -> bool:
@@ -112,8 +112,8 @@ def section(repo: Path, heading: str) -> str | None:
 
 
 def update_background(repo: Path) -> bool:
-    """Refresh the AST graph after edits without blocking the agent."""
-    if not available() or not graph_path(repo).is_file():
+    """Refresh the AST graph after edits without blocking the agent; never through a link out of the repository."""
+    if not available() or not graph_path(repo).is_file() or unsafe_link(repo, "graphify-out"):
         return False
     subprocess.Popen(["graphify", "update", "."], cwd=repo, env=isolated_env(), stdout=subprocess.DEVNULL,
                      stderr=subprocess.DEVNULL, start_new_session=True)

@@ -109,9 +109,39 @@ def git_out(repo: Path, *args: str, codes: tuple = (0,)) -> str | None:
     return out if code in codes else None
 
 
+def unsafe_link(repo: Path, name: str) -> Path | None:
+    """The first symlink at or below `repo/name` that leads out of the repository, into a git folder, nowhere, or
+    to a folder elsewhere. A clone can commit one, and ahk would write through it."""
+    root, top = repo.resolve(), repo / name
+    todo = [top]
+    while todo:
+        path = todo.pop()
+        if path.is_symlink():
+            try:
+                real = path.resolve()
+            except (OSError, RuntimeError):  # a loop, before Python 3.13
+                return path
+            inside = real.is_relative_to(root) and ".git" not in map(str.casefold, real.relative_to(root).parts)
+            # a folder inside `top` is checked on its own; one elsewhere could hold further links
+            if not inside or real.is_symlink() or (path != top and real.is_dir() and not real.is_relative_to(top.resolve())) \
+                    or (path == top and real.is_dir()):
+                return path
+        elif path.is_dir():
+            with os.scandir(path) as found:
+                todo += [Path(e.path) for e in found if e.is_symlink() or e.is_dir()]
+    return None
+
+
 def repo_root(start: Path) -> Path:
+    """The repository around `start`. Commands, hooks and MCP calls all begin here, so this is where one whose
+    `.harness` has a symlink that ahk must not write through is refused, before anything is written."""
     top = git(start, "rev-parse", "--show-toplevel")
-    return Path(top) if top else start.resolve()
+    repo = Path(top) if top else start.resolve()
+    link = unsafe_link(repo, ".harness")
+    if link:
+        raise ValueError(f"{link} is a symlink ahk will not write through (it leads out of the repository or to "
+                         "another folder); replace it with a real file or folder")
+    return repo
 
 
 def read_json(path: Path, default: Any = None) -> Any:

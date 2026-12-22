@@ -38,6 +38,12 @@ Earlier history: `git log`.
 - Security: the journal of an interrupted `ahk tests` run is restored only when this machine wrote it for this
   checkout, and never into a `.git` folder: a committed journal could install git hooks. A journal left by an
   earlier version is not restored either; the message says where the original files are.
+- Security: a repository whose `.harness` holds a symlink that leads out of it, into a git folder or to another
+  folder is refused by every command, hook and MCP call, and the message names the link: ahk's logs could be
+  written into a shell startup file. If you link `.harness` or a folder in it on purpose, use a real folder.
+  A linked `graphify-out` is still read, but no longer refreshed in the background.
+- `ahk update` refreshes the plugin from the kit's folder, so an install made only for one project is updated
+  with `claude plugin update` there.
 - `ahk eval retrieval --runs N`: p50 / p95 of prepare and expand time, how often each engine answered and the
   fallbacks by reason. `examples/retrieval-corpus/`: a fixed synthetic corpus to measure on.
 

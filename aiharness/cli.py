@@ -804,5 +804,6 @@ def main(argv: list[str] | None = None) -> int:
         return dispatch(a, repo)
     except KNOWN_ERRORS as exc:
         machine = a.cmd in ("status", "resume") and a.json  # stdout of the JSON form holds the report or nothing
+        machine = machine or a.cmd == "hook"  # Claude Code reads a hook's stdout; exit 1 with stderr never blocks
         print(f"error: {exc}", file=sys.stderr if machine else sys.stdout)
         return 1

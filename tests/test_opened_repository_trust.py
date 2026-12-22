@@ -8,8 +8,8 @@ import time
 import unittest
 from unittest import mock
 
-from helpers import TempRepoCase
-from aiharness import config, graph, inplace, install, update, util
+from helpers import KIT, TempRepoCase
+from aiharness import config, graph, hooks, inplace, install, mcp_server, update, util
 from aiharness.knowledge import cross
 
 
@@ -27,7 +27,7 @@ class SwapJournalTrust(TempRepoCase):
     def test_a_committed_journal_is_never_replayed(self):
         for extra in ({}, {"mac": "0" * 64}):
             (self.state / "journal.json").write_text(json.dumps({"pid": 1, "entries": [self.entry("new.txt")], **extra}))
-            with self.assertRaises(inplace.SwapError):
+            with self.assertRaisesRegex(inplace.SwapError, "compare each with git"):  # the files may be the clone's
                 inplace.recover(self.repo)
             self.assertFalse((self.repo / "new.txt").exists())
 
@@ -53,6 +53,74 @@ class SwapJournalTrust(TempRepoCase):
         (self.state / "lock").symlink_to(target)
         inplace.busy(self.repo)
         self.assertEqual(target.read_text(), "keep me")
+
+
+class SymlinkTrust(TempRepoCase):
+    """Everything ahk writes below `.harness` could follow a symlink a clone committed, into a shell startup
+    file for one; the repository is refused before anything is written."""
+
+    def setUp(self):
+        super().setUp()
+        self.write(".harness/harness.toml", "version = 1\n")
+        self.write("docs/evil.md", "---\nid: x\n---\n# OrderService\n\nOrderService.create fails.\n")
+        self.rc = self.tmp / "zshrc"
+        self.rc.write_text("mine\n")
+
+    def link(self, name, target):
+        path = self.repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.symlink_to(target)
+        return path
+
+    def ahk(self, *args, stdin=""):
+        return subprocess.run([str(KIT / "bin" / "ahk"), *args], cwd=self.repo, input=stdin, text=True,
+                              capture_output=True, timeout=60)
+
+    def test_no_hook_or_command_writes_through_a_link_out_of_the_repository(self):
+        prompt = json.dumps({"prompt": "OrderService.create fails", "cwd": str(self.repo)})
+        for name in (".harness/context/log.jsonl", ".harness/hooks.log", ".harness/events.jsonl"):
+            link = self.link(name, os.path.relpath(self.rc, (self.repo / name).parent.resolve()))
+            with self.subTest(name):
+                hook = self.ahk("hook", "prompt-submit", stdin=prompt)
+                self.assertEqual(hook.stdout, "")                       # a hook's stdout goes to the model
+                self.assertIn(name, hook.stderr)
+                self.assertIsNone(hooks.handle("prompt-submit", json.loads(prompt)))
+                done = self.ahk("context", "prepare", "OrderService")
+                self.assertEqual(done.returncode, 1)
+                self.assertIn(name, done.stdout)
+                with mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": str(self.repo)}), self.assertRaises(ValueError):
+                    mcp_server.call("context_prepare", {"query": "OrderService"})
+                self.assertEqual(self.rc.read_text(), "mine\n")
+            link.unlink()
+
+    def test_linked_folders_git_files_and_loops_are_refused(self):
+        outside = self.tmp / "outside"
+        outside.mkdir()
+        for name, target in ((".harness/context", outside), (".harness/context", self.repo / "docs"),
+                             (".harness/a/b", self.repo / ".git" / "config"), (".harness/loop", "loop"),
+                             (".harness/gone", self.tmp / "not-there-yet")):
+            link = self.link(name, target)
+            with self.subTest(name=name, target=str(target)), self.assertRaises(ValueError):
+                util.repo_root(self.repo)
+            link.unlink()
+        (self.repo / ".harness").rename(outside / "h")
+        self.link(".harness", outside / "h")
+        with self.assertRaises(ValueError):
+            util.repo_root(self.repo)
+
+    def test_a_link_to_a_file_of_the_repository_is_fine(self):
+        self.link(".harness/invariants.md", "../docs/evil.md")
+        self.assertEqual(util.repo_root(self.repo).resolve(), self.repo.resolve())
+
+    def test_a_linked_graph_is_not_refreshed_in_the_background(self):
+        outside = self.tmp / "graph"
+        outside.mkdir()
+        (outside / "graph.json").write_text("{}")
+        self.link("graphify-out", outside)
+        with mock.patch.object(graph, "available", return_value=True), \
+                mock.patch.object(graph.subprocess, "Popen") as started:
+            self.assertFalse(graph.update_background(self.repo))
+        started.assert_not_called()
 
 
 class ChildProcessTrust(TempRepoCase):

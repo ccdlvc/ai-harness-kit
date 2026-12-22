@@ -127,8 +127,9 @@ def _read_journal(repo: Path) -> list[dict]:
                 raise ValueError("malformed entry")
             _check_path(repo, entry.get("path"), existing=False)
     except (OSError, ValueError, KeyError, TypeError, SwapError, evidence.EvidenceError) as exc:
-        raise SwapError(f"the swap journal {path} cannot be trusted ({exc}); its backups in {_dir(repo) / 'files'} "
-                        "hold the original files — restore them by hand, then delete the journal") from exc
+        raise SwapError(f"the swap journal {path} cannot be trusted ({exc}); after an interrupted `ahk tests` run its "
+                        f"backups in {_dir(repo) / 'files'} hold the original files, but they may also come from the "
+                        "repository: compare each with git before restoring it by hand, then delete the journal") from exc
     return entries
 
 
