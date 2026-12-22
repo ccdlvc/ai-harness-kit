@@ -110,8 +110,9 @@ def git_out(repo: Path, *args: str, codes: tuple = (0,)) -> str | None:
 
 
 def unsafe_link(repo: Path, name: str) -> Path | None:
-    """The first symlink at or below `repo/name` that leads out of the repository, into a git folder, nowhere, or
-    to a folder elsewhere. A clone can commit one, and ahk would write through it."""
+    """The first symlink at or below `repo/name` that leads out of the repository, into a git folder, nowhere or
+    to a folder elsewhere (a clone can commit one, and ahk would write through it), or a folder that cannot be
+    read."""
     root, top = repo.resolve(), repo / name
     todo = [top]
     while todo:
@@ -127,9 +128,21 @@ def unsafe_link(repo: Path, name: str) -> Path | None:
                     or (path == top and real.is_dir()):
                 return path
         elif path.is_dir():
-            with os.scandir(path) as found:
-                todo += [Path(e.path) for e in found if e.is_symlink() or e.is_dir()]
+            try:
+                with os.scandir(path) as found:
+                    todo += [Path(e.path) for e in found if e.is_symlink() or e.is_dir()]
+            except FileNotFoundError:  # another ahk process cleaned it up meanwhile
+                continue
+            except OSError:  # what is in it cannot be known
+                return path
     return None
+
+
+class RefusedRepository(ValueError):
+    def __init__(self, repo: Path, path: Path):
+        super().__init__(f"{path} cannot be read, or is a symlink ahk will not write through (it leads out of the "
+                         "repository or to another folder); replace it with a real file or folder")
+        self.repo, self.path = repo, path
 
 
 def repo_root(start: Path) -> Path:
@@ -139,8 +152,7 @@ def repo_root(start: Path) -> Path:
     repo = Path(top) if top else start.resolve()
     link = unsafe_link(repo, ".harness")
     if link:
-        raise ValueError(f"{link} is a symlink ahk will not write through (it leads out of the repository or to "
-                         "another folder); replace it with a real file or folder")
+        raise RefusedRepository(repo, link)
     return repo
 
 

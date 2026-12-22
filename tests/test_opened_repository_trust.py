@@ -108,6 +108,39 @@ class SymlinkTrust(TempRepoCase):
         with self.assertRaises(ValueError):
             util.repo_root(self.repo)
 
+    def pre_tool(self, tool, **args):
+        done = self.ahk("hook", "pre-tool", stdin=json.dumps({"tool_name": tool, "tool_input": args, "cwd": str(self.repo)}))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout)["hookSpecificOutput"] if done.stdout else {}
+
+    def test_the_gates_ask_where_the_repository_cannot_be_opened(self):
+        """No decision lets the tool call run, so one committed link or a broken file would switch every gate off."""
+        calls = (("Bash", {"command": "git reset --hard HEAD~3"}),
+                 ("Edit", {"file_path": str(self.repo / ".harness" / "invariants.md")}))
+        link = self.link(".harness/gone", self.tmp / "not-there")
+        for tool, args in calls:
+            said = self.pre_tool(tool, **args)
+            self.assertEqual(said.get("permissionDecision"), "ask", tool)
+            self.assertIn(".harness/gone", said["permissionDecisionReason"])
+        link.unlink()
+        self.write(".harness/harness.toml", "version = [broken\n")
+        for tool, args in calls:
+            self.assertEqual(self.pre_tool(tool, **args).get("permissionDecision"), "ask", tool)
+        (self.repo / ".harness").chmod(0)
+        try:
+            self.assertEqual(self.pre_tool(*calls[0][:1], **calls[0][1]).get("permissionDecision"), "ask")
+        finally:
+            (self.repo / ".harness").chmod(0o755)
+        (self.repo / ".harness" / "harness.toml").unlink()              # not a harness repository: stay out of the way
+        self.link(".harness/gone", self.tmp / "not-there")
+        self.assertEqual(self.pre_tool(*calls[0][:1], **calls[0][1]), {})
+
+    def test_a_folder_that_vanishes_is_skipped_and_an_unreadable_one_refused(self):
+        self.write(".harness/tmp/x/f", "")
+        for error, refused in ((FileNotFoundError(), False), (PermissionError(), True)):
+            with self.subTest(type(error).__name__), mock.patch.object(util.os, "scandir", side_effect=error):
+                self.assertEqual(util.unsafe_link(self.repo, ".harness") is not None, refused)
+
     def test_a_link_to_a_file_of_the_repository_is_fine(self):
         self.link(".harness/invariants.md", "../docs/evil.md")
         self.assertEqual(util.repo_root(self.repo).resolve(), self.repo.resolve())
