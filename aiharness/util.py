@@ -398,6 +398,13 @@ def safe_id(value: str, what: str = "id") -> str:
     return value
 
 
+def plain_name(value: str, what: str) -> str:
+    """One file or folder name, in any script: never a path that leads elsewhere."""
+    if not isinstance(value, str) or value.casefold() in ("", ".", "..", ".git") or re.search(r"[/\\\0]", value):
+        raise ValueError(f"invalid {what}: {value!r} (a name, not a path)")
+    return value
+
+
 def toml_value(value: Any) -> str:
     """A TOML literal for a str, bool, number or list of those (enough for the files the kit writes)."""
     if isinstance(value, bool):

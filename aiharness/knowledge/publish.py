@@ -74,6 +74,16 @@ def _parent(cfg: dict) -> tuple[str, str] | None:
     return f"{parsed.scheme}://{parsed.netloc}", match.group(1)
 
 
+def _check_ours(api: str, headers: dict, page_id: str, title: str, parent_id: str) -> None:
+    """pages.json can come with a clone: update only the page this feature published under the configured parent."""
+    if re.fullmatch(r"[0-9]+", str(page_id)):
+        page = _call("GET", f"{api}/{page_id}?expand=ancestors", headers)
+        if page.get("title") == title and parent_id in {str(a.get("id")) for a in page.get("ancestors", [])}:
+            return
+    raise PublishError(f"page {page_id!r} is not {title!r} under page {parent_id}: not updated. If it was renamed or "
+                       "moved, remove its entry from the feature's harvest/pages.json to publish a new page")
+
+
 def publish(repo: Path, fid: str, items: list[dict]) -> list[dict]:
     """items: [{"topic": str, "body": markdown}] → [{"title", "action", "page_id"|"path"}]."""
     cfg = config.load(repo)
@@ -99,6 +109,7 @@ def publish(repo: Path, fid: str, items: list[dict]) -> list[dict]:
         storage = {"storage": {"value": md_to_storage(body), "representation": "storage"}}
         known = pages.get(title)
         if known:
+            _check_ours(api, headers, known["id"], title, parent_id)
             version = known["version"] + 1
             _call("PUT", f"{api}/{known['id']}", headers, {"type": "page", "title": title,
                   "version": {"number": version}, "body": storage})

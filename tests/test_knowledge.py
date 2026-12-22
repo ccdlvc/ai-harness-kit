@@ -161,7 +161,17 @@ class PublishTest(TempRepoCase):
         def labels(method, body):
             return 200, {}
 
-        with FakeServer({"/wiki/rest/api/content/900/label": labels, "/wiki/rest/api/content": content}) as srv:
+        def page(method, body):
+            if method == "GET":
+                return 200, {"id": "900", "title": pages["title"], "ancestors": [{"id": "1"}, {"id": "500"}]}
+            return content(method, body)
+
+        def runbook(method, body):
+            return 200, {"id": "777", "title": pages["title"] if pages.get("same title") else "Runbook",
+                         "ancestors": [{"id": "1"}] if pages.get("same title") else [{"id": "500"}]}
+
+        with FakeServer({"/wiki/rest/api/content/900/label": labels, "/wiki/rest/api/content/900": page,
+                         "/wiki/rest/api/content/777": runbook, "/wiki/rest/api/content": content}) as srv:
             os.environ.update(AHK_WIKI_USER="u", AHK_WIKI_TOKEN="t", AHK_WIKI_URL=srv.url)
             (self.home / "config.toml").write_text(
                 f'[override.knowledge.publish]\nparent_page = "{srv.url}/wiki/spaces/~me/pages/500/Proposals"\n')
@@ -174,6 +184,14 @@ class PublishTest(TempRepoCase):
             self.assertNotIn("password=x", json.dumps(posted[0]["body"]))
             second = publish.publish(self.repo, "PROJ-1", [item])
             self.assertEqual(second[0]["action"], "updated")
+            known = feature.feature_dir(self.repo, "PROJ-1") / "harvest" / "pages.json"
+            for page_id, same_title in (("777", False), ("777", True), ("900/../777", False)):
+                pages["same title"] = same_title  # a clone can bring pages.json along and name another page in it
+                known.write_text(json.dumps({pages["title"]: {"id": page_id, "version": 1}}))
+                sent = len([r for r in srv.requests if r["method"] == "PUT"])
+                with self.subTest(page_id, same_title=same_title), self.assertRaises(publish.PublishError):
+                    publish.publish(self.repo, "PROJ-1", [item])
+                self.assertEqual(len([r for r in srv.requests if r["method"] == "PUT"]), sent)
 
 
 class GraphTest(TempRepoCase):

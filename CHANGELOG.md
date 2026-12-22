@@ -46,11 +46,12 @@ Earlier history: `git log`.
 - Security: `ahk render` and `ahk init` skip a file, such as `AGENTS.md`, that is a symlink out of the repository
   or into `.git`, and say so. `ahk knowledge harvest`, `ahk memory propose` and `ahk init --accept-stack` stop
   there with a message. Links inside the repository are followed as before.
-- Security: the `id` and `artifact` of a stage in `[[stage_overrides]]` must be plain names: a repository's own
-  `harness.toml` could make `ahk artifact` and `ahk intake` create a file of its choice anywhere.
-  **Rename before you update** if yours use anything but ASCII letters, digits, `.`, `_` and `-`, or do not start
-  with a letter or digit: `Biz spec.md` or `design/api.md` now stops every command that reads the stages. The
-  same holds for the `id` of an eval case (those from `ahk eval capture` are fine).
+- Security: the `artifact` of a stage in `[[stage_overrides]]` must stay inside the feature's folder and its `id`
+  must be a name, not a path: a repository's own `harness.toml` could make `ahk artifact` and `ahk intake` create
+  a file of its choice anywhere. The same holds for the stage of a stored intake entry (`ahk intake --refresh`)
+  and the `id` of an eval case.
+- Security: `ahk knowledge publish` updates a wiki page only when it has this feature's title and sits under the
+  configured parent page; a `pages.json` from a clone could name any other page.
 - `ahk update` refreshes the plugin from the kit's folder, so an install made only for one project is updated
   with `claude plugin update` there.
 - `ahk eval retrieval --runs N`: p50 / p95 of prepare and expand time, how often each engine answered and the

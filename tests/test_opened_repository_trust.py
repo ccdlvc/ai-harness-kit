@@ -198,14 +198,42 @@ class SymlinkTrust(TempRepoCase):
                     self.assertEqual(done.returncode, 1, done.stdout)
                     self.assertIn("invalid stage", done.stdout)
                     self.assertEqual(sorted(p for p in self.tmp.rglob("*") if ".harness" not in p.parts), before)
-        config_file.write_text('version = 1\n[[stage_overrides]]\nid = "biz-spec"\nartifact = "spec.md"\n')
-        self.assertEqual(self.ahk("artifact", "F1", "biz-spec").returncode, 0)
-        self.assertTrue((self.repo / ".harness" / "features" / "F1" / "spec.md").is_file())
+        fdir = self.repo / ".harness" / "features" / "F1"
+        (fdir / "design").mkdir()
+        for name in ("spec.md", "Biz spec.md", "đặc-tả.md", "_notes.md", "design/api.md"):  # harmless: as in 0.7.0
+            config_file.write_text(f'version = 1\n[[stage_overrides]]\nid = "biz-spec"\nartifact = "{name}"\n')
+            with self.subTest(name):
+                self.assertEqual(self.ahk("artifact", "F1", "biz-spec").returncode, 0)
+                self.assertTrue((fdir / name).is_file())
 
     def test_an_eval_case_names_no_folder(self):
+        folder = self.repo / ".harness" / "evals" / "golden" / "x"
         self.write(".harness/evals/golden/x/case.toml", 'id = "../../../../x"\nbase = "HEAD"\n')
-        with self.assertRaises(ValueError):
-            replay._load_case(self.repo / ".harness" / "evals" / "golden" / "x")
+        with self.assertRaisesRegex(replay.EvalError, "golden/x/case.toml"):
+            replay._load_case(folder)
+        self.write(".harness/evals/golden/x/case.toml", 'id = "login happy path"\nbase = "HEAD"\n')
+        self.assertEqual(replay._load_case(folder)["id"], "login happy path")
+
+    def test_a_refresh_writes_no_snapshot_outside_the_feature(self):
+        """The stage of an intake entry comes from the feature's state.json, which a clone can bring along."""
+        self.assertEqual(self.ahk("feature-init", "F1").returncode, 0)
+        self.write("docs/story.md", "# Mine\n\nplanted\n")
+        state_file = self.repo / ".harness" / "features" / "F1" / "state.json"
+        there = self.tmp / "notes-1.md"
+        up = os.path.relpath(self.tmp, self.repo.resolve() / ".harness" / "features" / "F1" / "intake")
+        for existing in (False, True):
+            for stage in (f"{up}/notes", str(self.tmp / "notes")):
+                if existing:
+                    there.write_text("mine\n")
+                state = json.loads(state_file.read_text())
+                state["intake"] = [{"stage": stage, "adapter": "file", "url": "docs/story.md", "revision": "old",
+                                    "snapshot": ".harness/features/F1/intake/x-1.md", "sha256": "0"}]
+                state_file.write_text(json.dumps(state))
+                with self.subTest(stage=stage, existing=existing):
+                    done = self.ahk("intake", "F1", "--refresh")
+                    self.assertEqual(done.returncode, 1, done.stdout)
+                    self.assertIn("invalid stage", done.stdout)
+                    self.assertEqual(there.read_text() if there.exists() else None, "mine\n" if existing else None)
 
     def test_render_still_writes_through_a_link_inside_the_repository(self):
         self.write("docs/agents.md", "# Mine\n")
