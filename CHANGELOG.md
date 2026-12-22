@@ -23,7 +23,9 @@ Earlier history: `git log`.
   (`sync_timeout`, `sync_error`), instead of by an index that does not hold it. Ctrl-C stops the RAG's whole
   process group too. `query_budget_seconds` is capped at 120.
 - Security: `[knowledge] rag_version` from a repository's own `harness.toml` is ignored (it names the package
-  `npx` runs); set it in the user config or an org pack. A `.harness/context/packs` that points outside the
+  `npx` runs); set it in the user config or an org pack. A stack
+  profile in `extends` or `profile` must be a plain name: a path could load a profile shipped in the repository
+  as a trusted layer. A `.harness/context/packs` that points outside the
   repository is refused, and pruning deletes pack files only. `expand` also checks the classification the
   document has now.
 - `ahk eval retrieval --runs N`: p50 / p95 of prepare and expand time, how often each engine answered and the

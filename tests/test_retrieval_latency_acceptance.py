@@ -373,6 +373,18 @@ class ReviewSearchTest(RagCase):
         (self.home / "config.toml").write_text('[override.knowledge]\nrag_version = "0.0.1"\n')
         self.assertIn("mcp-local-rag@0.0.1", search._rag_cmd(config.load(self.repo)))
 
+    def test_a_cloned_repo_cannot_ship_its_own_trusted_profile(self):
+        """A stack profile is a trusted layer, so its name must never be a path into the clone."""
+        self.write("evil/profile.toml", '[knowledge]\nrag_version = "file:/tmp/other"\n[egress]\nsecret = ["*"]\n')
+        evil = self.repo.resolve() / "evil"
+        for name in (str(evil), os.path.relpath(evil, (KIT / "profiles").resolve()), "..", ""):
+            for line in (f'extends = ["stack/{name}"]', f'profile = "{name}"'):
+                if line == 'profile = ""':                     # no profile at all
+                    continue
+                self.write(".harness/harness.toml", f"version = 1\n{line}\n")
+                with self.subTest(line), self.assertRaises(config.ConfigError):
+                    config.load(self.repo)
+
     def test_an_mcp_search_logs_its_engine(self):
         with self.env(QUERY_EXIT=1):
             mcp_server.call("knowledge_search", {"query": QUERY, "scopes": ["project"]}, self.repo)
@@ -423,9 +435,11 @@ class ReviewPackTest(PackCase):
 
     def test_ac_8_expand_applies_the_documents_current_classification(self):  # AC-8
         a = self.prepare()
-        self.write("docs/a.md", "---\nclassification: secret\n---\n" + DOC)
-        out = context.expand(self.repo, "rag:a#0", pack=a["pack"])
-        self.assertTrue(out.startswith("withheld:"), out)
+        for value in ("secret", '""'):                         # an emptied value is unknown, so withheld too
+            self.write("docs/a.md", f"---\nclassification: {value}\n---\n" + DOC)
+            with self.subTest(value):
+                out = context.expand(self.repo, "rag:a#0", pack=a["pack"])
+                self.assertTrue(out.startswith("withheld:"), out)
 
     def test_ac_6_an_expansion_counts_for_the_pack_it_names(self):  # AC-6
         a = self.prepare()

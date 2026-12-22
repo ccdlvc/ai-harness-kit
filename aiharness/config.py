@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .util import deep_merge, harness_home, kit_root, load_toml
+from .util import deep_merge, harness_home, kit_root, load_toml, safe_id
 
 
 class ConfigError(Exception):
@@ -35,6 +35,10 @@ def org_pack_path(name: str, user: dict) -> Path:
 def resolve_extends(entry: str, user: dict) -> Path:
     kind, _, name = entry.partition("/")
     if kind == "stack":
+        try:  # the project names it and a profile is a trusted layer: never a path, which could lead into the clone
+            safe_id(name, "stack profile")
+        except ValueError as exc:
+            raise ConfigError(str(exc)) from exc
         path = kit_root() / "profiles" / name / "profile.toml"
         if not path.is_file():
             for org in user.get("orgs", {}):  # org packs may ship extra stacks

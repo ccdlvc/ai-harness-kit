@@ -13,18 +13,21 @@ Feature `retrieval-latency` (roadmap E). Decisions by the developer, 2026-12-21.
 
 ## Search
 
-- One deadline per search: `[knowledge] query_budget_seconds` (default 10) from its start. The sync of each
-  directory and the query take their timeouts from what is left.
+- One deadline per search: `[knowledge] query_budget_seconds` (default 10, at most 120) from its start. The sync of each
+  directory and the query take their timeouts from what is left; no sync starts once nothing is left.
 - The inline sync takes `<harness home>/rag/sync.lock` (`fcntl.flock`, non-blocking). Held elsewhere: no
-  sync, query the index as it is; a directory with no index record at all goes to the keyword engine
+  sync, query the index as it is; a directory that never finished a sync goes to the keyword engine
   (`sync_busy`). `ahk knowledge index` waits for the lock and has no budget (1800 s per directory, as before).
   `indexed.json` is only written under the lock. No `fcntl` (Windows): no lock, as for the feature state.
-- A RAG call runs in its own process group; on a timeout the group is killed, `node` included.
+- A RAG call runs in its own process group; on a timeout or any other exception (Ctrl-C too) the group is
+  killed, `node` included. SIGTERM or SIGKILL of `ahk` itself still leaves a running sync behind.
 - A sync stopped at the deadline is recorded as a failed sync of that directory ("sync stopped at the query
-  budget; run: ahk knowledge index"): `ahk doctor` shows it, the next searches query the existing index and
-  retry after the usual back-off or when the files change.
+  budget; run: ahk knowledge index"): `ahk doctor` shows it, and it is retried after the usual back-off or
+  when the files change. Until then the next searches query the existing index if the directory ever finished
+  a sync; if not, the index does not hold it and the keyword engine answers (`sync_timeout`, or `sync_error`
+  when the sync failed for another reason).
 - `search.find` returns the hits and `{"engine": "rag" | "keyword", "fallback": …}`; `fallback` is null
-  exactly when the RAG answered. Reasons: `not_installed`, `sync_busy`, `sync_timeout`, `query_timeout`,
+  exactly when the RAG answered. Reasons: `not_installed`, `sync_busy`, `sync_timeout`, `sync_error`, `query_timeout`,
   `query_error`, and `requested` when the caller asked for the keyword engine (hooks). `search` keeps its
   list-only signature; `search_guarded` returns the info as a third value.
 - The prepare result carries it as `retrieval`, its log line as `engine` / `fallback`, and the pack header
@@ -34,12 +37,13 @@ Feature `retrieval-latency` (roadmap E). Decisions by the developer, 2026-12-21.
 
 - Every recorded prepare (hooks too) writes `.harness/context/packs/<id>.json`, id `p` + six hex digits from
   the time, the process and the query. The header names it: `expand with: ahk context expand <id> --pack <id>`.
-- Each write prunes: the 50 newest packs younger than 24 hours stay (constants, not configuration).
+- Each write prunes: the 50 newest packs younger than 24 hours stay (constants, not configuration). It works
+  from one listing and touches pack files only; a `packs` directory outside the repository is refused.
 - `expand <item> --pack <id>` reads that pack only; a malformed id is refused, a missing or older one is
   `pack <id> expired; run: ahk context prepare`. Without `--pack`: the newest fresh pack holding the item,
   then the `pack.json` / `pack-signal.json` of earlier versions (read, never written).
 - A pack entry keeps the source, scope(s) and the document's own classification, so `expand` runs the egress
-  guard again with the current rules: newly denied → the withheld message; sensitive fields masked again.
+  guard again with the current rules, for the stored classification and the one the document has now: newly denied → the withheld message; sensitive fields masked again.
   An entry of an earlier version has no scope and is withheld when it came from the RAG (fail closed).
 
 ## Measuring

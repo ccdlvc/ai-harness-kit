@@ -408,7 +408,7 @@ def _reclassified(repo: Path, entry: dict) -> dict:
         meta = frontmatter.parse((repo / str(entry["ref"]).rsplit("#", 1)[0]).read_text(errors="ignore"))[0]
     except (OSError, ValueError):
         return entry
-    return {**entry, "meta": {"classification": meta["classification"]}} if meta.get("classification") else entry
+    return {**entry, "meta": {"classification": meta["classification"]}} if "classification" in meta else entry
 
 
 def expand(repo: Path, item_id: str, pack: str | None = None) -> str:
