@@ -64,7 +64,7 @@ def extends_chain(project: dict) -> list[str]:
 TRUSTED_ONLY = [("judge", "kev", "url"), ("judge", "carry_min_similarity"), ("judge", "llm", "url"), ("judge", "llm", "api_key_env"),
                 ("judge", "kev", "provider"), ("judge", "llm", "provider"), ("knowledge", "classification"),
                 ("stack_radar",), ("review", "stack_reviewers"), ("knowledge", "wiki"), ("observability",),
-                ("judge", "backend"), ("knowledge", "publish"), ("intake",), ("notify",), ("egress",),
+                ("judge", "backend"), ("knowledge", "publish"), ("knowledge", "rag_version"), ("intake",), ("notify",), ("egress",),
                 ("model_provider",), ("protected",), ("gate_actions",), ("compliance",), ("skills",)]
 
 

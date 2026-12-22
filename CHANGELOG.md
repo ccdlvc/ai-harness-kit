@@ -19,6 +19,13 @@ Earlier history: `git log`.
   `ahk context expand <item> [--pack <id>]` finds items of earlier packs; packs expire after 24 hours, at most
   50 are kept. `expand` checks a cached body against the current `[egress]` rules and masking again. Packs of
   earlier versions are still read; their RAG items are withheld, since they carry no scope.
+- A directory whose first sync failed or was stopped is answered by the keyword engine until a sync finishes
+  (`sync_timeout`, `sync_error`), instead of by an index that does not hold it. Ctrl-C stops the RAG's whole
+  process group too. `query_budget_seconds` is capped at 120.
+- Security: `[knowledge] rag_version` from a repository's own `harness.toml` is ignored (it names the package
+  `npx` runs); set it in the user config or an org pack. A `.harness/context/packs` that points outside the
+  repository is refused, and pruning deletes pack files only. `expand` also checks the classification the
+  document has now.
 - `ahk eval retrieval --runs N`: p50 / p95 of prepare and expand time, how often each engine answered and the
   fallbacks by reason. `examples/retrieval-corpus/`: a fixed synthetic corpus to measure on.
 

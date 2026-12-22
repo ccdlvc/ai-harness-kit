@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 from . import config, egress, experience, feature, graph, plan, runtime, update
-from .knowledge import cross
+from .knowledge import cross, frontmatter
 from . import stages as stages_mod
 from .knowledge import search as ksearch
 from .knowledge.redact import redact
@@ -235,14 +235,17 @@ def _tail(path: Path, limit: int = LOG_TAIL_BYTES) -> list[dict]:
 def _pack_stats(repo: Path, ttype: str) -> list[tuple[dict, dict]]:
     """Per recent pack of this task type: items injected and expanded, counted by adaptive source."""
     packs: list[tuple[str, set, set]] = []
-    latest: dict[str, int] = {}  # item id → the last pack that injected it: an expansion counts for that pack
+    latest: dict[str, int] = {}  # item id → the last pack that injected it
+    named: dict[str, int] = {}   # pack id → pack: an expansion counts for the pack it names, else for `latest`
     for e in _tail(_store(repo) / "log.jsonl"):
         if e.get("kind") == "pack":
             injected = {str(i) for i in e.get("injected") or []}
             packs.append((str(e.get("task_type")), injected, set()))
             latest.update(dict.fromkeys(injected, len(packs) - 1))
+            if e.get("pack"):
+                named[str(e["pack"])] = len(packs) - 1
         elif e.get("kind") == "expand" and str(e.get("id")) in latest:
-            packs[latest[str(e["id"])]][2].add(str(e["id"]))
+            packs[named.get(str(e.get("pack")), latest[str(e["id"])])][2].add(str(e["id"]))
     return [(_by_source(injected), _by_source(expanded))
             for kind, injected, expanded in [p for p in packs if p[0] == ttype][-RECENT_PACKS:]]
 
@@ -324,7 +327,12 @@ def prepare(repo: Path, query: str, stage: str | None = None, task_type_: str | 
 
 
 def _packs(repo: Path) -> Path:
-    return _store(repo) / "packs"
+    """The pack directory. A cloned repo may ship it as a symlink, and packs are written and deleted there:
+    only a directory inside the repository is used."""
+    packs = _store(repo) / "packs"
+    if not packs.resolve().is_relative_to(repo.resolve()):
+        raise ValueError(f"{packs} points outside the repository; remove the symlink")
+    return packs
 
 
 def _entry(item: dict) -> dict:
@@ -335,22 +343,31 @@ def _entry(item: dict) -> dict:
             **({"meta": {"classification": own}} if own is not None else {})}
 
 
-def _fresh_packs(repo: Path) -> list[Path]:
-    """Pack files younger than PACK_HOURS, newest first."""
-    cutoff, found = time.time() - PACK_HOURS * 3600, []
+def _pack_files(repo: Path) -> list[tuple[float, Path]]:
+    """(change time, path) of every pack file, newest first."""
+    found = []
     for path in _packs(repo).glob("p*.json"):
+        if not PACK_ID.fullmatch(path.stem):
+            continue
         try:
             mtime = path.stat().st_mtime
         except OSError:  # pruned by another prepare meanwhile
             continue
         found.append((mtime, path))
-    return [p for m, p in sorted(found, reverse=True) if m >= cutoff]
+    return sorted(found, reverse=True)
+
+
+def _fresh_packs(repo: Path) -> list[Path]:
+    """Pack files younger than PACK_HOURS, newest first."""
+    cutoff = time.time() - PACK_HOURS * 3600
+    return [p for m, p in _pack_files(repo) if m >= cutoff]
 
 
 def _prune(repo: Path) -> None:
-    keep = set(_fresh_packs(repo)[:PACKS_KEPT])
-    for path in _packs(repo).glob("p*.json"):
-        if path not in keep:
+    """Deletes from one listing only: a pack another prepare writes meanwhile is not in it, so it stays."""
+    cutoff = time.time() - PACK_HOURS * 3600
+    for n, (mtime, path) in enumerate(_pack_files(repo)):
+        if n >= PACKS_KEPT or mtime < cutoff:
             path.unlink(missing_ok=True)
 
 
@@ -383,6 +400,17 @@ def _lookup(repo: Path, item_id: str, pack: str | None) -> tuple[dict, str | Non
     raise KeyError(f"{item_id} is not in a recent context pack; run: ahk context prepare")
 
 
+def _reclassified(repo: Path, entry: dict) -> dict:
+    """The entry with the classification its document has now; as stored when the document cannot be read."""
+    if entry.get("source") != "rag" or not entry.get("ref"):
+        return entry
+    try:
+        meta = frontmatter.parse((repo / str(entry["ref"]).rsplit("#", 1)[0]).read_text(errors="ignore"))[0]
+    except (OSError, ValueError):
+        return entry
+    return {**entry, "meta": {"classification": meta["classification"]}} if meta.get("classification") else entry
+
+
 def expand(repo: Path, item_id: str, pack: str | None = None) -> str:
     """The body of an item from pack `pack`, else from the newest recent pack holding it, checked again
     against the current egress rules and masking."""
@@ -390,8 +418,10 @@ def expand(repo: Path, item_id: str, pack: str | None = None) -> str:
     cfg = config.load(repo)
     cls = entry.get("withheld")
     if not cls:
-        [entry] = egress.guard(repo, cfg, [{**entry, "id": item_id, "full": str(entry.get("full") or "")}], log=False)
-        cls = entry.get("withheld")
+        entry = {**entry, "id": item_id, "full": str(entry.get("full") or "")}
+        for view in (entry, _reclassified(repo, entry)):  # as stored and as the document says now: both must pass
+            [entry] = egress.guard(repo, cfg, [view], log=False)
+            cls = cls or entry.get("withheld")
     _log(repo, kind="expand", id=item_id, pack=pid, tokens=0 if cls else estimate_tokens(entry["full"]))
     if cls:
         return (f"withheld: classification {cls} is not allowed for provider {egress.provider(cfg)}; "

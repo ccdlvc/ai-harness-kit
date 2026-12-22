@@ -49,7 +49,7 @@ Feature `retrieval-latency` (roadmap E). Decisions by the developer, 2026-12-21.
   averaged over the runs, so one run gives what it gave before.
 - `examples/retrieval-corpus/` is the fixed corpus: 20 synthetic documents, 12 cases.
 - Measured on the maintainer's machine with mcp-local-rag 0.23.3, 3 runs, before and after the change:
-  see the feature's verification section. On this corpus a sync takes about a second, far below the budget,
+  see the feature's implementation section. On this corpus a sync takes about a second, far below the budget,
   so the budget changes the tail only when the RAG is slow or hangs (a large tree, a cold `npx`). The 20%
   lower p95 of the roadmap is reported, not a gate.
 

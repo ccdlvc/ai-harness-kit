@@ -20,7 +20,7 @@ class SearchProperties(RagCase):
         self.assertLessEqual(took, budget + 1)                                       # PROP-1
         self.assertIn(info["engine"], ("rag", "keyword"))
         self.assertEqual(info["fallback"] is None, info["engine"] == "rag")         # PROP-2
-        self.assertIn(info["fallback"], (None, "sync_timeout", "query_timeout", "query_error"))
+        self.assertIn(info["fallback"], (None, "sync_timeout", "sync_error", "query_timeout", "query_error"))
 
 
 class PackProperties(PackCase):

@@ -202,14 +202,17 @@ def retrieval(repo: Path, save_baseline: bool = False, runs: int = 1) -> dict:
 
 def _packs_with_expansions(log: list[dict]) -> list[dict]:
     packs: list[dict] = []
+    named: dict[str, dict] = {}  # an expansion counts for the pack it names, else for the last one
     for e in log:
         if e.get("kind") == "pack":
             packs.append({"query": str(e.get("query") or ""), "stage": e.get("stage"), "task_type": e.get("task_type"),
                           "injected": set(e.get("injected") or []), "expect": []})
+            if e.get("pack"):
+                named[str(e["pack"])] = packs[-1]
         elif e.get("kind") == "expand" and packs:
-            last = packs[-1]
-            if e.get("id") in last["injected"] and e["id"] not in last["expect"]:
-                last["expect"].append(e["id"])
+            pack = named.get(str(e.get("pack")), packs[-1])
+            if e.get("id") in pack["injected"] and e["id"] not in pack["expect"]:
+                pack["expect"].append(e["id"])
     return [p for p in packs if p["expect"] and p["query"]]
 
 

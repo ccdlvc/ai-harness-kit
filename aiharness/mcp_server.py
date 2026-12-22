@@ -48,8 +48,9 @@ def call(name: str, args: dict, repo: Path | None = None) -> object:
     if name == "context_expand":
         return context.expand(repo, args["id"], args.get("pack"))
     if name == "knowledge_search":
-        kept, withheld, _ = ksearch.search_guarded(repo, cfg, args["query"],
-                                                args.get("scopes") or ["company", "project", "cross", "engineering"])
+        kept, withheld, info = ksearch.search_guarded(repo, cfg, args["query"],
+                                                      args.get("scopes") or ["company", "project", "cross", "engineering"])
+        context._log(repo, kind="search", **info)  # the result is a plain list, so the engine goes to the log
         return [{k: h.get(k) for k in ("id", "scope", "title", "ref", "verdict", "relevance", "stale_source", "unverified_source")}
                 | {"text": h["text"][:1200]} for h in ksearch.verify(cfg, args["query"], kept)] \
             + [{k: w[k] for k in ("id", "title", "withheld")} for w in withheld]
