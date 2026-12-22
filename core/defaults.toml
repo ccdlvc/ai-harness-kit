@@ -114,6 +114,7 @@ retrieval_tolerance = 0.02
 [knowledge]
 scopes = ["company", "project", "cross", "engineering", "experience"]
 rag_version = "0.23.3"
+query_budget_seconds = 10            # a search's RAG sync and query together; over it the keyword engine answers
 [knowledge.classification]
 # Trusted floor per RAG scope or context source; a document's own `classification` can raise it, never lower it.
 # Unknown or empty classes are withheld. `default` covers free text: commands, stage artifacts, model text.

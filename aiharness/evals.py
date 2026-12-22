@@ -6,9 +6,10 @@ import datetime as _dt
 import math
 import subprocess
 import time
+from collections import Counter
 from pathlib import Path
 
-from . import config, context, events
+from . import config, context, egress, events
 from .judge import ledger
 from .util import (deep_merge, harness_home, kit_root, load_toml, read_json, read_jsonl, sha256_text, toml_value,
                    write_json)
@@ -130,30 +131,63 @@ def _matches(expected: str, item: dict) -> bool:
 
 
 def _score(repo: Path, case: dict) -> dict:
+    """One run of a case: its scores, the time of the prepare and of expanding what it expected, the engine."""
+    t0 = time.monotonic()
     pack = context.prepare(repo, case["query"], stage=case.get("stage"), task_type_=case.get("task_type"),
                            record=False)
+    prepared = time.monotonic() - t0
     expect = [str(e) for e in case.get("expect", [])]
     ranks = [next((i + 1 for i, item in enumerate(pack["items"]) if _matches(e, item)), None) for e in expect]
     found = [r for r in ranks if r]
+    cfg = config.load(repo)
+    t0 = time.monotonic()  # what expand does once it has the entry: the guard again, with the current rules
+    egress.guard(repo, cfg, [pack["items"][r - 1] for r in found], log=False)
+    retrieval_ = pack.get("retrieval") or {}
     return {"id": case.get("id") or sha256_text(case["query"])[:8], "hit": bool(found),
             "recall": round(len(found) / len(expect), 3) if expect else None,
-            "rr": round(1 / min(found), 3) if found else 0.0, "tokens": pack["tokens"]}
+            "rr": round(1 / min(found), 3) if found else 0.0, "tokens": pack["tokens"],
+            "seconds": prepared, "expand_seconds": time.monotonic() - t0,
+            "engine": retrieval_.get("engine"), "fallback": retrieval_.get("fallback")}
 
 
-def retrieval(repo: Path, save_baseline: bool = False) -> dict:
-    """Offline retrieval metrics over .harness/evals/retrieval.toml, compared with the saved baseline."""
+def _case(repo: Path, case: dict, runs: int) -> tuple[dict, list[dict]]:
+    """A case run `runs` times: its row (scores averaged over the runs, time percentiles) and the runs."""
+    done = [_score(repo, case) for _ in range(runs)]
+    row = {**done[0], **{k: mean(float(r[k]) for r in done) for k in ("hit", "rr", "tokens")},
+           "recall": mean(r["recall"] for r in done) if done[0]["recall"] is not None else None,
+           "runs": runs, "prepare_p50": _p(done, "seconds", 50), "prepare_p95": _p(done, "seconds", 95)}
+    for key in ("seconds", "expand_seconds", "engine", "fallback"):
+        row.pop(key)
+    return row, done
+
+
+def _p(runs: list[dict], key: str, q: float) -> float | None:
+    value = percentile([r[key] for r in runs], q)
+    return round(value, 4) if value is not None else None
+
+
+def retrieval(repo: Path, save_baseline: bool = False, runs: int = 1) -> dict:
+    """Offline retrieval metrics over .harness/evals/retrieval.toml, compared with the saved baseline; each
+    case runs `runs` times, for the time percentiles and how often each engine answered."""
     cases = load_toml(_retrieval_file(repo)).get("case", [])
-    rows = []
+    rows, done = [], []
     for case in cases:
         try:
-            rows.append(_score(repo, case))
+            row, case_runs = _case(repo, case, max(1, runs))
         except (KeyError, ValueError, TypeError) as exc:  # a malformed case is reported, not fatal
             rows.append({"id": case.get("id", "?"), "error": f"{type(exc).__name__}: {exc}"})
+            continue
+        rows.append(row)
+        done += case_runs
     scored = [r for r in rows if r.get("recall") is not None]
     result = {"cases": rows, "metrics": {
         "cases": len(scored), "hit_rate": mean(float(r["hit"]) for r in scored),
         "recall": mean(r["recall"] for r in scored), "mrr": mean(r["rr"] for r in scored),
-        "tokens": mean(r.get("tokens") for r in rows)}}
+        "tokens": mean(r.get("tokens") for r in rows), "runs": max(1, runs),
+        "prepare_p50": _p(done, "seconds", 50), "prepare_p95": _p(done, "seconds", 95),
+        "expand_p50": _p(done, "expand_seconds", 50), "expand_p95": _p(done, "expand_seconds", 95),
+        "engines": dict(Counter(r["engine"] for r in done if r["engine"])),
+        "fallbacks": dict(Counter(r["fallback"] for r in done if r["fallback"]))}}
     baseline_file = _dir(repo) / "baseline-retrieval.json"
     baseline = read_json(baseline_file, None)
     tolerance = float(config.load(repo).get("evals", {}).get("retrieval_tolerance", 0.02))

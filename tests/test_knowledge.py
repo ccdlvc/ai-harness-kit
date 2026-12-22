@@ -74,7 +74,7 @@ class SearchTest(TempRepoCase):
         ids = {h["meta"].get("id") for h in hits}
         self.assertIn("order-payment-flow", ids)
         self.assertNotIn("old-flow", ids)        # deprecated dropped
-        kept, withheld = search.search_guarded(self.repo, cfg, "refund card guarantee", ["company"], top=5,
+        kept, withheld, _ = search.search_guarded(self.repo, cfg, "refund card guarantee", ["company"], top=5,
                                                engine="builtin")
         self.assertNotIn("secret-flow", {h["meta"].get("id") for h in kept})
         self.assertEqual({w["withheld"] for w in withheld}, {"confidential"})  # not allowed to the provider
