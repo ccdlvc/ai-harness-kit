@@ -96,7 +96,7 @@ class SigtermTest(RagCase):
             time.sleep(0.05)
         self.assertTrue(started.exists())
         ahk.send_signal(signal.SIGTERM)
-        self.assertEqual(ahk.wait(timeout=10), -signal.SIGTERM)
+        self.assertEqual(ahk.wait(timeout=10), -15)              # ended by the signal, as without a handler
         time.sleep(3)
         self.assertFalse(done.exists())
 
