@@ -269,6 +269,38 @@ class DigestTest(TempRepoCase):
                 self.assertNotEqual(util.worktree_digest(self.repo), util.worktree_digest(self.repo))
                 self.assertEqual(told.getvalue().count("no evidence counts as current"), 1)
 
+    def test_ac_9_a_submodule_that_is_not_checked_out_is_no_error(self):  # AC-9
+        """The state after `git clone` without --recurse-submodules, and in every new linked worktree."""
+        lib = self.tmp / "lib"
+        lib.mkdir()
+        for args in (["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x"]):
+            subprocess.run(["git", "-C", str(lib), *args], check=True)
+        self.write("a.py", "x = 1\n")
+        self.git("-c", "protocol.file.allow=always", "submodule", "--quiet", "add", str(lib), "lib")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "base")
+        self.git("clone", "-q", str(self.repo), str(self.tmp / "clone"))
+        self.git("worktree", "add", "-q", str(self.tmp / "linked"))
+        for name in ("clone", "linked"):
+            self.repo = self.tmp / name
+            with self.subTest(name):
+                self.assertTrue(self.seen(lambda: self.write("a.py", "x = 1000\n")))
+        self.write("lib/x.py", "x = 1\n")                      # files, but no repository to ask about them
+        with redirect_stderr(io.StringIO()):
+            self.assertNotEqual(util.worktree_digest(self.repo), util.worktree_digest(self.repo))
+
+    def test_ac_9_the_folder_of_the_repository_may_be_spelled_another_way(self):  # AC-9
+        self.repo = self.tmp / "ends in a space "
+        subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
+        self.assertTrue(self.seen(lambda: self.write("a.py", "x = 1\n")))
+
+    def test_ac_9_a_broken_link_to_the_repository_is_no_folder_without_git(self):  # AC-9
+        broken = self.tmp / "broken"
+        broken.mkdir()
+        (broken / ".git").symlink_to(self.tmp / "gone")
+        with redirect_stderr(io.StringIO()):
+            self.assertNotEqual(util.worktree_digest(broken), util.worktree_digest(broken))
+
     def test_ac_9_a_folder_without_git_keeps_its_digest(self):  # AC-9
         plain = self.tmp / "plain"
         plain.mkdir()

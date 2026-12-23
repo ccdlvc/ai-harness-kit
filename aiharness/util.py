@@ -340,10 +340,25 @@ CODE_PATHS = ["--", ".", ":(exclude).harness", *[f":(exclude,glob){p}" for p in 
 _told: set[str] = set()
 
 
+def _same(a: str | Path, b: str | Path) -> bool:
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+def _empty(folder: Path) -> bool:
+    try:
+        return not os.listdir(folder)
+    except OSError:  # cannot be read, so what is in it is not known
+        return False
+
+
 def _unknown_tree(repo: Path, error: str) -> str:
     """The answer when git cannot tell what the files hold: never the same twice, so no evidence counts as current.
     Without a repository there is nothing to repair, and it stays the same."""
-    if not any((folder / ".git").exists() for folder in (repo.absolute(), *repo.absolute().parents)):
+    folders = (repo.absolute(), *repo.absolute().parents)
+    if not any(os.path.lexists(folder / ".git") for folder in folders) and git(repo, "rev-parse", "--git-dir") is None:
         return f"unreadable:{sha256_text(error)}"
     line = next(iter(error.strip().splitlines()), "unknown error")
     if line not in _told:
@@ -357,8 +372,8 @@ def _content_tree(repo: Path, depth: int = 0, files: dict[str, str] | None = Non
     harness's own state, not tool noise — through a throwaway index: the same content gives the same id
     whether or not it was committed. Submodules and nested repositories add their own content tree."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    top = git(repo, "rev-parse", "--show-toplevel")
-    if top and not repo.resolve().is_relative_to(Path(top).resolve()):
+    top = (git_out(repo, "rev-parse", "--show-toplevel") or "").removesuffix("\n")
+    if top and not any(_same(top, folder) for folder in (repo.resolve(), *repo.resolve().parents)):
         return _unknown_tree(repo, f"core.worktree points to {top}")
     with tempfile.TemporaryDirectory() as tmp:
         index = Path(tmp) / "index"
@@ -401,7 +416,8 @@ def _content_tree(repo: Path, depth: int = 0, files: dict[str, str] | None = Non
                 if files is not None and path:
                     files[path] = meta
                 folder = repo / os.fsdecode(name)
-                if meta.startswith("160000") and folder.is_dir():
+                # an empty folder is a submodule not checked out: its commit id is in the tree already
+                if meta.startswith("160000") and folder.is_dir() and not _empty(folder):
                     nested.append(f"{path}:{_content_tree(folder, depth + 1)}")
                     if files is not None:
                         files[path] = nested[-1]
