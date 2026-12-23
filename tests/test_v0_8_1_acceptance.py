@@ -1,5 +1,6 @@
 """Acceptance tests for v0-8-1-fixes: small defects known when 0.8.0 was released, and rules of 0.8.0 that no
 test pinned."""
+import io
 import json
 import os
 import signal
@@ -7,6 +8,7 @@ import subprocess
 import threading
 import time
 import unittest
+from contextlib import redirect_stderr
 from unittest import mock
 
 from helpers import KIT, TempRepoCase
@@ -91,6 +93,13 @@ class EscalationTest(ReviewCase):
         self.assertEqual([q["owner"] for q in self.open()], ["user", "product", "user"])
         feature.answer(self.repo, "PROJ-1", qid, "just a note")  # and it can still be closed
         self.assertEqual(len(self.open()), 2)
+
+    def test_ac_3_an_escalation_assumed_away_by_an_earlier_version_is_asked_again(self):  # AC-3
+        feature.assume(self.repo, "PROJ-1", self.open()[0]["id"], "fine")
+        self.verdict("code-reviewer", "changes_requested",
+                     [{"severity": "major", "file": "a.py", "line": 9, "problem": "x"}])
+        review.sync(self.repo, "PROJ-1")
+        self.assertEqual([q.get("assumption") for q in self.open()], ["fine", None])
 
     def test_ac_4_the_status_names_the_command_that_decides(self):  # AC-4
         state = feature.load(self.repo, "PROJ-1")
@@ -238,9 +247,36 @@ class DigestTest(TempRepoCase):
             with self.subTest(name):
                 self.assertTrue(self.seen(lambda: self.write(name, "x = 1000\n")))
 
+    def test_ac_9_what_git_cannot_read_is_never_current(self):  # AC-9
+        """No digest equals another one while git cannot tell what the files hold, and the reason is told."""
+        self.write("a.bin", "x\n")
+        self.write(".gitattributes", "*.bin filter=gone\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "base")
+        self.git("config", "filter.gone.clean", "/no/such/program")
+        self.git("config", "filter.gone.required", "true")
+        self.write("a.bin", "xx\n")
+        frozen = self.tmp / "frozen"
+        frozen.mkdir()
+        cases = {"filter": lambda: None,
+                 "worktree": lambda: (self.write("a.bin", "x\n"), self.git("config", "--remove-section", "filter.gone"),
+                                      self.git("config", "core.worktree", str(frozen))),
+                 "config": lambda: self.write(".git/config", "[broken\n")}
+        for name, prepare in cases.items():
+            prepare()
+            with self.subTest(name), redirect_stderr(io.StringIO()) as told:
+                util._told.clear()
+                self.assertNotEqual(util.worktree_digest(self.repo), util.worktree_digest(self.repo))
+                self.assertEqual(told.getvalue().count("no evidence counts as current"), 1)
+
+    def test_ac_9_a_folder_without_git_keeps_its_digest(self):  # AC-9
+        plain = self.tmp / "plain"
+        plain.mkdir()
+        self.assertEqual(util.worktree_digest(plain), util.worktree_digest(plain))
+
     def test_ac_9_an_unreadable_file_hides_no_other(self):  # AC-9
         self.write("a.py", "x = 1\n")
-        self.write("locked.py", "x = 1\n").chmod(0)
+        self.assertTrue(self.seen(lambda: self.write("locked.py", "x = 1\n").chmod(0)))
         self.assertTrue(self.seen(lambda: self.write("a.py", "x = 1000\n")))
 
 

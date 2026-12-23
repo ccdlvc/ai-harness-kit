@@ -156,7 +156,7 @@ def _snapshot(fdir: Path, role: str, data: dict) -> Path:
 
 def _escalate(repo: Path, fid: str, role: str, rounds: int) -> None:
     state = feature.load(repo, fid)
-    if any(q["status"] == "open" and feature.escalation(q) == role for q in state.get("questions", [])):
+    if any(q["status"] == "open" and not q.get("assumption") and feature.escalation(q) == role for q in state.get("questions", [])):
         return
     feature.add_question(repo, fid, f"[review:{role}] {role} requested changes {rounds} times; decide with "
                                     f"`ahk review decide {fid} {role} accept|rework --reason <why>`",

@@ -10,6 +10,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import tomllib
 import unicodedata
@@ -336,11 +337,29 @@ NOISE = ("**/__pycache__/**", "**/*.pyc", "**/.pytest_cache/**", "**/.mypy_cache
 CODE_PATHS = ["--", ".", ":(exclude).harness", *[f":(exclude,glob){p}" for p in NOISE]]
 
 
+_told: set[str] = set()
+
+
+def _unknown_tree(repo: Path, error: str) -> str:
+    """The answer when git cannot tell what the files hold: never the same twice, so no evidence counts as current.
+    Without a repository there is nothing to repair, and it stays the same."""
+    if not any((folder / ".git").exists() for folder in (repo.absolute(), *repo.absolute().parents)):
+        return f"unreadable:{sha256_text(error)}"
+    line = next(iter(error.strip().splitlines()), "unknown error")
+    if line not in _told:
+        _told.add(line)
+        print(f"ahk: git cannot read the files of {repo}, so no evidence counts as current: {line}", file=sys.stderr)
+    return f"unreadable:{os.urandom(16).hex()}"
+
+
 def _content_tree(repo: Path, depth: int = 0, files: dict[str, str] | None = None) -> str:
     """The git tree id of the working tree as it is now — tracked and untracked files, not ignored ones, not the
     harness's own state, not tool noise — through a throwaway index: the same content gives the same id
     whether or not it was committed. Submodules and nested repositories add their own content tree."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    top = git(repo, "rev-parse", "--show-toplevel")
+    if top and not repo.resolve().is_relative_to(Path(top).resolve()):
+        return _unknown_tree(repo, f"core.worktree points to {top}")
     with tempfile.TemporaryDirectory() as tmp:
         index = Path(tmp) / "index"
         real = git(repo, "rev-parse", "--path-format=absolute", "--git-path", "index") or \
@@ -372,8 +391,8 @@ def _content_tree(repo: Path, depth: int = 0, files: dict[str, str] | None = Non
         tree = run("write-tree")
         # what git could not read is part of the answer, next to what it could
         failed = b"".join(s.stderr for s in (*steps, tree) if s.returncode).decode(errors="replace")
-        if tree.returncode:
-            return f"unreadable:{sha256_text(failed)}"
+        if tree.returncode or any(s.returncode not in (0, 1) for s in steps):  # 1: single files were left out
+            return _unknown_tree(repo, failed)
         nested = [f"unreadable:{sha256_text(failed)}"] if failed else []
         if depth < 2:
             for line in run("ls-files", "-s", "-z").stdout.split(b"\0"):

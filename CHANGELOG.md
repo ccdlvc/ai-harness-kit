@@ -20,7 +20,8 @@ Earlier history: `git log`.
 - Evidence and approvals no longer count as current after a change git was not told about: one to the same size
   within the same second as `git add`, or one hidden by a sparse checkout, by `assume-unchanged` or `skip-worktree`,
   by `core.fsmonitor`, or by another file that cannot be read. In a sparse checkout, run `ahk verify` again: what
-  0.8.0 recorded there no longer counts as current.
+  0.8.0 recorded there no longer counts as current. While git itself fails (a missing filter program such as
+  git-lfs, a broken configuration), no evidence counts as current, and `ahk` prints git's error.
 
 ## 0.8.0 — 2026-12-23
 
