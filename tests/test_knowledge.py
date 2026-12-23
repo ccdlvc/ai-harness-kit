@@ -163,7 +163,8 @@ class PublishTest(TempRepoCase):
 
         def page(method, body):
             if method == "GET":
-                return 200, {"id": "900", "title": pages["title"], "ancestors": [{"id": "1"}, {"id": "500"}]}
+                # a wiki may store a title without its extra spaces
+                return 200, {"id": "900", "title": " ".join(pages["title"].split()), "ancestors": [{"id": "1"}, {"id": "500"}]}
             return content(method, body)
 
         def runbook(method, body):
@@ -176,7 +177,7 @@ class PublishTest(TempRepoCase):
             (self.home / "config.toml").write_text(
                 f'[override.knowledge.publish]\nparent_page = "{srv.url}/wiki/spaces/~me/pages/500/Proposals"\n')
             feature.init_feature(self.repo, "PROJ-1")
-            item = {"topic": "Refund rule", "body": "Refunds in 5 days. password=x"}
+            item = {"topic": "Refund  rule ", "body": "Refunds in 5 days. password=x"}
             first = publish.publish(self.repo, "PROJ-1", [item])
             self.assertEqual(first[0]["page_id"], "900")
             self.assertTrue(pages["title"].startswith("[harness] PROJ-1"))

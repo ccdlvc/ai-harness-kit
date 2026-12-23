@@ -78,7 +78,8 @@ def _check_ours(api: str, headers: dict, page_id: str, title: str, parent_id: st
     """pages.json can come with a clone: update only the page this feature published under the configured parent."""
     if re.fullmatch(r"[0-9]+", str(page_id)):
         page = _call("GET", f"{api}/{page_id}?expand=ancestors", headers)
-        if page.get("title") == title and parent_id in {str(a.get("id")) for a in page.get("ancestors", [])}:
+        same = str(page.get("title")).split() == title.split()  # a wiki may store it without extra spaces
+        if same and parent_id in {str(a.get("id")) for a in page.get("ancestors", [])}:
             return
     raise PublishError(f"page {page_id!r} is not {title!r} under page {parent_id}: not updated. If it was renamed or "
                        "moved, remove its entry from the feature's harvest/pages.json to publish a new page")

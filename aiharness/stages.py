@@ -16,8 +16,9 @@ def load(cfg: dict) -> list[dict]:
     merged.extend(o for sid, o in overrides.items() if sid not in {s["id"] for s in merged})
     for s in merged:  # a repository's own config can add these, and both name files of the feature: nothing outside it
         plain_name(s["id"], "stage id")
-        for part in str(s.get("artifact", "x")).split("/"):
-            plain_name(part, f"stage artifact {s.get('artifact')!r}")
+        artifact = s.get("artifact", "x")
+        for part in artifact.split("/") if isinstance(artifact, str) else [artifact]:
+            plain_name(part, f"stage artifact {artifact!r}")
     enabled = [s for s in merged if s.get("enabled", True)]
     ids = {s["id"] for s in enabled}
     # A disabled stage disappears from dependency lists; its own prerequisites are inherited.

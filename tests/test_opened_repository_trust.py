@@ -198,6 +198,10 @@ class SymlinkTrust(TempRepoCase):
                     self.assertEqual(done.returncode, 1, done.stdout)
                     self.assertIn("invalid stage", done.stdout)
                     self.assertEqual(sorted(p for p in self.tmp.rglob("*") if ".harness" not in p.parts), before)
+        config_file.write_text('version = 1\n[[stage_overrides]]\nid = "biz-spec"\nartifact = 5\n')
+        done = self.ahk("artifact", "F1", "biz-spec")
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn("invalid stage artifact", done.stdout)
         fdir = self.repo / ".harness" / "features" / "F1"
         (fdir / "design").mkdir()
         for name in ("spec.md", "Biz spec.md", "đặc-tả.md", "_notes.md", "design/api.md"):  # harmless: as in 0.7.0
