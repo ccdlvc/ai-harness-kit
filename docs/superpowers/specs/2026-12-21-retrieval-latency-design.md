@@ -22,7 +22,7 @@ Feature `retrieval-latency` (roadmap E). Decisions by the developer, 2026-12-21.
 - A RAG call runs in the RAG's own folder, with `npx --prefix` pointing there: the opened
   repository's `node_modules` and `.npmrc` are not used.
 - A RAG call runs in its own process group; on a timeout or any other exception (Ctrl-C too) the group is
-  killed, `node` included. SIGTERM or SIGKILL of `ahk` itself still leaves a running sync behind.
+  killed, `node` included. SIGTERM of `ahk` stops it too (since 0.8.1); SIGKILL of `ahk` itself still leaves a running sync behind.
 - A sync stopped at the deadline is recorded as a failed sync of that directory ("sync stopped at the query
   budget; run: ahk knowledge index"): `ahk doctor` shows it, and it is retried after the usual back-off or
   when the files change. Until then the next searches query the existing index if the directory ever finished
@@ -39,7 +39,8 @@ Feature `retrieval-latency` (roadmap E). Decisions by the developer, 2026-12-21.
 
 - Every recorded prepare (hooks too) writes `.harness/context/packs/<id>.json`, id `p` + six hex digits from
   the time, the process and the query. The header names it: `expand with: ahk context expand <id> --pack <id>`.
-- Each write prunes: the 50 newest packs younger than 24 hours stay (constants, not configuration). It works
+- Each write prunes: the 50 newest packs of hooks and the 50 newest others stay, none older than 24 hours (constants, not
+  configuration; counted together before 0.8.1). It works
   from one listing and touches pack files only; a `packs` directory outside the repository is refused.
 - `expand <item> --pack <id>` reads that pack only; a malformed id is refused, a missing or older one is
   `pack <id> expired; run: ahk context prepare`. Without `--pack`: the newest fresh pack holding the item,

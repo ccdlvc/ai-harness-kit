@@ -1,5 +1,6 @@
 """Property tests for retrieval-latency: a search ends within its budget, `fallback` is null exactly when the
 RAG answered, and the packs stay bounded."""
+import json
 import os
 import time
 
@@ -25,7 +26,7 @@ class SearchProperties(RagCase):
 
 class PackProperties(PackCase):
 
-    @given(integers(0, 60), integers(0, 4), runs=6)
+    @given(integers(0, 120), integers(0, 4), runs=6)
     def test_prop_3_packs_stay_bounded(self, existing, old):  # PROP-3
         for f in self.packs():
             f.unlink()
@@ -34,12 +35,14 @@ class PackProperties(PackCase):
         now = time.time()
         for n in range(existing):                     # packs left by earlier prepares, some of them old
             path = store / f"p{n:06x}.json"
-            path.write_text('{"items": {}}')
+            path.write_text(json.dumps({"id": path.stem, "at": "", "light": n % 2 == 0, "items": {}}))
             age = (30 + n) * 3600 if n < old else n
             os.utime(path, (now - age, now - age))
         context.prepare(self.repo, QUERY, task_type_="docs", light=True)
         left = self.packs()
-        self.assertLessEqual(len(left), context.PACKS_KEPT)
+        kinds = [json.loads(f.read_text())["light"] for f in left]
+        for light in (True, False):                   # hooks' packs and the others, counted apart
+            self.assertLessEqual(kinds.count(light), context.PACKS_KEPT)
         self.assertTrue(all(now - f.stat().st_mtime <= context.PACK_HOURS * 3600 for f in left))
 
 

@@ -5,6 +5,19 @@ Earlier history: `git log`.
 
 ## Unreleased
 
+## 0.8.1 — 2026-12-23
+
+- Context packs written by hooks no longer push out a pack made with `ahk context prepare`: the newest 50 of each
+  kind are kept.
+- `ahk` reads and prints UTF-8 in every locale. 0.8.0 ignored `PYTHONUTF8` and failed in a Latin-1 terminal.
+- `ahk review decide <id> <role> accept` closes the question of an escalated review also after the reviewer
+  approved; before, the question could not be closed that way and blocked the stage. `ahk status` names this command.
+- A stage id is quoted in the commands `ahk` suggests.
+- Stopping `ahk` with SIGTERM during a knowledge search or index stops the RAG's processes too.
+- `ahk doctor` reports failed syncs of this repository's own directories only.
+- A file changed within the same second as `git add`, to the same size, is noticed: evidence and approvals could
+  still count as current after such a change.
+
 ## 0.8.0 — 2026-12-23
 
 - Knowledge search answers within `[knowledge] query_budget_seconds` (default 10): the RAG's inline sync and

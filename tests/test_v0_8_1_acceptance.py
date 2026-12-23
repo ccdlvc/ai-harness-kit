@@ -1,0 +1,183 @@
+"""Acceptance tests for v0-8-1-fixes: small defects known when 0.8.0 was released, and rules of 0.8.0 that no
+test pinned."""
+import json
+import os
+import signal
+import subprocess
+import time
+import unittest
+from unittest import mock
+
+from helpers import KIT, TempRepoCase
+from test_retrieval_latency_acceptance import DOC, QUERY, PackCase, RagCase
+from test_review import ReviewCase
+from aiharness import config, context, doctor, evals, feature, review, util
+from aiharness.knowledge import search
+
+
+class PackKindTest(PackCase):
+    def test_ac_1_hook_packs_never_push_out_a_prepared_pack(self):  # AC-1
+        a = self.prepare()
+        for n in range(60):
+            self.prepare(f"{QUERY} {n}", light=True)
+        self.assertIn("carrier is refunded", context.expand(self.repo, "rag:a#0", pack=a["pack"]))
+        self.assertEqual(len(self.packs()), 51)
+
+
+class LocaleTest(TempRepoCase):
+    def test_ac_2_a_locale_that_is_not_utf8(self):  # AC-2
+        feature.init_feature(self.repo, "F1", title="Đặc tả ✔")
+        done = subprocess.run([str(KIT / "bin" / "ahk"), "status", "F1"], cwd=self.repo, capture_output=True,
+                              timeout=60, env={**os.environ, "LC_ALL": "en_US.ISO8859-1"})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("Đặc tả ✔", done.stdout.decode("utf-8"))
+
+
+class EscalationTest(ReviewCase):
+    def setUp(self):
+        super().setUp()
+        for line in (3, 4):
+            self.verdict("code-reviewer", "changes_requested",
+                         [{"severity": "major", "file": "a.py", "line": line, "problem": "x", "fix": "y"}])
+            review.sync(self.repo, "PROJ-1")
+
+    def open(self):
+        return [q for q in feature.load(self.repo, "PROJ-1")["questions"] if q["status"] == "open"]
+
+    def test_ac_3_the_user_closes_an_escalation_after_the_approval(self):  # AC-3
+        self.verdict("code-reviewer", "approve")
+        review.sync(self.repo, "PROJ-1")
+        self.assertEqual(len(self.open()), 1)                  # the approval alone does not close it
+        path = self.fdir / "review" / "code-reviewer.json"
+        before = path.read_bytes()
+        with self.assertRaisesRegex(ValueError, "approve"):
+            review.decide(self.repo, "PROJ-1", "code-reviewer", "rework", "not yet")
+        self.assertEqual(len(self.open()), 1)
+        review.decide(self.repo, "PROJ-1", "code-reviewer", "accept", "all fixed")
+        self.assertEqual((self.open(), path.read_bytes()), ([], before))
+
+    def test_ac_4_the_status_names_the_command_that_decides(self):  # AC-4
+        state = feature.load(self.repo, "PROJ-1")
+        for sid, stage in state["stages"].items():
+            stage["status"] = "pending" if sid in ("review", "verification", "release") else "recorded"
+        with mock.patch.object(feature, "refresh"):            # the recorded stages have no artifacts here
+            feature.save(self.repo, state)
+            [blocker] = feature.status(self.repo, "PROJ-1")["blockers"]
+        self.assertTrue(blocker["action"].startswith("ahk review decide PROJ-1 code-reviewer "), blocker["action"])
+
+
+class QuotedStageTest(TempRepoCase):
+    def test_ac_5_a_stage_id_is_quoted_in_suggested_commands(self):  # AC-5
+        self.write(".harness/harness.toml", 'version = 1\n[[stage_overrides]]\nid = "z; touch PWN"\ntitle = "Z"\n'
+                                            'artifact = "z.md"\n')
+        feature.init_feature(self.repo, "F1")
+        for status in ("pending", "stale"):
+            state = feature.load(self.repo, "F1")
+            for sid, stage in state["stages"].items():
+                stage["status"] = status if sid == "z; touch PWN" else "recorded"
+            with self.subTest(status), mock.patch.object(feature, "refresh"):
+                feature.save(self.repo, state)
+                told = feature.status(self.repo, "F1")
+                for command in (told["next"]["command"], feature.next_action(self.repo, "F1"),
+                                *(b["action"] for b in told["blockers"])):
+                    self.assertIn("ahk record F1 --stage 'z; touch PWN'", command)
+        with self.assertRaisesRegex(feature.FeatureError, "ahk artifact F1 'z; touch PWN'"):
+            feature.record(self.repo, "F1", "z; touch PWN")
+
+
+class SigtermTest(RagCase):
+    def test_ac_6_sigterm_stops_the_whole_rag_process_group(self):  # AC-6
+        done, started = self.tmp / "done", self.tmp / "started"
+        with self.env(SYNC_SLEEP=2.5, DONE=done, STARTED=started):
+            ahk = subprocess.Popen([str(KIT / "bin" / "ahk"), "knowledge", "index"], cwd=self.repo,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        end = time.monotonic() + 30
+        while not started.exists() and time.monotonic() < end:
+            time.sleep(0.05)
+        self.assertTrue(started.exists())
+        ahk.send_signal(signal.SIGTERM)
+        self.assertEqual(ahk.wait(timeout=10), -signal.SIGTERM)
+        time.sleep(3)
+        self.assertFalse(done.exists())
+
+
+class DigestTest(TempRepoCase):
+    def test_ac_9_an_edit_in_the_second_of_git_add_changes_the_digest(self):  # AC-9
+        """Same size, same times: git compares the content only when the index is not newer than the file."""
+        then = time.time() - 60
+        path = self.write("a.py", "x = 1\n")
+        os.utime(path, (then, then))
+        for args in (("config", "core.trustctime", "false"), ("add", "a.py")):
+            subprocess.run(["git", "-C", str(self.repo), *args], check=True)
+        os.utime(self.repo / ".git" / "index", (then, then))
+        before = util.worktree_digest(self.repo)
+        path.write_text("x = 2\n")
+        os.utime(path, (then, then))
+        self.assertNotEqual(before, util.worktree_digest(self.repo))
+
+
+class DoctorIndexTest(RagCase):
+    def row(self, directory):
+        (self.home / "rag" / "indexed.json").write_text(json.dumps({directory: {"error": "boom", "at": 0}}))
+        return next(c for c in doctor.run(self.repo, offline=True)["checks"] if c["name"] == "knowledge index")
+
+    def test_ac_7_only_failures_of_this_repository(self):  # AC-7
+        self.assertNotIn("/elsewhere/docs", self.row("/elsewhere/docs")["detail"])
+        mine = self.row(str((self.repo / "docs").resolve()))
+        self.assertEqual((mine["status"], mine["action"]), ("warn", "run: ahk knowledge index"))
+        for docs in ("5", "[5]"):                              # the doctor still reports with a broken setting
+            self.write(".harness/harness.toml", f"version = 1\n[knowledge]\ndocs = {docs}\n")
+            self.assertIn("docs", self.row("/elsewhere/docs")["detail"])
+
+
+class UnpinnedRulesTest(RagCase):
+    """Rules of 0.8.0 that could be broken without a failing test."""
+
+    def test_ac_8_the_ceiling_is_two_minutes(self):  # AC-8
+        self.budget("1e8")
+        self.assertEqual(search._budget(config.load(self.repo)), 120)
+
+    def test_ac_8_index_records_of_0_7_0_count_as_indexed(self):  # AC-8
+        self.assertTrue(search._ready({"sig": "x", "error": None, "at": 1}))
+        self.assertFalse(search._ready({"sig": "x", "error": "boom", "at": 1}))
+
+    def test_ac_8_one_directory_never_indexed_is_enough_to_fall_back_when_busy(self):  # AC-8
+        self.find()
+        self.write("more/b.md", DOC)
+        self.budget(2, docs=["docs", "more"])
+        self.hold_lock()
+        self.assertEqual(self.find()[1], {"engine": "keyword", "fallback": "sync_busy"})
+
+    def test_ac_8_sync_and_query_share_one_budget(self):  # AC-8
+        with self.env(SYNC_SLEEP=1.3, QUERY_SLEEP=30):
+            _, info, took = self.find()
+        self.assertEqual(info["fallback"], "query_timeout")
+        self.assertLess(took, 3)                               # 3.3 s with a budget of its own for the query
+
+    def test_ac_8_a_query_that_cannot_start_is_an_error_not_a_timeout(self):  # AC-8
+        self.find()                                            # indexed, so the next call is the query
+        with mock.patch.object(search, "_run", side_effect=OSError("no such program")):
+            self.assertEqual(self.find()[1], {"engine": "keyword", "fallback": "query_error"})
+
+    def test_ac_8_expand_applies_the_classification_stored_in_the_pack(self):  # AC-8
+        self.write("docs/a.md", "---\nclassification: confidential\n---\n" + DOC)
+        config_file = self.home / "config.toml"
+        config_file.write_text('[override.egress]\nconfidential = ["*"]\n')
+        a = context.prepare(self.repo, QUERY, task_type_="docs")
+        self.write("docs/a.md", "---\nclassification: public\n---\n" + DOC)
+        self.assertIn("carrier is refunded", context.expand(self.repo, "rag:a#0", pack=a["pack"]))
+        config_file.unlink()                                   # now `confidential` may go nowhere
+        self.assertTrue(context.expand(self.repo, "rag:a#0", pack=a["pack"]).startswith("withheld:"))
+
+    def test_ac_8_the_percentile_is_the_nearest_rank_above(self):  # AC-8
+        self.assertEqual([evals.percentile(range(1, 11), q) for q in (50, 95)], [5, 10])
+
+    def test_ac_8_recall_is_averaged_over_the_runs(self):  # AC-8
+        run = {"id": "x", "hit": True, "rr": 1.0, "tokens": 1, "seconds": 0.1, "expand_seconds": 0.1,
+               "engine": "rag", "fallback": None}
+        with mock.patch.object(evals, "_score", side_effect=[{**run, "recall": 1.0}, {**run, "recall": 0.5}]):
+            self.assertEqual(evals._case(self.repo, {}, 2)[0]["recall"], 0.75)
+
+
+if __name__ == "__main__":
+    unittest.main()

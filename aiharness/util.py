@@ -346,7 +346,7 @@ def _content_tree(repo: Path, depth: int = 0, files: dict[str, str] | None = Non
         real = git(repo, "rev-parse", "--path-format=absolute", "--git-path", "index") or \
             str(repo / (git(repo, "rev-parse", "--git-path", "index") or ".git/index"))
         if real and Path(real).is_file():
-            shutil.copyfile(real, index)
+            shutil.copy2(real, index)  # with its time: git tells by it which files to compare by content
         env["GIT_INDEX_FILE"] = str(index)
         objects = git(repo, "rev-parse", "--path-format=absolute", "--git-path", "objects")
         if objects:  # new blobs and trees go to the throwaway folder; existing ones are read from the repository

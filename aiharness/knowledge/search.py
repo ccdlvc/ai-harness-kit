@@ -15,6 +15,7 @@ import re
 import shutil
 import signal
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -85,20 +86,43 @@ def _budget(cfg: dict) -> float:
     return float(min(value, MAX_BUDGET)) if valid else QUERY_BUDGET
 
 
+def _kill_group(proc: subprocess.Popen) -> None:
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (AttributeError, OSError):  # no process groups (Windows), or already gone
+        proc.kill()
+
+
+@contextlib.contextmanager
+def _stopped_with_us(proc: subprocess.Popen):
+    """SIGTERM of this process stops the group of `proc` first, then takes its usual course."""
+    if threading.current_thread() is not threading.main_thread():  # only the main thread may set a handler
+        yield
+        return
+
+    def stop(*_):
+        _kill_group(proc)
+        signal.signal(signal.SIGTERM, previous)
+        os.kill(os.getpid(), signal.SIGTERM)
+    previous = signal.getsignal(signal.SIGTERM) or signal.SIG_DFL
+    signal.signal(signal.SIGTERM, stop)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
 def _run(argv: list[str], timeout: float) -> subprocess.CompletedProcess:
     """subprocess.run in its own process group: on a timeout or an interrupt (Ctrl-C does not reach another
     session) the whole group is stopped, because `npx` starts `node`, which would go on syncing (and writing
     the index) after `npx` itself was killed. It runs in the RAG's own folder: npx and the RAG take
     settings and defaults from the current directory, which may be a cloned repository."""
     with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                          cwd=harness_home() / "rag", start_new_session=True) as proc:
+                          cwd=harness_home() / "rag", start_new_session=True) as proc, _stopped_with_us(proc):
         try:
             out, err = proc.communicate(timeout=max(timeout, 0.01))
         except BaseException:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except (AttributeError, OSError):  # no process groups (Windows), or already gone
-                proc.kill()
+            _kill_group(proc)
             proc.communicate()
             raise
     return subprocess.CompletedProcess(argv, proc.returncode, out, err)

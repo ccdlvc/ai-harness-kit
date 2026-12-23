@@ -31,7 +31,7 @@ ADAPTIVE = ("rag", "code", "experience")     # sources whose share is learned fr
 ID_SOURCE = {"rag": "rag", "graph": "code", "graph:cross": "rag", "cochange": "code", "exp": "experience"}
 MIN_PACKS, RECENT_PACKS, PRIOR = 20, 500, 20  # learned shares: data needed, window, pseudo-observations
 LOG_TAIL_BYTES = 4_000_000
-PACKS_KEPT, PACK_HOURS = 50, 24  # each prepare keeps the newest 50 packs, none older than a day
+PACKS_KEPT, PACK_HOURS = 50, 24  # each prepare keeps the newest 50 packs of hooks and 50 others, none older than a day
 PACK_ID = re.compile(r"p[0-9a-f]{6}")
 KEYWORDS = [("refactor", re.compile(r"\b(refactor|rename|extract|restructure)\b", re.I)),
             ("review", re.compile(r"\b(review|audit)\b", re.I)),
@@ -363,11 +363,24 @@ def _fresh_packs(repo: Path) -> list[Path]:
     return [p for m, p in _pack_files(repo) if m >= cutoff]
 
 
+def _light(path: Path) -> bool:
+    """A pack of a hook. `prepare` writes the flag before the items, so the start of the file tells."""
+    try:
+        with path.open("rb") as handle:
+            return b'"light": true' in handle.read(200).split(b'"items"')[0]
+    except OSError:  # pruned by another prepare meanwhile
+        return False
+
+
 def _prune(repo: Path) -> None:
-    """Deletes from one listing only: a pack another prepare writes meanwhile is not in it, so it stays."""
+    """Deletes from one listing only: a pack another prepare writes meanwhile is not in it, so it stays.
+    Hooks write many packs, so they are counted apart: they never push out one prepared on request."""
     cutoff = time.time() - PACK_HOURS * 3600
-    for n, (mtime, path) in enumerate(_pack_files(repo)):
-        if n >= PACKS_KEPT or mtime < cutoff:
+    kept = {True: 0, False: 0}
+    for mtime, path in _pack_files(repo):
+        light = _light(path)
+        kept[light] += 1
+        if kept[light] > PACKS_KEPT or mtime < cutoff:
             path.unlink(missing_ok=True)
 
 

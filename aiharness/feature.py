@@ -4,6 +4,7 @@ from __future__ import annotations
 import contextlib
 import os
 import re
+import shlex
 import tempfile
 import threading
 from pathlib import Path
@@ -247,6 +248,13 @@ def _blocking_questions(state: dict, scope: set[str]) -> list[dict]:
             if q["status"] == "open" and not q.get("assumption") and scope & set(q.get("affects", []))]
 
 
+def _answer_command(fid: str, q: dict) -> str:
+    escalated = re.match(r"\[review:([\w-]+)\]", q["text"])  # review.py: a person decides those
+    if escalated:
+        return f'ahk review decide {fid} {escalated[1]} accept|rework --reason "<why>"'
+    return f'ahk question resolve {fid} --qid {q["id"]} --text "<the answer>"'
+
+
 def check_before(repo: Path, fid: str, target: str) -> list[str]:
     refresh(repo, fid)
     return _problems(load(repo, fid), stages_mod.load(config.load(repo)), target)
@@ -351,7 +359,7 @@ def record(repo: Path, fid: str, sid: str, artifacts: list[str] | None = None,
     fdir = feature_dir(repo, fid)
     main = artifact_path(repo, state, stage)
     if not main.is_file():
-        raise FeatureError(f"artifact missing: {main} (create it with: ahk artifact {fid} {sid})")
+        raise FeatureError(f"artifact missing: {main} (create it with: ahk artifact {fid} {shlex.quote(sid)})")
     if state["size"] == "small":
         text = small_section(main.read_text(), sid) or ""
         if not _content(text):
@@ -504,13 +512,13 @@ def status(repo: Path, fid: str) -> dict:
     stage = next((s for s in stage_list if state["stages"][s["id"]]["status"] != "recorded"), None)
     blockers = [{"code": "stage_stale", "stage": s["id"], "owner": (s.get("roles") or [None])[0],
                  "text": f"stage {s['id']} is stale (its sources changed); re-check it and record again",
-                 "action": f"ahk record {fid} --stage {s['id']}"}
+                 "action": f"ahk record {fid} --stage {shlex.quote(s['id'])}"}
                 for s in stage_list if state["stages"][s["id"]]["status"] == "stale"]
     asked = []
     if stage:
         scope = set(stages_mod.upstream(stage_list, stage["id"])) | {stage["id"]}
         asked = [{"code": "question_open", "stage": stage["id"], "owner": q["owner"], "id": q["id"], "text": q["text"],
-                  "action": f'ahk question resolve {fid} --qid {q["id"]} --text "<the answer>"'}
+                  "action": _answer_command(fid, q)}
                  for q in _blocking_questions(state, scope)]
     if not stage:
         kind = "done"
@@ -521,7 +529,7 @@ def status(repo: Path, fid: str) -> dict:
         nxt = {"stage": stage["id"], "title": stage["title"],
                "verb": "re-check" if stale else ("import" if stage.get("intake") else "produce"),
                "artifact": str(artifact_path(repo, state, stage).relative_to(repo)), "roles": stage.get("roles", []),
-               "command": asked[0]["action"] if asked else f"ahk record {fid} --stage {stage['id']}"}
+               "command": asked[0]["action"] if asked else f"ahk record {fid} --stage {shlex.quote(stage['id'])}"}
     return {"schema_version": STATUS_SCHEMA, "state": kind,
             "feature": {"id": state["id"], "title": state["title"], "size": state["size"],
                         "mode": cfg.get("mode", "company")},
@@ -533,7 +541,7 @@ def _next_text(fid: str, nxt: dict) -> str:
     if not nxt["stage"]:
         return "all stages recorded — feature done"
     return (f"{nxt['stage']} ({nxt['title']}): {nxt['verb']} {nxt['artifact']} — roles: {', '.join(nxt['roles'])}; "
-            f"then: ahk record {fid} --stage {nxt['stage']}")
+            f"then: ahk record {fid} --stage {shlex.quote(nxt['stage'])}")
 
 
 def next_action(repo: Path, fid: str) -> str:

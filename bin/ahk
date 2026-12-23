@@ -13,7 +13,8 @@ for PY in "${AHK_PYTHON:-}" python3.13 python3.12 python3.11 python3; do
     # -I: only the kit and the standard library are imported, never the current directory (`-m` looks there first,
     # and so does an empty or relative PYTHONPATH entry), or an opened repository could run its own code.
     # PYTHONPATH is still set for the processes ahk starts.
-    PYTHONPATH="$KIT${PYTHONPATH:+:$PYTHONPATH}" exec "$PY" -I -c 'import sys
+    # -X utf8: every file of the kit is UTF-8, whatever the locale; -I would ignore PYTHONUTF8.
+    PYTHONPATH="$KIT${PYTHONPATH:+:$PYTHONPATH}" exec "$PY" -I -X utf8 -c 'import sys
 sys.path.insert(0, sys.argv.pop(1))
 import runpy
 runpy.run_module("aiharness", run_name="__main__", alter_sys=True)' "$KIT" "$@"
