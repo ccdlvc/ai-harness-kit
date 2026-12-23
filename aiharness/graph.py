@@ -8,7 +8,7 @@ from collections import Counter, defaultdict
 from functools import lru_cache
 from pathlib import Path
 
-from .util import git
+from .util import git, isolated_env, unsafe_link
 
 
 def available() -> bool:
@@ -82,7 +82,8 @@ def _run(repo: Path, *args: str, timeout: int = 60) -> str | None:
     if not available() or not graph_path(repo).is_file():
         return None
     try:
-        res = subprocess.run(["graphify", *args], cwd=repo, capture_output=True, text=True, timeout=timeout)
+        res = subprocess.run(["graphify", *args], cwd=repo, env=isolated_env(), capture_output=True, text=True,
+                             timeout=timeout)
     except (subprocess.SubprocessError, OSError):
         return None
     return res.stdout.strip() if res.returncode == 0 else None
@@ -96,7 +97,7 @@ def query(repo: Path, question: str, budget: int = 650, graph: Path | None = Non
         return None
     try:
         res = subprocess.run(["graphify", "query", question, "--budget", str(budget), "--graph", str(graph)],
-                             cwd=repo, capture_output=True, text=True, timeout=60)
+                             cwd=repo, env=isolated_env(), capture_output=True, text=True, timeout=60)
     except (subprocess.SubprocessError, OSError):
         return None
     return res.stdout.strip() if res.returncode == 0 else None
@@ -111,10 +112,10 @@ def section(repo: Path, heading: str) -> str | None:
 
 
 def update_background(repo: Path) -> bool:
-    """Refresh the AST graph after edits without blocking the agent."""
-    if not available() or not graph_path(repo).is_file():
+    """Refresh the AST graph after edits without blocking the agent; never through a link out of the repository."""
+    if not available() or not graph_path(repo).is_file() or unsafe_link(repo, "graphify-out"):
         return False
-    subprocess.Popen(["graphify", "update", "."], cwd=repo, stdout=subprocess.DEVNULL,
+    subprocess.Popen(["graphify", "update", "."], cwd=repo, env=isolated_env(), stdout=subprocess.DEVNULL,
                      stderr=subprocess.DEVNULL, start_new_session=True)
     return True
 

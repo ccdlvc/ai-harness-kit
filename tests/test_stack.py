@@ -96,6 +96,17 @@ class DecisionTest(TempRepoCase):
         self.assertEqual(entry["human"]["choice"], "web-frontend + node-ts")
         self.assertIn(("web-frontend", "npm create vite@latest app -- --template react-ts"), result["bootstrap"])
 
+    def test_accept_refuses_a_linked_adr_folder_before_it_writes_anything(self):
+        self._decide()
+        outside = self.tmp / "outside"
+        outside.mkdir()
+        (self.repo / "docs").mkdir(exist_ok=True)
+        (self.repo / "docs" / "adr").symlink_to(outside)
+        with self.assertRaises(stack.StackError):
+            stack.accept(self.repo)
+        self.assertEqual(list(outside.iterdir()), [])
+        self.assertFalse((self.repo / ".harness" / "_proposal").exists())
+
     def test_accepting_the_proposal_replaces_the_greenfield_placeholder(self):
         self._decide()
         stack.accept(self.repo)

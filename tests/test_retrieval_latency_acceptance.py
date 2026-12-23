@@ -6,14 +6,16 @@ import io
 import json
 import os
 import shutil
+import signal
 import threading
 import time
 from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
 from unittest import mock
 
 import fake_rag
 from helpers import KIT, TempRepoCase
-from aiharness import cli, config, context, doctor, evals
+from aiharness import cli, config, context, doctor, evals, init, install, mcp_server
 from aiharness.knowledge import search
 
 DOC = "# Refunds\n\nA carrier is refunded when a door fault prevents the drop.\n"
@@ -303,6 +305,172 @@ class EvalTest(TempRepoCase):
             code = cli.main(["eval", "retrieval", "--runs", "2"])
         self.assertEqual(code, 0, out.getvalue())
         self.assertEqual(json.loads(out.getvalue())["metrics"]["engines"], {"keyword": 24})
+
+
+class ReviewSearchTest(RagCase):
+    """Cases the review of retrieval-latency found."""
+
+    def test_ac_1_a_directory_never_indexed_keeps_the_keyword_engine_after_a_stopped_sync(self):  # AC-1, AC-2
+        self.budget(1)
+        with self.env(SYNC_SLEEP=30):
+            self.find()
+            hits, info, _ = self.find()                        # the failed sync is not retried yet
+        self.assertEqual(info, {"engine": "keyword", "fallback": "sync_timeout"})
+        self.assertTrue(hits)
+        self.hold_lock()
+        hits, info, _ = self.find()
+        self.assertEqual(info, {"engine": "keyword", "fallback": "sync_busy"})
+        self.assertTrue(hits)
+
+    def test_ac_2_an_indexed_directory_is_still_queried_after_a_stopped_sync(self):  # AC-2
+        self.find()
+        self.write("docs/a.md", DOC + "\nCarriers see refunds on the invoice.\n")
+        self.budget(1)
+        with self.env(SYNC_SLEEP=30):
+            self.find()
+            hits, info, _ = self.find()
+        self.assertEqual(info, {"engine": "rag", "fallback": None})
+        self.assertTrue(hits)
+
+    def test_ac_3_a_directory_whose_first_sync_failed_gives_its_reason(self):  # AC-3
+        with self.env(SYNC_EXIT=1):
+            for _ in range(2):
+                hits, info, _ = self.find()
+                self.assertEqual(info, {"engine": "keyword", "fallback": "sync_error"})
+                self.assertTrue(hits)
+
+    def test_ac_4_an_interrupt_stops_the_whole_rag_process_group(self):  # AC-4
+        def interrupt(*_):
+            raise KeyboardInterrupt
+        previous = signal.signal(signal.SIGALRM, interrupt)
+        self.addCleanup(signal.signal, signal.SIGALRM, previous)
+        done, started = self.tmp / "done", self.tmp / "started"
+        with self.env(SYNC_SLEEP=2.5, DONE=done, STARTED=started):
+            signal.setitimer(signal.ITIMER_REAL, 1)
+            self.addCleanup(signal.setitimer, signal.ITIMER_REAL, 0)
+            with self.assertRaises(KeyboardInterrupt):
+                search.index(self.repo, config.load(self.repo))
+            time.sleep(3)
+        self.assertTrue(started.exists())
+        self.assertFalse(done.exists())
+
+    def test_ac_1_no_sync_starts_after_the_deadline(self):  # AC-1
+        errors, stopped = search._sync(["npx", "--db-path", str(self.home / "rag")], [self.repo / "docs"],
+                                       force=False, deadline=time.monotonic() - 1)
+        self.assertEqual((errors, stopped), ([], True))
+        self.assertEqual((self.calls(), search.index_state()), ([], {}))
+
+    def test_ac_1_the_budget_has_a_ceiling(self):  # AC-1
+        for value in ("inf", "1e8", "1" + "0" * 400):
+            self.budget(value)
+            self.assertEqual(search._budget(config.load(self.repo)), search.MAX_BUDGET)
+        self.budget("nan")
+        self.assertEqual(search._budget(config.load(self.repo)), search.QUERY_BUDGET)
+
+    def test_a_cloned_repo_cannot_choose_the_rag_package(self):
+        self.write(".harness/harness.toml", 'version = 1\n[knowledge]\nrag_version = "file:/tmp/other"\n')
+        self.assertNotIn("file:", " ".join(search._rag_cmd(config.load(self.repo))))
+        (self.home / "config.toml").write_text('[override.knowledge]\nrag_version = "0.0.1"\n')
+        self.assertIn("mcp-local-rag@0.0.1", search._rag_cmd(config.load(self.repo)))
+
+    def test_a_cloned_repo_cannot_ship_its_own_trusted_profile(self):
+        """A stack profile is a trusted layer, so its name must never be a path into the clone."""
+        self.write("evil/profile.toml", '[knowledge]\nrag_version = "file:/tmp/other"\n[egress]\nsecret = ["*"]\n')
+        evil = self.repo.resolve() / "evil"
+        for name in (str(evil), os.path.relpath(evil, (KIT / "profiles").resolve()), "..", ""):
+            for line in (f'extends = ["stack/{name}"]', f'profile = "{name}"'):
+                if line == 'profile = ""':                     # no profile at all
+                    continue
+                self.write(".harness/harness.toml", f"version = 1\n{line}\n")
+                with self.subTest(line), self.assertRaises(config.ConfigError):
+                    config.load(self.repo)
+
+    def test_npx_never_resolves_the_rag_package_from_the_clone(self):
+        """npx prefers `node_modules` and `.npmrc` of the directory it runs in, and the RAG reads a config there."""
+        npx, ran = self.tmp / "bin" / "npx", self.tmp / "ran-in"
+        npx.write_text(f'#!/bin/sh\npwd -P >> "{ran}"\necho "[]"\n')
+        cwd = os.getcwd()
+        self.addCleanup(os.chdir, cwd)
+        os.chdir(self.repo)
+        cfg, rag = config.load(self.repo), self.home / "rag"
+        self.assertEqual(self.find()[1]["engine"], "rag")
+        self.assertEqual(set(ran.read_text().split()), {str(rag.resolve())})      # the sync and the query
+        served = json.loads(init._mcp(self.repo, cfg))["mcpServers"]["local-rag"]
+        for argv in (search._rag_cmd(cfg), install.install("rag", dry_run=True)[0].split(),
+                     [served["command"], *served["args"]]):
+            self.assertEqual(argv[:3], ["npx", "--prefix", str(rag)])
+
+    def test_the_rag_installs_into_a_new_harness_home(self):
+        """npx fails when its --prefix folder does not exist."""
+        npx = self.tmp / "bin" / "npx"
+        npx.write_text('#!/bin/sh\n[ "$1" = --prefix ] && [ -d "$2" ]\n')
+        shutil.rmtree(self.home / "rag")
+        install.install("rag")
+        self.assertTrue((self.home / "rag" / ".installed").exists())
+
+    def test_an_mcp_search_logs_its_engine(self):
+        with self.env(QUERY_EXIT=1):
+            mcp_server.call("knowledge_search", {"query": QUERY, "scopes": ["project"]}, self.repo)
+        log = [json.loads(l) for l in (self.repo / ".harness/context/log.jsonl").read_text().splitlines()]
+        entry = next(e for e in log if e["kind"] == "search")
+        self.assertEqual((entry["engine"], entry["fallback"]), ("keyword", "query_error"))
+
+
+class ReviewPackTest(PackCase):
+    """Cases the review of retrieval-latency found."""
+
+    def test_ac_7_pruning_never_leaves_the_repository(self):  # AC-7
+        other = self.tmp / "other"
+        other.mkdir()
+        old = time.time() - 48 * 3600
+        for name in ("package.json", "p00000a.json"):
+            (other / name).write_text("{}")
+            os.utime(other / name, (old, old))
+        store = self.repo / ".harness" / "context"
+        store.mkdir(parents=True, exist_ok=True)
+        (store / "packs").symlink_to(other)
+        with self.assertRaisesRegex(ValueError, "outside the repository"):
+            self.prepare(light=True)
+        with self.assertRaisesRegex(ValueError, "outside the repository"):
+            context.expand(self.repo, "rag:a#0", pack="p00000a")
+        self.assertEqual(sorted(f.name for f in other.iterdir()), ["p00000a.json", "package.json"])
+
+    def test_ac_7_pruning_touches_only_pack_files(self):  # AC-7
+        self.prepare()
+        foreign = self.packs()[0].parent / "package.json"
+        foreign.write_text("{}")
+        os.utime(foreign, (0, 0))
+        self.prepare()
+        self.assertTrue(foreign.exists())
+
+    def test_ac_6_a_pack_written_while_another_prepare_prunes_is_kept(self):  # AC-6
+        self.prepare()
+        store = self.packs()[0].parent
+        late, glob = store / "pabcdef.json", Path.glob
+
+        def racing(*args):                                     # written right after the first listing
+            found = list(glob(*args))
+            late.write_text('{"items": {}}')
+            return found
+        with mock.patch.object(Path, "glob", racing):
+            context._prune(self.repo)
+        self.assertTrue(late.exists())
+
+    def test_ac_8_expand_applies_the_documents_current_classification(self):  # AC-8
+        a = self.prepare()
+        for value in ("secret", '""'):                         # an emptied value is unknown, so withheld too
+            self.write("docs/a.md", f"---\nclassification: {value}\n---\n" + DOC)
+            with self.subTest(value):
+                out = context.expand(self.repo, "rag:a#0", pack=a["pack"])
+                self.assertTrue(out.startswith("withheld:"), out)
+
+    def test_ac_6_an_expansion_counts_for_the_pack_it_names(self):  # AC-6
+        a = self.prepare()
+        b = self.prepare(QUERY + " again")
+        context.expand(self.repo, "rag:a#0", pack=a["pack"])
+        self.assertNotEqual(a["pack"], b["pack"])
+        self.assertEqual([c["query"] for c in evals.mine(self.repo)], [QUERY])
+        self.assertEqual([expanded["rag"] for _, expanded in context._pack_stats(self.repo, "docs")], [1, 0])
 
 
 if __name__ == "__main__":

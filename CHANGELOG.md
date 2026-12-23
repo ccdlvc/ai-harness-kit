@@ -5,6 +5,8 @@ Earlier history: `git log`.
 
 ## Unreleased
 
+## 0.8.0 — 2026-12-23
+
 - Knowledge search answers within `[knowledge] query_budget_seconds` (default 10): the RAG's inline sync and
   query share it, and over it the keyword engine answers. It says which engine answered and why
   (`engine: keyword (fallback: sync_timeout)` in `ahk knowledge search`, `retrieval` in a prepare, the pack
@@ -17,6 +19,41 @@ Earlier history: `git log`.
   `ahk context expand <item> [--pack <id>]` finds items of earlier packs; packs expire after 24 hours, at most
   50 are kept. `expand` checks a cached body against the current `[egress]` rules and masking again. Packs of
   earlier versions are still read; their RAG items are withheld, since they carry no scope.
+- A directory whose first sync failed or was stopped is answered by the keyword engine until a sync finishes
+  (`sync_timeout`, `sync_error`), instead of by an index that does not hold it. Ctrl-C stops the RAG's whole
+  process group too. `query_budget_seconds` is capped at 120.
+- Security: `[knowledge] rag_version` from a repository's own `harness.toml` is ignored (it names the package
+  `npx` runs); set it in the user config or an org pack. A stack
+  profile in `extends` or `profile` must be a plain name: a path could load a profile shipped in the repository
+  as a trusted layer. A `.harness/context/packs` that points outside the
+  repository is refused, and pruning deletes pack files only. `expand` also checks the classification the
+  document has now.
+- Security: hooks and read commands no longer run code an opened repository brings along. (`ahk verify`,
+  guardrail checks, `ahk tests` and evals still run the commands it configures: that is their purpose.) The launcher starts Python isolated (`-I`), so an
+  `aiharness/` folder or a `json.py` there is not imported (every command and hook was affected). `npx` starts
+  mcp-local-rag with `--prefix <harness home>/rag`, so the repository's `node_modules` and `.npmrc` are ignored;
+  run `ahk render` to refresh the `local-rag` entry of an existing `.mcp.json`. graphify starts without
+  `PYTHONPATH` and the current directory on its import path. A subfolder laid out as a bare git repository is
+  not used as one (git 2.38 or later). `ahk install` and the plugin refresh run outside the repository.
+- Security: the journal of an interrupted `ahk tests` run is restored only when this machine wrote it for this
+  checkout, and never into a `.git` folder: a committed journal could install git hooks. A journal left by an
+  earlier version is not restored either; the message says where the original files are.
+- Security: a repository whose `.harness` holds a symlink that leads out of it, into a git folder or to another
+  folder is refused by every command, hook and MCP call, and the message names the link: ahk's logs could be
+  written into a shell startup file. If you link `.harness` or a folder in it on purpose, use a real folder.
+  The pre-tool hook asks before every shell command and edit there, and also where the harness configuration cannot be read
+  (before, a broken `harness.toml` switched them off). A linked `graphify-out` is still read, but no longer refreshed in the background.
+- Security: `ahk render` and `ahk init` skip a file, such as `AGENTS.md`, that is a symlink out of the repository
+  or into `.git`, and say so. `ahk knowledge harvest`, `ahk memory propose` and `ahk init --accept-stack` stop
+  there with a message. Links inside the repository are followed as before.
+- Security: the `artifact` of a stage in `[[stage_overrides]]` must stay inside the feature's folder and its `id`
+  must be a name, not a path: a repository's own `harness.toml` could make `ahk artifact` and `ahk intake` create
+  a file of its choice anywhere. The same holds for the stage of a stored intake entry (`ahk intake --refresh`)
+  and the `id` of an eval case.
+- Security: `ahk knowledge publish` updates a wiki page only when it has this feature's title and sits under the
+  configured parent page; a `pages.json` from a clone could name any other page.
+- `ahk update` refreshes the plugin from the kit's folder, so an install made only for one project is updated
+  with `claude plugin update` there.
 - `ahk eval retrieval --runs N`: p50 / p95 of prepare and expand time, how often each engine answered and the
   fallbacks by reason. `examples/retrieval-corpus/`: a fixed synthetic corpus to measure on.
 

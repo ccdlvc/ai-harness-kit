@@ -13,7 +13,7 @@ import subprocess
 from pathlib import Path
 
 from .knowledge import scopes
-from .util import harness_home, kit_root, load_toml
+from .util import harness_home, kit_root, isolated_env, load_toml, npx_rag
 
 KEV_REPO = "https://github.com/jaredpalmer/kev.git"
 KEV_TAG = "kev-1.0"
@@ -52,9 +52,9 @@ def kev_serve_cmd(ram: int | None = None, size: str | None = None) -> list[str]:
 
 def _steps(component: str) -> list[list[str]]:
     v = versions()
-    home = harness_home()
+    home = harness_home().absolute()
     if component == "rag":
-        return [["npx", "-y", f"mcp-local-rag@{v['rag']['version']}", "--help"]]
+        return [[*npx_rag(v["rag"]["version"]), "--help"]]
     if component == "kev":
         kev = home / "kev"
         steps = [] if kev.exists() else [["git", "clone", "--depth", "1", "--branch", v["kev"]["tag"], KEV_REPO, str(kev)]]
@@ -76,11 +76,13 @@ def install(component: str, dry_run: bool = False) -> list[str]:
     missing = [t for t in REQUIRES[component] if not shutil.which(t)]
     if missing:
         raise InstallError(f"{component} needs {', '.join(missing)} on PATH")
-    for step in steps:
-        subprocess.run(step, check=True)
-    if component == "rag":
+    if component == "rag":  # before the steps: npx needs its --prefix folder
         for scope in scopes.SCOPES:
             scopes.scope_dir(scope).mkdir(parents=True, exist_ok=True)
+    harness_home().mkdir(parents=True, exist_ok=True)
+    for step in steps:  # not in the opened repository: uv, npx and git read settings from the current directory
+        subprocess.run(step, check=True, cwd=harness_home(), env=isolated_env())
+    if component == "rag":
         (harness_home() / "rag" / ".installed").write_text(versions()["rag"]["version"] + "\n")
     return printable
 

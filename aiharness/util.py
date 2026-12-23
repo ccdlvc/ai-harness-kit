@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import tomllib
@@ -33,6 +34,23 @@ def kit_root() -> Path:
 
 def harness_home() -> Path:
     return Path(os.environ.get("AHK_HOME", Path.home() / ".ai-harness")).expanduser()
+
+
+# git for a repository someone else may have made: a subfolder laid out as a bare repository is not taken for one,
+# because its config could name commands for git to run (git >= 2.38; older versions ignore the setting)
+GIT = ("git", "-c", "safe.bareRepository=explicit")
+
+
+def isolated_env() -> dict[str, str]:
+    """The environment for a Python tool started in the opened repository: it and the Pythons it starts import
+    nothing from the current directory."""
+    return {**{k: v for k, v in os.environ.items() if k != "PYTHONPATH"}, "PYTHONSAFEPATH": "1"}
+
+
+def npx_rag(version: str, *flags: str) -> list[str]:
+    """The command line of mcp-local-rag. npx prefers a package in `node_modules`, and settings in `.npmrc`, of
+    the project it runs in; `--prefix` makes that the harness home, never the opened repository."""
+    return ["npx", "--prefix", str(harness_home().absolute() / "rag"), "-y", *flags, f"mcp-local-rag@{version}"]
 
 
 def load_toml(path: Path) -> dict:
@@ -77,7 +95,7 @@ def today() -> _dt.date:
 def _run_git(repo: Path, args: tuple) -> tuple[int, str]:
     """git's exit code and stdout, decoded as UTF-8 without newline translation: a file in another encoding must
     not crash a gate, and a `\r` in a file name must not turn into a different name."""
-    result = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, check=False)
+    result = subprocess.run([*GIT, "-C", str(repo), *args], capture_output=True, check=False)
     return result.returncode, result.stdout.decode("utf-8", "replace")
 
 
@@ -92,9 +110,68 @@ def git_out(repo: Path, *args: str, codes: tuple = (0,)) -> str | None:
     return out if code in codes else None
 
 
+def leaves_repo(repo: Path, path: Path) -> bool:
+    """`path`, with every symlink on the way followed, is outside the repository, in a git folder or cannot be
+    known (a link to itself)."""
+    try:
+        root, real = repo.resolve(), path.resolve()
+        loop = real.is_symlink()
+    except (OSError, RuntimeError):  # RuntimeError: a loop, before Python 3.13
+        return True
+    return loop or not real.is_relative_to(root) or ".git" in map(str.casefold, real.relative_to(root).parts)
+
+
+def write_new(repo: Path, path: Path, text: str) -> None:
+    """Add a document to the repository, never through a symlink out of it."""
+    if leaves_repo(repo, path):
+        raise ValueError(f"{path} would land outside the repository or in .git (a symlink); replace it with a real "
+                         "file or folder")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
+def unsafe_link(repo: Path, name: str) -> Path | None:
+    """The first symlink at or below `repo/name` that leads out of the repository, into a git folder, nowhere or
+    to a folder elsewhere (a clone can commit one, and ahk would write through it), or a folder that cannot be
+    read."""
+    top = repo / name
+    todo = [top]
+    while todo:
+        path = todo.pop()
+        try:
+            mode = os.lstat(path).st_mode  # Path.is_dir and the like hide a permission error from Python 3.14 on
+            if stat.S_ISLNK(mode):
+                real = path.resolve()
+                # a folder inside `top` is checked on its own; one elsewhere could hold further links
+                if leaves_repo(repo, path) or (
+                        real.is_dir() and (path == top or not real.is_relative_to(top.resolve()))):
+                    return path
+            elif stat.S_ISDIR(mode):
+                with os.scandir(path) as found:
+                    todo += [Path(e.path) for e in found if e.is_symlink() or e.is_dir()]
+        except FileNotFoundError:  # another ahk process cleaned it up meanwhile
+            continue
+        except (OSError, RuntimeError):  # unreadable, so what is in it cannot be known; or a loop (before Python 3.13)
+            return path
+    return None
+
+
+class RefusedRepository(ValueError):
+    def __init__(self, repo: Path, path: Path):
+        super().__init__(f"{path} cannot be read, or is a symlink ahk will not write through (it leads out of the "
+                         "repository or to another folder); replace it with a real file or folder")
+        self.repo = repo
+
+
 def repo_root(start: Path) -> Path:
+    """The repository around `start`. Commands, hooks and MCP calls all begin here, so this is where one whose
+    `.harness` has a symlink that ahk must not write through is refused, before anything is written."""
     top = git(start, "rev-parse", "--show-toplevel")
-    return Path(top) if top else start.resolve()
+    repo = Path(top) if top else start.resolve()
+    link = unsafe_link(repo, ".harness")
+    if link:
+        raise RefusedRepository(repo, link)
+    return repo
 
 
 def read_json(path: Path, default: Any = None) -> Any:
@@ -276,7 +353,7 @@ def _content_tree(repo: Path, depth: int = 0, files: dict[str, str] | None = Non
             (Path(tmp) / "objects").mkdir()
             env["GIT_OBJECT_DIRECTORY"] = str(Path(tmp) / "objects")
             env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = objects
-        run = lambda *args: subprocess.run(["git", "-C", str(repo), *args], env=env, capture_output=True, text=True)
+        run = lambda *args: subprocess.run([*GIT, "-C", str(repo), *args], env=env, capture_output=True, text=True)
         added = run("add", "-A", *CODE_PATHS)
         # tracked harness state and tool noise leave the tree too: committing them changes no code
         run("rm", "-r", "--cached", "--quiet", "--ignore-unmatch", "--", ".harness",
@@ -318,6 +395,13 @@ def worktree_state(repo: Path) -> tuple[str, dict[str, str]]:
 def safe_id(value: str, what: str = "id") -> str:
     if not isinstance(value, str) or not SAFE_ID.fullmatch(value):
         raise ValueError(f"invalid {what}: {value!r} (letters, digits, . _ - only)")
+    return value
+
+
+def plain_name(value: str, what: str) -> str:
+    """One file or folder name, in any script: never a path that leads elsewhere."""
+    if not isinstance(value, str) or value.casefold() in ("", ".", "..", ".git") or re.search(r"[/\\\0]", value):
+        raise ValueError(f"invalid {what}: {value!r} (a name, not a path)")
     return value
 
 

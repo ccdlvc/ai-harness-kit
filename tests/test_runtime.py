@@ -259,9 +259,9 @@ class DoctorInstallTest(TempRepoCase):
         doc = self.write("docs/a.md", "# A\n")
         (self.home / "rag" / "lancedb").mkdir(parents=True)
         dirs = [self.repo / "docs"]
-        self.assertEqual(search._rag_cli("a", dirs, 3, cfg), ([], None))
-        search._rag_cli("a", dirs, 3, cfg)                           # no retry right away
-        self.assertEqual(calls, ["sync docs", "query", "query"])
+        for _ in range(2):                                           # never indexed: the keyword engine answers
+            self.assertEqual(search._rag_cli("a", dirs, 3, cfg), (None, "sync_error"))
+        self.assertEqual(calls, ["sync docs"])                       # no retry right away
         check = next(c for c in doctor.run(self.repo)["checks"] if c["name"] == "knowledge index")
         self.assertFalse(check["ok"])
         self.assertIn("last sync failed", check["detail"])
@@ -270,7 +270,7 @@ class DoctorInstallTest(TempRepoCase):
             search._rag_cli("a", dirs, 3, cfg)                       # later: tried again
         doc.write_text("# A changed, longer\n")
         search._rag_cli("a", dirs, 3, cfg)                           # the files changed: tried again
-        self.assertEqual(calls, ["sync docs", "query", "sync docs", "query"])
+        self.assertEqual(calls, ["sync docs", "sync docs"])
 
     def test_broken_index_state_is_treated_as_none(self):
         search, calls = self._rag()

@@ -1,7 +1,7 @@
 """The SDD→TDD workflow as data: load, override, order and traverse stages."""
 from __future__ import annotations
 
-from .util import deep_merge, kit_root, load_toml
+from .util import deep_merge, kit_root, load_toml, plain_name
 
 
 def _base() -> list[dict]:
@@ -14,6 +14,11 @@ def load(cfg: dict) -> list[dict]:
         overrides[o["id"]] = deep_merge(overrides.get(o["id"], {}), o)
     merged = [deep_merge(s, overrides.get(s["id"], {})) for s in _base()]
     merged.extend(o for sid, o in overrides.items() if sid not in {s["id"] for s in merged})
+    for s in merged:  # a repository's own config can add these, and both name files of the feature: nothing outside it
+        plain_name(s["id"], "stage id")
+        artifact = s.get("artifact", "x")
+        for part in artifact.split("/") if isinstance(artifact, str) else [artifact]:
+            plain_name(part, f"stage artifact {artifact!r}")
     enabled = [s for s in merged if s.get("enabled", True)]
     ids = {s["id"] for s in enabled}
     # A disabled stage disappears from dependency lists; its own prerequisites are inherited.

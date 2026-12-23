@@ -18,7 +18,7 @@ from . import judge as judge_mod
 from .judge import calibrate, ledger
 from .knowledge.redact import sensitive_fields
 from .knowledge import cross, harvest, publish, scopes, search as ksearch, wiki
-from .util import harness_home, in_eval, load_toml, repo_root, safe_id
+from .util import RefusedRepository, harness_home, in_eval, load_toml, repo_root, safe_id
 
 # Commands that change state shared beyond the repository; refused inside an eval replay (AHK_EVAL), where
 # the agent's runs are synthetic. None = every action of that command.
@@ -795,7 +795,12 @@ def main(argv: list[str] | None = None) -> int:
         print("error: --name is required")
         return 1
     try:
-        repo = _repo()
+        try:
+            repo = _repo()
+        except RefusedRepository:
+            if a.cmd == "hook":
+                return hooks.main(a.event)  # answers for a refused repository itself: its gates must still ask
+            raise
         try:
             for message in inplace.recover(repo):  # an `ahk tests` run that was killed leaves files swapped
                 print(f"ahk: {message}", file=sys.stderr)
@@ -804,5 +809,6 @@ def main(argv: list[str] | None = None) -> int:
         return dispatch(a, repo)
     except KNOWN_ERRORS as exc:
         machine = a.cmd in ("status", "resume") and a.json  # stdout of the JSON form holds the report or nothing
+        machine = machine or a.cmd == "hook"  # Claude Code reads a hook's stdout
         print(f"error: {exc}", file=sys.stderr if machine else sys.stdout)
         return 1

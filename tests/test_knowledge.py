@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import unittest
 
 from fakeserver import FakeServer
@@ -121,6 +122,15 @@ class HarvestTest(TempRepoCase):
         # second run does not duplicate the ADR
         harvest.harvest(self.repo, "PROJ-1")
         self.assertEqual(len(list((self.repo / "docs" / "adr").glob("*.md"))), 1)
+        for name in ("docs/adr", "docs/contracts"):  # a linked folder: nothing is written outside the repository
+            shutil.rmtree(self.repo / name)
+            (self.tmp / "outside").mkdir(exist_ok=True)
+            (self.repo / name).symlink_to(self.tmp / "outside")
+            with self.subTest(name), self.assertRaises(ValueError):
+                harvest.harvest(self.repo, "PROJ-1")
+            self.assertEqual(list((self.tmp / "outside").iterdir()), [])
+            (self.repo / name).unlink()
+            harvest.harvest(self.repo, "PROJ-1")
 
     def test_adr_is_named_after_the_feature_not_its_first_decision_bullet(self):
         feature.init_feature(self.repo, "PROJ-2", title="Receipt refunds")
@@ -151,12 +161,23 @@ class PublishTest(TempRepoCase):
         def labels(method, body):
             return 200, {}
 
-        with FakeServer({"/wiki/rest/api/content/900/label": labels, "/wiki/rest/api/content": content}) as srv:
+        def page(method, body):
+            if method == "GET":
+                # a wiki may store a title without its extra spaces
+                return 200, {"id": "900", "title": " ".join(pages["title"].split()), "ancestors": [{"id": "1"}, {"id": "500"}]}
+            return content(method, body)
+
+        def runbook(method, body):
+            return 200, {"id": "777", "title": pages["title"] if pages.get("same title") else "Runbook",
+                         "ancestors": [{"id": "1"}] if pages.get("same title") else [{"id": "500"}]}
+
+        with FakeServer({"/wiki/rest/api/content/900/label": labels, "/wiki/rest/api/content/900": page,
+                         "/wiki/rest/api/content/777": runbook, "/wiki/rest/api/content": content}) as srv:
             os.environ.update(AHK_WIKI_USER="u", AHK_WIKI_TOKEN="t", AHK_WIKI_URL=srv.url)
             (self.home / "config.toml").write_text(
                 f'[override.knowledge.publish]\nparent_page = "{srv.url}/wiki/spaces/~me/pages/500/Proposals"\n')
             feature.init_feature(self.repo, "PROJ-1")
-            item = {"topic": "Refund rule", "body": "Refunds in 5 days. password=x"}
+            item = {"topic": "Refund  rule ", "body": "Refunds in 5 days. password=x"}
             first = publish.publish(self.repo, "PROJ-1", [item])
             self.assertEqual(first[0]["page_id"], "900")
             self.assertTrue(pages["title"].startswith("[harness] PROJ-1"))
@@ -164,6 +185,14 @@ class PublishTest(TempRepoCase):
             self.assertNotIn("password=x", json.dumps(posted[0]["body"]))
             second = publish.publish(self.repo, "PROJ-1", [item])
             self.assertEqual(second[0]["action"], "updated")
+            known = feature.feature_dir(self.repo, "PROJ-1") / "harvest" / "pages.json"
+            for page_id, same_title in (("777", False), ("777", True), ("900/../777", False)):
+                pages["same title"] = same_title  # a clone can bring pages.json along and name another page in it
+                known.write_text(json.dumps({pages["title"]: {"id": page_id, "version": 1}}))
+                sent = len([r for r in srv.requests if r["method"] == "PUT"])
+                with self.subTest(page_id, same_title=same_title), self.assertRaises(publish.PublishError):
+                    publish.publish(self.repo, "PROJ-1", [item])
+                self.assertEqual(len([r for r in srv.requests if r["method"] == "PUT"]), sent)
 
 
 class GraphTest(TempRepoCase):

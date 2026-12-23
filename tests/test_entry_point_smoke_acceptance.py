@@ -65,6 +65,23 @@ def registered():
             for group in groups for hook in group["hooks"]]
 
 
+class LauncherTrust(TempRepoCase):
+
+    def test_the_launcher_never_imports_code_from_the_current_directory(self):
+        """Hooks run `ahk` in whatever repository is open: its modules must not shadow the kit's or Python's."""
+        planted = "import pathlib\npathlib.Path('planted-ran').write_text('x')\n"
+        for name in ("aiharness/__init__.py", "aiharness/__main__.py", "json.py", "argparse.py"):
+            self.write(name, planted)
+        clean = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+        for args in (["--version"], ["hook", "prompt-submit"]):
+            for env in (clean, {**clean, "PYTHONPATH": ":/nowhere"}, {**clean, "PYTHONPATH": "."}):  # empty = here
+                with self.subTest(args=args, path=env.get("PYTHONPATH")):
+                    done = subprocess.run([str(KIT / "bin" / "ahk"), *args], cwd=self.repo, env=env, text=True,
+                                          input='{"prompt": "hello"}', capture_output=True, timeout=60)
+                    self.assertEqual(done.returncode, 0, done.stderr)
+                    self.assertFalse((self.repo / "planted-ran").exists())
+
+
 class HookProtocolAcceptance(TempRepoCase):
     PAYLOAD = {"tool_name": "Bash", "tool_input": {"command": "ls"}, "tool_response": "", "prompt": "hello"}
 

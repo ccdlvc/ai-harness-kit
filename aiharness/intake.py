@@ -18,7 +18,7 @@ from pathlib import Path
 
 from . import config, events, feature
 from . import stages as stages_mod
-from .util import credential_host_ok, http_open, now_iso, sha256_file, sha256_text
+from .util import credential_host_ok, http_open, now_iso, plain_name, sha256_file, sha256_text
 
 INTAKE_STAGES = ("biz-spec", "epic", "story")  # stages a link's type can be inferred for
 
@@ -152,7 +152,7 @@ def fetch(source: str, repo: Path, cfg: dict) -> dict:
 
 
 def _snapshot(repo: Path, fid: str, stage: str, n: int, data: dict) -> Path:
-    path = feature.feature_dir(repo, fid) / "intake" / f"{stage}-{n}.md"
+    path = feature.feature_dir(repo, fid) / "intake" / f"{plain_name(stage, 'stage')}-{n}.md"
     path.parent.mkdir(parents=True, exist_ok=True)
     meta = " | ".join(f"{k}: {str(data[k]).replace('--', '- -')}" for k in ("url", "adapter", "revision"))
     path.write_text(f"<!-- {meta} -->\n"

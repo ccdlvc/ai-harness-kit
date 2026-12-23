@@ -4,7 +4,7 @@
 and holds each synced file's path and text, so a renamed or deleted file keeps its old entry until the next
 sync, as with the real one. Env (all optional): FAKE_RAG_LOG (a line per call: `sync <dir>` or `query`),
 FAKE_RAG_SYNC_SLEEP / FAKE_RAG_QUERY_SLEEP (seconds, spent in a child process, as `npx` spends them in
-`node`), FAKE_RAG_QUERY_EXIT (exit code of a query), FAKE_RAG_STARTED (a file touched when a sync starts;
+`node`), FAKE_RAG_QUERY_EXIT / FAKE_RAG_SYNC_EXIT (exit code), FAKE_RAG_STARTED (a file touched when a sync starts;
 when set, only the first sync sleeps), FAKE_RAG_DONE (a file the sleeping child writes when it was not stopped).
 """
 from __future__ import annotations
@@ -52,6 +52,9 @@ def main(args: list[str]) -> int:
             Path(started).write_text("started")
         if first:  # with FAKE_RAG_STARTED only the first sync is slow: a barrier for two processes
             _sleep("FAKE_RAG_SYNC_SLEEP")
+        if int(os.environ.get("FAKE_RAG_SYNC_EXIT") or 0):
+            print("fake rag: sync failed", file=sys.stderr)
+            return int(os.environ["FAKE_RAG_SYNC_EXIT"])
         db.mkdir(parents=True, exist_ok=True)
         index = json.loads(index_file.read_text()) if index_file.exists() else {}
         index[base] = {str(p): p.read_text(errors="ignore") for p in sorted(Path(base).rglob("*.md"))}

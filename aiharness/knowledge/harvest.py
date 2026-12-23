@@ -10,7 +10,7 @@ from pathlib import Path
 
 from .. import checks, feature
 from . import frontmatter
-from ..util import harness_home, slugify, read_json, read_jsonl
+from ..util import harness_home, slugify, read_json, read_jsonl, write_new
 
 
 def _slug(text: str) -> str:
@@ -35,11 +35,10 @@ def _write_adr(repo: Path, fid: str, text: str) -> Path:
     title = feature_title if feature_title != fid else (first or fid)  # one ADR per feature, not per bullet
     path = _adr_path(repo, fid, title)
     if not path.exists():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(f"# ADR: {title}\n\n"
-                        f"- Status: proposed\n- Source: feature {fid}\n\n"
-                        f"## Context and options\n\n{secs.get('options', '').strip()}\n\n"
-                        f"## Decision\n\n{decision}\n")
+        write_new(repo, path, f"# ADR: {title}\n\n"
+                              f"- Status: proposed\n- Source: feature {fid}\n\n"
+                              f"## Context and options\n\n{secs.get('options', '').strip()}\n\n"
+                              f"## Decision\n\n{decision}\n")
     return path
 
 
@@ -56,8 +55,7 @@ def _items(repo: Path, fid: str) -> list[str]:
     if "contract" in recorded and contract.is_file():
         target = repo / "docs" / "contracts" / f"{fid}.md"
         if not target.exists():
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(contract.read_text())
+            write_new(repo, target, contract.read_text())
         items.append(f"[project] {target.relative_to(repo)} — from contract")
     for q in state["questions"]:
         if q["status"] == "open":

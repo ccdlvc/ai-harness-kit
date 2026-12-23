@@ -85,7 +85,7 @@ def _plugin_step(kit: Path) -> tuple[str, str]:
                 ["claude", "plugin", "update", f"ai-harness@{market}"]):
         step = " ".join(cmd[1:-1])
         try:
-            done = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+            done = subprocess.run(cmd, cwd=kit, capture_output=True, text=True, timeout=120)  # not the open repo
         except (subprocess.SubprocessError, OSError) as exc:
             return "failed", f"{step}: {exc}"
         if done.returncode != 0:  # the exit code decides; a failure may print nothing at all

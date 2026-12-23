@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import config, init
 from .judge import ledger
-from .util import kit_root, load_toml
+from .util import kit_root, leaves_repo, load_toml
 
 PLATFORMS = ("backend", "web", "mobile", "desktop", "cli", "library", "data")
 
@@ -154,8 +154,10 @@ def accept(repo: Path) -> dict:
     known = _profiles(cfg)
     bootstrap = [(p, known[p].get("choose", {}).get("bootstrap", "")) for p in d["profiles"]]
     bootstrap = [(p, cmd) for p, cmd in bootstrap if cmd]
-    proposal = init.propose(repo, d["profiles"], mode=mode, greenfield=True)  # first: it can still fail
     adr = _adr_path(repo)
+    if leaves_repo(repo, adr):
+        raise StackError(f"{adr} would land outside the repository (a symlinked folder)")
+    proposal = init.propose(repo, d["profiles"], mode=mode, greenfield=True)  # before the ADR: it can still fail
     adr.parent.mkdir(parents=True, exist_ok=True)
     adr.write_text(_adr(d, mode, bootstrap))
     choice = " + ".join(d["profiles"])

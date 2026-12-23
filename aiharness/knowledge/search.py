@@ -21,7 +21,7 @@ from pathlib import Path
 from .. import egress
 from .. import judge as judge_mod
 from ..judge.kev import JudgeUnavailable
-from ..util import harness_home, in_eval, read_json, sha256_text, words, write_json
+from ..util import harness_home, in_eval, npx_rag, read_json, sha256_text, words, write_json
 from . import frontmatter, scopes
 
 DROP_STATUS = {"deprecated", "archived"}
@@ -68,28 +68,33 @@ def _rag_cmd(cfg: dict) -> list[str] | None:
     version = cfg.get("knowledge", {}).get("rag_version", "0.23.3")
     # --prefer-offline: the version is pinned and installed by `ahk install rag`, so the registry is not asked
     # on every call (measured: 0.3-10 s per call, with stalls up to the timeout)
-    return ["npx", "-y", "--prefer-offline", f"mcp-local-rag@{version}", "--db-path",
-            str(harness_home() / "rag" / "lancedb"), "--cache-dir", str(harness_home() / "cache" / "models")]
+    home = harness_home().absolute()  # `_run` starts it in another directory
+    return [*npx_rag(version, "--prefer-offline"), "--db-path", str(home / "rag" / "lancedb"),
+            "--cache-dir", str(home / "cache" / "models")]
 
 
 RETRY_AFTER = 600  # seconds before a directory whose sync failed is tried again, unless its files change
 QUERY_BUDGET = 10  # seconds a search may spend on the RAG, sync and query together ([knowledge] query_budget_seconds)
+MAX_BUDGET = 120  # its ceiling: the project config is untrusted and must not remove the limit
 INDEX_TIMEOUT = 1800  # seconds per directory for `ahk knowledge index`, which has no budget
 
 
 def _budget(cfg: dict) -> float:
     value = cfg.get("knowledge", {}).get("query_budget_seconds", QUERY_BUDGET)
-    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 else QUERY_BUDGET
+    valid = isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0
+    return float(min(value, MAX_BUDGET)) if valid else QUERY_BUDGET
 
 
 def _run(argv: list[str], timeout: float) -> subprocess.CompletedProcess:
-    """subprocess.run in its own process group: on a timeout the whole group is stopped, because `npx` starts
-    `node`, which would go on syncing (and writing the index) after `npx` itself was killed."""
+    """subprocess.run in its own process group: on a timeout or an interrupt (Ctrl-C does not reach another
+    session) the whole group is stopped, because `npx` starts `node`, which would go on syncing (and writing
+    the index) after `npx` itself was killed. It runs in the RAG's own folder: npx and the RAG take
+    settings and defaults from the current directory, which may be a cloned repository."""
     with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                          start_new_session=True) as proc:
+                          cwd=harness_home() / "rag", start_new_session=True) as proc:
         try:
             out, err = proc.communicate(timeout=max(timeout, 0.01))
-        except subprocess.TimeoutExpired:
+        except BaseException:
             try:
                 os.killpg(proc.pid, signal.SIGKILL)
             except (AttributeError, OSError):  # no process groups (Windows), or already gone
@@ -137,12 +142,18 @@ def _signature(d: Path) -> str:
 
 
 def index_state() -> dict:
-    """Per directory: {"sig", "error", "at"} from its last sync. Unreadable state counts as none."""
+    """Per directory: {"sig", "error", "at", "ready", "stopped"} from its last sync: `ready` when a sync ever
+    finished, `stopped` when the last one hit the query budget. Unreadable state counts as none."""
     try:
         state = read_json(harness_home() / "rag" / "indexed.json", {})
     except (OSError, ValueError):
         return {}
     return {k: v for k, v in state.items() if isinstance(v, dict)} if isinstance(state, dict) else {}
+
+
+def _ready(entry: dict) -> bool:
+    """The index holds this directory. Records of earlier versions have no `ready`: their error decides."""
+    return bool(entry) and bool(entry.get("ready", not entry.get("error")))
 
 
 def _sync(base: list[str], dirs: list[Path], force: bool, deadline: float | None = None) -> tuple[list[str], bool]:
@@ -157,6 +168,8 @@ def _sync(base: list[str], dirs: list[Path], force: bool, deadline: float | None
         if not force and last.get("sig") == sig and (not last.get("error") or time.time() - last.get("at", 0) < RETRY_AFTER):
             continue
         timeout = INDEX_TIMEOUT if deadline is None else deadline - time.monotonic()
+        if timeout <= 0:  # not started, so not a failure of this directory: the next search syncs it
+            return errors, True
         error, stopped = None, False
         try:  # one root per run: a sync prunes only below its own root
             done = _run(base + ["sync", "--base-dir", d, d], timeout)
@@ -169,7 +182,7 @@ def _sync(base: list[str], dirs: list[Path], force: bool, deadline: float | None
             error = str(exc)
         if error:
             errors.append(f"indexing {d} failed: {error}")
-        seen[d] = {"sig": sig, "error": error, "at": time.time()}
+        seen[d] = {"sig": sig, "error": error, "at": time.time(), "ready": not error or _ready(last), "stopped": stopped}
         try:
             write_json(harness_home() / "rag" / "indexed.json", seen)
         except OSError as exc:  # the index itself is fine; only the next search syncs again
@@ -205,11 +218,16 @@ def _rag_cli(query: str, dirs: list[Path], top: int, cfg: dict) -> tuple[list[di
         # A sync that does not fit the budget is stopped; `ahk doctor` shows it, `ahk knowledge index` finishes it.
         syncable = [d for d in dirs if not (d / ".git").exists()]
         with _sync_lock(wait=False) as mine:
-            if mine:
-                if _sync(cmd, syncable, force=False, deadline=deadline)[1]:
-                    return None, "sync_timeout"
-            elif any(str(d.resolve()) not in index_state() for d in syncable):
-                return None, "sync_busy"  # another process is syncing; this directory has no index yet
+            if mine and _sync(cmd, syncable, force=False, deadline=deadline)[1]:
+                return None, "sync_timeout"
+            state = index_state()
+        known = [state.get(str(d.resolve()), {}) for d in syncable]
+        if not mine and not all(map(_ready, known)):
+            return None, "sync_busy"  # another process is syncing; this directory has no index yet
+        # an earlier sync failed and is not retried yet: the RAG would answer without this directory
+        missing = [e for e in known if e and not _ready(e)]
+        if missing:
+            return None, "sync_timeout" if any(e.get("stopped") for e in missing) else "sync_error"
     cmd = cmd + ["query", query.lstrip("-") or "?"]
     for d in dirs:
         cmd += ["--scope", str(d.resolve())]

@@ -108,6 +108,11 @@ class ExperienceTest(TempRepoCase):
         experience.mark(rid, "used_ok")
         experience.mark(rid, "used_ok")
         self.assertEqual(experience.read_record(out)[0]["confidence"], "proven")
+        (self.repo / "docs").mkdir(exist_ok=True)
+        (self.repo / "docs" / "experience").symlink_to(self.tmp)  # leads out of the repository: nothing is written
+        with self.assertRaises(ValueError):
+            experience.propose_proven(self.repo)
+        (self.repo / "docs" / "experience").unlink()
         proposed = experience.propose_proven(self.repo)
         self.assertTrue(proposed and proposed[0].exists())
         experience.mark(rid, "wrong")

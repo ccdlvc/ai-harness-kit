@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 from . import feature
-from .util import CODE_PATHS, git, glob_match
+from .util import CODE_PATHS, GIT, git, glob_match
 
 GENERATED = ("AGENTS.md", "CLAUDE.md", ".mcp.json", ".gitignore")
 CODE = {".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".java", ".kt", ".kts", ".groovy", ".scala", ".go",
@@ -68,7 +68,7 @@ def is_code(path: str) -> bool:
 
 
 def at(repo: Path, rev: str, path: str) -> bytes | None:
-    done = subprocess.run(["git", "-C", str(repo), "show", f"{rev}:{path}"], capture_output=True)
+    done = subprocess.run([*GIT, "-C", str(repo), "show", f"{rev}:{path}"], capture_output=True)
     return done.stdout if done.returncode == 0 else None
 
 

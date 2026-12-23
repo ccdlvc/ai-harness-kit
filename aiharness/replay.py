@@ -19,7 +19,7 @@ from pathlib import Path, PurePosixPath
 from . import changes, config, egress, evals, feature, update, verify
 from . import stages as stages_mod
 from .knowledge.redact import redact
-from .util import (git, glob_match, kit_root, load_toml, now_iso, read_json, safe_id, sha256_file, toml_value,
+from .util import (git, glob_match, kit_root, load_toml, now_iso, plain_name, read_json, safe_id, sha256_file, toml_value,
                    write_json)
 
 INSTRUCTION = ("Implement this feature in this repository, test first, following the repository's harness "
@@ -208,6 +208,10 @@ def _load_case(path: Path) -> dict:
     missing = [k for k in ("id", "base") if not case.get(k)]
     if missing:
         raise EvalError(f"{path / 'case.toml'}: missing {', '.join(missing)}")
+    try:
+        plain_name(case["id"], "case id")  # names the folder of its logs
+    except ValueError as exc:
+        raise EvalError(f"{path / 'case.toml'}: {exc}") from exc
     if case.get("expect") not in (None, *OUTCOMES):
         raise EvalError(f"{path / 'case.toml'}: expect must be one of {', '.join(OUTCOMES)}")
     return {**case, "dir": path, "hidden": [_safe_rel(p) for p in case.get("hidden", [])],

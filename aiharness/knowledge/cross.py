@@ -6,7 +6,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from ..util import git, sha256_text
+from ..util import git, isolated_env, sha256_text
 from . import frontmatter, scopes
 from .redact import redact, sensitive_fields
 
@@ -73,7 +73,7 @@ def gather(repo: Path, cfg: dict) -> dict:
         merged_graph(cfg).parent.mkdir(parents=True, exist_ok=True)
         try:
             done = subprocess.run(["graphify", "merge-graphs", *map(str, graphs), "--out", str(merged_graph(cfg))],
-                                  capture_output=True, text=True, timeout=600)
+                                  env=isolated_env(), capture_output=True, text=True, timeout=600)
             graph = f"merged {len(graphs)} code graphs" if done.returncode == 0 else f"graph merge failed: {done.stderr[-200:]}"
         except (subprocess.SubprocessError, OSError) as exc:
             graph = f"graph merge failed: {exc}"
