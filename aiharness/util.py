@@ -38,7 +38,7 @@ def harness_home() -> Path:
 
 # git for a repository someone else may have made: a subfolder laid out as a bare repository is not taken for one,
 # because its config could name commands for git to run (git >= 2.38; older versions ignore the setting)
-GIT = ("git", "-c", "safe.bareRepository=explicit")
+GIT = ("git", "-c", "safe.bareRepository=explicit", "-c", "core.fsmonitor=false")  # a monitor is a program to run
 
 
 def isolated_env() -> dict[str, str]:
@@ -353,35 +353,40 @@ def _content_tree(repo: Path, depth: int = 0, files: dict[str, str] | None = Non
             (Path(tmp) / "objects").mkdir()
             env["GIT_OBJECT_DIRECTORY"] = str(Path(tmp) / "objects")
             env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = objects
-        run = lambda *args, stdin=None: subprocess.run([*GIT, "-C", str(repo), *args], env=env, capture_output=True,
-                                                       text=True, input=stdin)
-        # a flag that tells git not to look at a file must not hide a change; one a sparse checkout left out stays out
-        flagged: dict[str, list[str]] = {}
-        for tag, _, path in (line.partition(" ") for line in run("ls-files", "-v", "-z").stdout.split("\0")):
+        # bytes: a file name can hold any of them. Every file counts as it is on disk, so git is told to forget which
+        # ones not to look at: outside a sparse checkout, or marked assume-unchanged or skip-worktree.
+        run = lambda *args, stdin=None: subprocess.run([*GIT, "-c", "core.sparseCheckout=false", "-C", str(repo), *args],
+                                                       env=env, capture_output=True, input=stdin)
+        flagged: dict[str, list[bytes]] = {"--no-assume-unchanged": [], "--no-skip-worktree": []}
+        for tag, _, name in (line.partition(b" ") for line in run("ls-files", "-v", "-z").stdout.split(b"\0")):
             if tag.islower():
-                flagged.setdefault("--no-assume-unchanged", []).append(path)
-            if tag in ("S", "s") and os.path.lexists(repo / path):
-                flagged.setdefault("--no-skip-worktree", []).append(path)
-        for option, paths in flagged.items():
-            run("update-index", option, "-z", "--stdin", stdin="\0".join(paths))
-        added = run("add", "-A", *CODE_PATHS)
+                flagged["--no-assume-unchanged"].append(name)
+            if tag.upper() == b"S":
+                flagged["--no-skip-worktree"].append(name)
+        steps = [run("update-index", option, "-z", "--stdin", stdin=b"\0".join(names))
+                 for option, names in flagged.items() if names]
+        steps.append(run("add", "-A", "--ignore-errors", *CODE_PATHS))
         # tracked harness state and tool noise leave the tree too: committing them changes no code
         run("rm", "-r", "--cached", "--quiet", "--ignore-unmatch", "--", ".harness",
             *[f":(glob){p}" for p in NOISE])
         tree = run("write-tree")
-        if added.returncode or tree.returncode:
-            return f"unreadable:{sha256_text(added.stderr + tree.stderr)}"
-        nested = []
+        # what git could not read is part of the answer, next to what it could
+        failed = b"".join(s.stderr for s in (*steps, tree) if s.returncode).decode(errors="replace")
+        if tree.returncode:
+            return f"unreadable:{sha256_text(failed)}"
+        nested = [f"unreadable:{sha256_text(failed)}"] if failed else []
         if depth < 2:
-            for line in run("ls-files", "-s", "-z").stdout.split("\0"):
-                meta, _, path = line.partition("\t")
+            for line in run("ls-files", "-s", "-z").stdout.split(b"\0"):
+                meta, _, name = line.partition(b"\t")
+                meta, path = meta.decode(), name.decode(errors="replace")
                 if files is not None and path:
                     files[path] = meta
-                if meta.startswith("160000") and (repo / path).is_dir():
-                    nested.append(f"{path}:{_content_tree(repo / path, depth + 1)}")
+                folder = repo / os.fsdecode(name)
+                if meta.startswith("160000") and folder.is_dir():
+                    nested.append(f"{path}:{_content_tree(folder, depth + 1)}")
                     if files is not None:
                         files[path] = nested[-1]
-        return tree.stdout.strip() + ("\n" + "\n".join(nested) if nested else "")
+        return tree.stdout.decode().strip() + ("\n" + "\n".join(nested) if nested else "")
 
 
 def worktree_digest(repo: Path) -> str:

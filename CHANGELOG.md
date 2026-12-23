@@ -13,11 +13,14 @@ Earlier history: `git log`.
 - `ahk review decide <id> <role> accept` closes the question of an escalated review also after the reviewer
   approved; before, the question could not be closed that way and blocked the stage. `ahk status` names this command.
 - `ahk question resolve` and `assume` refuse that question: they closed it without the hook asking the user.
+  `ahk question add` refuses a text that looks like one: it kept the real question from being asked.
 - A stage id and a question id are quoted in the commands `ahk` suggests.
 - Stopping `ahk` with SIGTERM during a knowledge search or index stops the RAG's processes too.
 - `ahk doctor` reports failed syncs of this repository's own directories only.
 - Evidence and approvals no longer count as current after a change git was not told about: one to the same size
-  within the same second as `git add`, or in a file marked `assume-unchanged` or `skip-worktree`.
+  within the same second as `git add`, or one hidden by a sparse checkout, by `assume-unchanged` or `skip-worktree`,
+  by `core.fsmonitor`, or by another file that cannot be read. In a sparse checkout, run `ahk verify` again: what
+  0.8.0 recorded there no longer counts as current.
 
 ## 0.8.0 — 2026-12-23
 

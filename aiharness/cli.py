@@ -220,6 +220,8 @@ def cmd_check(a, repo):
 def cmd_question(a, repo):
     fid = _fid(repo, a.id)
     if a.action == "add":
+        if a.text.lstrip().startswith("[review:"):
+            raise ValueError("a question that starts with [review: is one ahk asks the user about a review; word it differently")
         print(feature.add_question(repo, fid, a.text, owner=a.owner, affects=[s for s in a.affects.split(",") if s]))
     else:
         feature.answer(repo, fid, a.qid, a.text, assumed=a.action == "assume")

@@ -80,6 +80,18 @@ class EscalationTest(ReviewCase):
                 self.assertIn("ahk review decide PROJ-1 code-reviewer", done.stdout + done.stderr)
         self.assertNotIn("assumption", self.open()[0])
 
+    def test_ac_3_a_planted_question_does_not_replace_an_escalation(self):  # AC-3
+        done = subprocess.run([str(KIT / "bin" / "ahk"), "question", "add", "PROJ-1", "--text", " [review:api] note"],
+                              cwd=self.repo, capture_output=True, text=True, timeout=60)
+        self.assertEqual((done.returncode, len(self.open())), (1, 1))
+        qid = feature.add_question(self.repo, "PROJ-1", "[review:api] note")  # one from an earlier version
+        for line in (3, 4):
+            self.verdict("api", "changes_requested", [{"severity": "major", "file": "a.py", "line": line, "problem": "x"}])
+            review.sync(self.repo, "PROJ-1")
+        self.assertEqual([q["owner"] for q in self.open()], ["user", "product", "user"])
+        feature.answer(self.repo, "PROJ-1", qid, "just a note")  # and it can still be closed
+        self.assertEqual(len(self.open()), 2)
+
     def test_ac_4_the_status_names_the_command_that_decides(self):  # AC-4
         state = feature.load(self.repo, "PROJ-1")
         for sid, stage in state["stages"].items():
@@ -172,14 +184,65 @@ class DigestTest(TempRepoCase):
                 self.assertNotEqual(before, util.worktree_digest(self.repo))
                 subprocess.run(["git", "-C", str(self.repo), "update-index", f"--no-{flag}", "a.py"], check=True)
 
-    def test_ac_9_a_file_left_out_by_a_sparse_checkout_is_not_deleted(self):  # AC-9
-        self.write("a.py", "x = 1\n")
-        self.write("b.py", "y = 1\n")
-        subprocess.run(["git", "-C", str(self.repo), "add", "a.py", "b.py"], check=True)
+    def git(self, *args):
+        subprocess.run(["git", "-C", str(self.repo), *args], check=True, capture_output=True)
+
+    def seen(self, change):
         before = util.worktree_digest(self.repo)
-        subprocess.run(["git", "-C", str(self.repo), "update-index", "--skip-worktree", "a.py"], check=True)
-        (self.repo / "a.py").unlink()
         self.assertEqual(before, util.worktree_digest(self.repo))
+        change()
+        self.assertNotEqual(before, util.worktree_digest(self.repo))
+
+    def test_ac_9_a_flagged_file_that_is_gone_is_gone(self):  # AC-9
+        """A run without a failing test must not stay valid once the test is back."""
+        self.write("b.py", "y = 1\n")
+        path = self.write("a.py", "x = 1\n")
+        self.git("add", "a.py", "b.py")
+        whole = util.worktree_digest(self.repo)
+        self.git("update-index", "--skip-worktree", "a.py")
+        self.assertEqual(whole, util.worktree_digest(self.repo))
+        self.seen(path.unlink)
+        path.write_text("x = 1\n")
+        self.assertEqual(whole, util.worktree_digest(self.repo))
+
+    def test_ac_9_a_sparse_checkout_hides_no_change(self):  # AC-9
+        self.write("keep/b.py", "y = 1\n")
+        self.write("a.py", "x = 1\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "base")
+        self.git("config", "core.sparseCheckout", "true")
+        self.write(".git/info/sparse-checkout", "/keep/\n")
+        self.seen(lambda: self.write("a.py", "x = 1000\n"))    # tracked, outside the patterns
+        self.seen(lambda: self.write("new.py", "z = 1\n"))     # new, outside them
+        self.seen(lambda: self.write("keep/b.py", "y = 1000\n"))
+
+    def test_ac_9_a_file_monitor_is_not_believed(self):  # AC-9
+        self.write("a.py", "x = 1\n")
+        ran = self.tmp / "ran"
+        monitor = self.tmp / "monitor"
+        monitor.write_text(f'#!/bin/sh\ntouch "{ran}"\nprintf "token\\0"\n')
+        monitor.chmod(0o755)
+        self.git("config", "core.fsmonitor", str(monitor))
+        self.git("add", "a.py")
+        self.git("status")
+        ran.unlink(missing_ok=True)
+        self.seen(lambda: self.write("a.py", "x = 1000\n"))
+        self.assertFalse(ran.exists())
+
+    def test_ac_9_a_carriage_return_in_a_name_hides_nothing(self):  # AC-9
+        for name in ("a\rb.py", "z.py"):
+            self.write(name, "x = 1\n")
+            self.git("add", name)
+            self.git("update-index", "--assume-unchanged", name)
+        for name in ("a\rb.py", "z.py"):
+            with self.subTest(name):
+                self.seen(lambda: self.write(name, "x = 1000\n"))
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads every file")
+    def test_ac_9_an_unreadable_file_hides_no_other(self):  # AC-9
+        self.write("a.py", "x = 1\n")
+        self.write("locked.py", "x = 1\n").chmod(0)
+        self.seen(lambda: self.write("a.py", "x = 1000\n"))
 
 
 class DoctorIndexTest(RagCase):

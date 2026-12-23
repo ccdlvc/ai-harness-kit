@@ -251,7 +251,7 @@ def _blocking_questions(state: dict, scope: set[str]) -> list[dict]:
 def escalation(q: dict) -> str | None:
     """The reviewer whose repeated changes this question of review.py asks the user about."""
     found = re.match(r"\[review:([A-Za-z0-9._-]+)\]", str(q["text"]))
-    return found[1] if found else None
+    return found[1] if found and q.get("owner") == "user" and "review" in q.get("affects", []) else None
 
 
 def _answer_command(fid: str, q: dict) -> str:
