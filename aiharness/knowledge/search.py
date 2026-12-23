@@ -96,7 +96,8 @@ def _kill_group(proc: subprocess.Popen) -> None:
 @contextlib.contextmanager
 def _stopped_with_us(proc: subprocess.Popen):
     """SIGTERM of this process stops the group of `proc` first, then takes its usual course."""
-    if threading.current_thread() is not threading.main_thread():  # only the main thread may set a handler
+    previous = signal.getsignal(signal.SIGTERM) or signal.SIG_DFL
+    if previous == signal.SIG_IGN or threading.current_thread() is not threading.main_thread():  # only it sets handlers
         yield
         return
 
@@ -104,7 +105,6 @@ def _stopped_with_us(proc: subprocess.Popen):
         _kill_group(proc)
         signal.signal(signal.SIGTERM, previous)
         os.kill(os.getpid(), signal.SIGTERM)
-    previous = signal.getsignal(signal.SIGTERM) or signal.SIG_DFL
     signal.signal(signal.SIGTERM, stop)
     try:
         yield

@@ -249,7 +249,7 @@ def _decide(repo: Path, fid: str, role: str, choice: str, reason: str) -> None:
                                          "decided_by": "user", "feature": fid, "role": role,
                                          "repo": evidence.repo_id(repo), "reason": reason, "decided_at": now_iso()}))
     ledger.record(repo, feature=fid, stage="review", kind="decision", task=f"review escalation: {role}",
-                  candidates=["accept", "rework"], human={"choice": choice, "override": choice == "accept", "reason": reason})
+                  candidates=["accept", "rework"], human={"choice": choice, "override": choice == "accept" and not approved, "reason": reason})
     for q in asked:
         feature.resolve(repo, fid, q["id"], f"{choice}: {reason}")
     sync(repo, fid)

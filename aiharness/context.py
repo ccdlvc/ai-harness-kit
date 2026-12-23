@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 import time
 from pathlib import Path
 
@@ -350,10 +351,11 @@ def _pack_files(repo: Path) -> list[tuple[float, Path]]:
         if not PACK_ID.fullmatch(path.stem):
             continue
         try:
-            mtime = path.stat().st_mtime
+            info = path.stat()
         except OSError:  # pruned by another prepare meanwhile
             continue
-        found.append((mtime, path))
+        if stat.S_ISREG(info.st_mode):  # opening a pipe or a terminal would wait
+            found.append((info.st_mtime, path))
     return sorted(found, reverse=True)
 
 

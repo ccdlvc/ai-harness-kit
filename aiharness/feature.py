@@ -248,11 +248,26 @@ def _blocking_questions(state: dict, scope: set[str]) -> list[dict]:
             if q["status"] == "open" and not q.get("assumption") and scope & set(q.get("affects", []))]
 
 
+def escalation(q: dict) -> str | None:
+    """The reviewer whose repeated changes this question of review.py asks the user about."""
+    found = re.match(r"\[review:([A-Za-z0-9._-]+)\]", str(q["text"]))
+    return found[1] if found else None
+
+
 def _answer_command(fid: str, q: dict) -> str:
-    escalated = re.match(r"\[review:([\w-]+)\]", q["text"])  # review.py: a person decides those
-    if escalated:
-        return f'ahk review decide {fid} {escalated[1]} accept|rework --reason "<why>"'
-    return f'ahk question resolve {fid} --qid {q["id"]} --text "<the answer>"'
+    role = escalation(q)
+    if role:
+        return f'ahk review decide {fid} {role} accept|rework --reason "<why>"'
+    return f'ahk question resolve {fid} --qid {shlex.quote(str(q["id"]))} --text "<the answer>"'
+
+
+def answer(repo: Path, fid: str, qid: str, text: str, assumed: bool = False) -> None:
+    """`ahk question resolve | assume`. An escalated review is the user's decision: only the command the hooks
+    ask about closes it."""
+    question = _question(load(repo, fid), qid)
+    if escalation(question):
+        raise FeatureError(f"{qid} is the user's decision: {_answer_command(fid, question)}")
+    (assume if assumed else resolve)(repo, fid, qid, text)
 
 
 def check_before(repo: Path, fid: str, target: str) -> list[str]:

@@ -4,6 +4,7 @@ import json
 import os
 import signal
 import subprocess
+import threading
 import time
 import unittest
 from unittest import mock
@@ -12,6 +13,7 @@ from helpers import KIT, TempRepoCase
 from test_retrieval_latency_acceptance import DOC, QUERY, PackCase, RagCase
 from test_review import ReviewCase
 from aiharness import config, context, doctor, evals, feature, review, util
+from aiharness.judge import ledger
 from aiharness.knowledge import search
 
 
@@ -22,6 +24,16 @@ class PackKindTest(PackCase):
             self.prepare(f"{QUERY} {n}", light=True)
         self.assertIn("carrier is refunded", context.expand(self.repo, "rag:a#0", pack=a["pack"]))
         self.assertEqual(len(self.packs()), 51)
+
+    def test_ac_1_a_pack_that_is_no_regular_file_blocks_no_prepare(self):  # AC-1
+        self.prepare()
+        fifo = self.packs()[0].parent / "p000000.json"
+        os.mkfifo(fifo)
+        waiting = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)     # so that a reader gets an answer instead of waiting
+        self.addCleanup(os.close, waiting)
+        os.write(waiting, b"x" * 300)
+        self.prepare(light=True)
+        self.assertEqual(os.read(waiting, 999), b"x" * 300)    # nobody read it
 
 
 class LocaleTest(TempRepoCase):
@@ -55,6 +67,18 @@ class EscalationTest(ReviewCase):
         self.assertEqual(len(self.open()), 1)
         review.decide(self.repo, "PROJ-1", "code-reviewer", "accept", "all fixed")
         self.assertEqual((self.open(), path.read_bytes()), ([], before))
+        self.assertEqual(ledger.read(self.repo)[-1]["human"]["override"], False)  # the reviewer agreed
+
+    def test_ac_3_only_the_gated_command_closes_an_escalation(self):  # AC-3
+        """The pre-tool hook asks the user before `ahk review decide`, not before `ahk question`."""
+        qid = self.open()[0]["id"]
+        for action in ("resolve", "assume"):
+            with self.subTest(action):
+                done = subprocess.run([str(KIT / "bin" / "ahk"), "question", action, "PROJ-1", "--qid", qid, "--text", "ok"],
+                                      cwd=self.repo, capture_output=True, text=True, timeout=60)
+                self.assertEqual(done.returncode, 1)
+                self.assertIn("ahk review decide PROJ-1 code-reviewer", done.stdout + done.stderr)
+        self.assertNotIn("assumption", self.open()[0])
 
     def test_ac_4_the_status_names_the_command_that_decides(self):  # AC-4
         state = feature.load(self.repo, "PROJ-1")
@@ -84,6 +108,9 @@ class QuotedStageTest(TempRepoCase):
         with self.assertRaisesRegex(feature.FeatureError, "ahk artifact F1 'z; touch PWN'"):
             feature.record(self.repo, "F1", "z; touch PWN")
 
+    def test_ac_5_a_question_id_is_quoted_too(self):  # AC-5
+        self.assertIn("--qid 'Q1; touch PWN'", feature._answer_command("F1", {"id": "Q1; touch PWN", "text": "Why?"}))
+
 
 class SigtermTest(RagCase):
     def test_ac_6_sigterm_stops_the_whole_rag_process_group(self):  # AC-6
@@ -100,6 +127,25 @@ class SigtermTest(RagCase):
         time.sleep(3)
         self.assertFalse(done.exists())
 
+    def test_ac_6_an_earlier_handler_is_called_and_put_back(self):  # AC-6
+        called = []
+
+        def mine(*_):
+            called.append(True)
+        self.addCleanup(signal.signal, signal.SIGTERM, signal.signal(signal.SIGTERM, mine))
+        timer = threading.Timer(0.5, os.kill, (os.getpid(), signal.SIGTERM))
+        timer.start()
+        self.assertEqual(search._run(["sleep", "20"], 10).returncode, -9)
+        self.assertEqual((called, signal.getsignal(signal.SIGTERM)), ([True], mine))
+        search._run(["true"], 10)
+        self.assertIs(signal.getsignal(signal.SIGTERM), mine)
+
+    def test_ac_6_an_ignored_sigterm_stays_ignored(self):  # AC-6
+        self.addCleanup(signal.signal, signal.SIGTERM, signal.signal(signal.SIGTERM, signal.SIG_IGN))
+        timer = threading.Timer(0.3, os.kill, (os.getpid(), signal.SIGTERM))
+        timer.start()
+        self.assertEqual(search._run(["sleep", "1"], 10).returncode, 0)
+
 
 class DigestTest(TempRepoCase):
     def test_ac_9_an_edit_in_the_second_of_git_add_changes_the_digest(self):  # AC-9
@@ -115,6 +161,26 @@ class DigestTest(TempRepoCase):
         os.utime(path, (then, then))
         self.assertNotEqual(before, util.worktree_digest(self.repo))
 
+    def test_ac_9_a_file_git_is_told_not_to_look_at_changes_the_digest(self):  # AC-9
+        for flag in ("assume-unchanged", "skip-worktree"):
+            with self.subTest(flag):
+                path = self.write("a.py", "x = 1\n")
+                for args in (("add", "a.py"), ("update-index", f"--{flag}", "a.py")):
+                    subprocess.run(["git", "-C", str(self.repo), *args], check=True)
+                before = util.worktree_digest(self.repo)
+                path.write_text("x = 1000\n")
+                self.assertNotEqual(before, util.worktree_digest(self.repo))
+                subprocess.run(["git", "-C", str(self.repo), "update-index", f"--no-{flag}", "a.py"], check=True)
+
+    def test_ac_9_a_file_left_out_by_a_sparse_checkout_is_not_deleted(self):  # AC-9
+        self.write("a.py", "x = 1\n")
+        self.write("b.py", "y = 1\n")
+        subprocess.run(["git", "-C", str(self.repo), "add", "a.py", "b.py"], check=True)
+        before = util.worktree_digest(self.repo)
+        subprocess.run(["git", "-C", str(self.repo), "update-index", "--skip-worktree", "a.py"], check=True)
+        (self.repo / "a.py").unlink()
+        self.assertEqual(before, util.worktree_digest(self.repo))
+
 
 class DoctorIndexTest(RagCase):
     def row(self, directory):
@@ -125,9 +191,9 @@ class DoctorIndexTest(RagCase):
         self.assertNotIn("/elsewhere/docs", self.row("/elsewhere/docs")["detail"])
         mine = self.row(str((self.repo / "docs").resolve()))
         self.assertEqual((mine["status"], mine["action"]), ("warn", "run: ahk knowledge index"))
-        for docs in ("5", "[5]"):                              # the doctor still reports with a broken setting
+        for docs in ("5", "[5]", json.dumps(["a" * 5000])):                           # the doctor still reports with a broken setting
             self.write(".harness/harness.toml", f"version = 1\n[knowledge]\ndocs = {docs}\n")
-            self.assertIn("docs", self.row("/elsewhere/docs")["detail"])
+            self.assertNotIn("/elsewhere/docs", self.row("/elsewhere/docs")["detail"])
 
 
 class UnpinnedRulesTest(RagCase):

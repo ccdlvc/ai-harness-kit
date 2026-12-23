@@ -221,10 +221,8 @@ def cmd_question(a, repo):
     fid = _fid(repo, a.id)
     if a.action == "add":
         print(feature.add_question(repo, fid, a.text, owner=a.owner, affects=[s for s in a.affects.split(",") if s]))
-    elif a.action == "resolve":
-        feature.resolve(repo, fid, a.qid, a.text)
-    elif a.action == "assume":
-        feature.assume(repo, fid, a.qid, a.text)
+    else:
+        feature.answer(repo, fid, a.qid, a.text, assumed=a.action == "assume")
     return 0
 
 

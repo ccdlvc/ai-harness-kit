@@ -353,7 +353,17 @@ def _content_tree(repo: Path, depth: int = 0, files: dict[str, str] | None = Non
             (Path(tmp) / "objects").mkdir()
             env["GIT_OBJECT_DIRECTORY"] = str(Path(tmp) / "objects")
             env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = objects
-        run = lambda *args: subprocess.run([*GIT, "-C", str(repo), *args], env=env, capture_output=True, text=True)
+        run = lambda *args, stdin=None: subprocess.run([*GIT, "-C", str(repo), *args], env=env, capture_output=True,
+                                                       text=True, input=stdin)
+        # a flag that tells git not to look at a file must not hide a change; one a sparse checkout left out stays out
+        flagged: dict[str, list[str]] = {}
+        for tag, _, path in (line.partition(" ") for line in run("ls-files", "-v", "-z").stdout.split("\0")):
+            if tag.islower():
+                flagged.setdefault("--no-assume-unchanged", []).append(path)
+            if tag in ("S", "s") and os.path.lexists(repo / path):
+                flagged.setdefault("--no-skip-worktree", []).append(path)
+        for option, paths in flagged.items():
+            run("update-index", option, "-z", "--stdin", stdin="\0".join(paths))
         added = run("add", "-A", *CODE_PATHS)
         # tracked harness state and tool noise leave the tree too: committing them changes no code
         run("rm", "-r", "--cached", "--quiet", "--ignore-unmatch", "--", ".harness",

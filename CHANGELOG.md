@@ -12,11 +12,12 @@ Earlier history: `git log`.
 - `ahk` reads and prints UTF-8 in every locale. 0.8.0 ignored `PYTHONUTF8` and failed in a Latin-1 terminal.
 - `ahk review decide <id> <role> accept` closes the question of an escalated review also after the reviewer
   approved; before, the question could not be closed that way and blocked the stage. `ahk status` names this command.
-- A stage id is quoted in the commands `ahk` suggests.
+- `ahk question resolve` and `assume` refuse that question: they closed it without the hook asking the user.
+- A stage id and a question id are quoted in the commands `ahk` suggests.
 - Stopping `ahk` with SIGTERM during a knowledge search or index stops the RAG's processes too.
 - `ahk doctor` reports failed syncs of this repository's own directories only.
-- A file changed within the same second as `git add`, to the same size, is noticed: evidence and approvals could
-  still count as current after such a change.
+- Evidence and approvals no longer count as current after a change git was not told about: one to the same size
+  within the same second as `git add`, or in a file marked `assume-unchanged` or `skip-worktree`.
 
 ## 0.8.0 — 2026-12-23
 
