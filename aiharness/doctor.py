@@ -71,7 +71,7 @@ def run(repo: Path, offline: bool = False) -> dict:
         _check("local RAG", "ok" if rag and shutil.which("npx") else "optional",
                "not installed" if not rag else "ok" if shutil.which("npx") else "installed, but npx is not on PATH",
                "knowledge", "install Node.js (npx)" if rag else "run: ahk install rag"),
-        _row("knowledge index", "knowledge", _index_health()),
+        _row("knowledge index", "knowledge", _index_health(repo, cfg)),
         _check("kev judge", "ok" if kev_ok else "skipped" if offline else "optional",
                "reachable" if kev_ok else "offline: not probed" if offline else "not reachable", "judge",
                "run ahk doctor without --offline" if offline else "run: ahk install kev && ahk jev up"),
@@ -97,11 +97,16 @@ def run(repo: Path, offline: bool = False) -> dict:
             "summary": {s: sum(c["status"] == s for c in checks) for s in STATUSES}, "checks": checks}
 
 
-def _index_health() -> tuple[str, str, str]:
-    """(status, detail, action) of the knowledge index."""
-    from .knowledge import search
+def _index_health(repo: Path, cfg: dict) -> tuple[str, str, str]:
+    """(status, detail, action) of the knowledge index. The index is shared by every repository; only failures of
+    directories this one searches are reported, because `ahk knowledge index` here retries only those."""
+    from .knowledge import scopes, search
+    try:
+        mine = {str(d.resolve()) for d in scopes.dirs_for(list(scopes.SCOPES), repo, cfg)}
+    except TypeError:
+        return "warn", "[knowledge] docs is not a list of folders", "correct [knowledge] docs in .harness/harness.toml"
     rag = harness_home() / "rag"
-    failed = [f"{d}: {v['error']}" for d, v in search.index_state().items() if v.get("error")]
+    failed = [f"{d}: {v['error']}" for d, v in search.index_state().items() if d in mine and v.get("error")]
     if failed:
         return "warn", "last sync failed (ahk knowledge index to retry) — " + "; ".join(failed)[:300], "run: ahk knowledge index"
     if (rag / "lancedb" / "chunks.lance").exists():

@@ -34,7 +34,8 @@ Decisions taken without a brainstorm round at the user's request (2026-12-02), f
   a new `changes_requested`.
 - From the second `changes_requested` round of a reviewer, the review is escalated: one open question for
   the user ("<role> requested changes twice: decide") and a notification.
-- `ahk review decide <ID> <role> accept|rework --reason <text>`: `accept` writes an `approve` verdict marked
+- `ahk review decide <ID> <role> accept|rework --reason <text>` (the only command that closes the question; when the
+  reviewer approved meanwhile, `accept` just closes it): `accept` writes an `approve` verdict marked
   `decided_by = "user"` with the reason; both choices are ledger `decision` entries (labelled when the
   feature ships) and resolve the escalation question.
 

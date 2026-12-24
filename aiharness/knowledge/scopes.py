@@ -20,7 +20,10 @@ def scope_dir(scope: str, name: str | None = None) -> Path:
 
 
 def _inside(repo: Path, d: Path) -> bool:
-    return d.is_dir() and d.resolve().is_relative_to(repo.resolve())
+    try:
+        return d.is_dir() and d.resolve().is_relative_to(repo.resolve())
+    except (OSError, ValueError):  # no usable path, such as a name that is too long
+        return False
 
 
 def project_sources(repo: Path, cfg: dict) -> list[Path]:

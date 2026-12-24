@@ -154,15 +154,11 @@ def _snapshot(fdir: Path, role: str, data: dict) -> Path:
             n += 1
 
 
-def _marker(role: str) -> str:
-    return f"[review:{role}]"
-
-
 def _escalate(repo: Path, fid: str, role: str, rounds: int) -> None:
     state = feature.load(repo, fid)
-    if any(q["status"] == "open" and q["text"].startswith(_marker(role)) for q in state.get("questions", [])):
+    if any(q["status"] == "open" and not q.get("assumption") and feature.escalation(q) == role for q in state.get("questions", [])):
         return
-    feature.add_question(repo, fid, f"{_marker(role)} {role} requested changes {rounds} times; decide with "
+    feature.add_question(repo, fid, f"[review:{role}] {role} requested changes {rounds} times; decide with "
                                     f"`ahk review decide {fid} {role} accept|rework --reason <why>`",
                          owner="user", affects=["review"])
     events.emit(repo, "review_escalated", feature=fid, role=role, rounds=rounds)
@@ -238,18 +234,20 @@ def _decide(repo: Path, fid: str, role: str, choice: str, reason: str) -> None:
     current = read_json(vfile)
     if not isinstance(current, dict):
         raise ValueError(f"no verdict from {role} in {vfile.parent}")
-    if current.get("verdict") != "changes_requested":
-        raise ValueError(f"nothing to decide: {role} says {current.get('verdict')!r}")
-    if choice == "accept":  # signed and bound: a hand-written "decided_by": "user" proves nothing
+    asked = [q for q in feature.load(repo, fid).get("questions", [])
+             if q["status"] == "open" and feature.escalation(q) == role]
+    approved = current.get("verdict") == "approve"  # after an escalation: only the user's question is left to close
+    if current.get("verdict") != "changes_requested" and not (approved and asked and choice == "accept"):
+        raise ValueError(f"nothing to {'send back' if asked else 'decide'}: {role} says {current.get('verdict')!r}")
+    if choice == "accept" and not approved:  # signed and bound: a hand-written "decided_by": "user" proves nothing
         from . import evidence
         write_json(vfile, evidence.sign({**{k: v for k, v in current.items() if k != "mac"}, "verdict": "approve",
                                          "decided_by": "user", "feature": fid, "role": role,
                                          "repo": evidence.repo_id(repo), "reason": reason, "decided_at": now_iso()}))
     ledger.record(repo, feature=fid, stage="review", kind="decision", task=f"review escalation: {role}",
-                  candidates=["accept", "rework"], human={"choice": choice, "override": choice == "accept", "reason": reason})
-    for q in feature.load(repo, fid).get("questions", []):
-        if q["status"] == "open" and q["text"].startswith(_marker(role)):
-            feature.resolve(repo, fid, q["id"], f"{choice}: {reason}")
+                  candidates=["accept", "rework"], human={"choice": choice, "override": choice == "accept" and not approved, "reason": reason})
+    for q in asked:
+        feature.resolve(repo, fid, q["id"], f"{choice}: {reason}")
     sync(repo, fid)
 
 

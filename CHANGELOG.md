@@ -5,6 +5,25 @@ Earlier history: `git log`.
 
 ## Unreleased
 
+## 0.8.1 — 2026-12-23
+
+- Context packs written by hooks no longer push out a pack made with `ahk context prepare`: the newest 50 of each
+  kind are kept.
+- `ahk` reads and prints UTF-8 in every locale. 0.8.0 ignored `PYTHONUTF8` and failed in a Latin-1 terminal.
+- `ahk review decide <id> <role> accept` closes the question of an escalated review also after the reviewer
+  approved; before, the question could not be closed that way and blocked the stage. `ahk status` names this command.
+- `ahk question resolve` and `assume` refuse that question: they closed it without the hook asking the user.
+  `ahk question add` refuses a text that looks like one: it kept the real question from being asked.
+- A stage id and a question id are quoted in the commands `ahk` suggests.
+- Stopping `ahk` with SIGTERM during a knowledge search or index stops the RAG's processes too.
+- `ahk doctor` reports failed syncs of this repository's own directories only.
+- Evidence and approvals no longer count as current after a change git was not told about: one to the same size
+  within the same second as `git add`, or one hidden by a sparse checkout, by `assume-unchanged` or `skip-worktree`,
+  by `core.fsmonitor`, or by another file that cannot be read. In a sparse checkout, or with a submodule that is not
+  checked out, run `ahk verify` again: what 0.8.0 recorded there no longer counts as current. While git itself fails
+  (a missing filter program such as git-lfs, a broken configuration), no evidence counts as current, and `ahk` prints
+  git's error.
+
 ## 0.8.0 — 2026-12-23
 
 - Knowledge search answers within `[knowledge] query_budget_seconds` (default 10): the RAG's inline sync and
