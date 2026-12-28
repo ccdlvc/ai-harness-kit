@@ -55,3 +55,16 @@ Project discovery (registry + transcript cwd, harness vs Claude-only); token agg
 message lines and subagent transcripts; per-feature/stage attribution from events; cache reuse; flow summary
 (features, goal, ledger, events); cost only with prices; server: summary JSON, unknown project id rejected,
 foreign Host rejected; HTML snapshot contains the data.
+
+## 2026-12-28: tool timings and the support summary
+
+- **Sources.** Usage also reads the tool calls of a transcript and their results: per tool the calls, the failed
+  results and the time from a call to its result (a wait over 24 hours counts as none). Names and numbers only.
+- **Server.** `ahk monitor --support` prints JSON for this repository and serves nothing. It is the one output
+  meant to be handed to someone else, so it holds only: the `ahk` version, token totals per model, sessions,
+  messages, the tool numbers, and per feature its id, stage, size, counts and verify outcome. One-word tool names
+  (as built-in tools are) and published `claude-` model ids are printed; MCP tools are summed as `mcp` and every
+  other name as `other`, because a name can hold a path or a server someone named. A feature field that is not
+  what the harness writes (an id or stage outside its safe pattern) is left out. No prompt, file content, title
+  or path. Feature ids are text a person chose; they are printed because a helper needs them to name a feature.
+- **Tests.** `tests/test_skill_review_aids_acceptance.py` (AC-12).

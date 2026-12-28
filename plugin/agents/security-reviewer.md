@@ -13,6 +13,10 @@ minimization, rate limits and abuse cases. Add findings to `contract.md` under a
 At **review**: injection (SQL, command, template), input validation at boundaries, secrets in code or config,
 sensitive values in logs (masking), SSRF on outbound calls, unsafe deserialization, dependency risk,
 error messages that leak internals, authorization checks on every new path.
+Four that a general pass misses: session rotation on login and on a privilege change; idempotency of a retried
+money or state change (a key, or a transaction boundary that keeps one effect); fail closed when a check, a
+dependency or a parse fails (no access by default, no stack trace to the client); reset and invitation tokens that
+are scoped, time-limited and single-use.
 
 Write `.harness/features/<ID>/review/security-reviewer.json`:
 `{"verdict": "approve | changes_requested", "findings": [{"severity": "...", "file": "...", "line": 0, "problem": "...", "fix": "..."}],

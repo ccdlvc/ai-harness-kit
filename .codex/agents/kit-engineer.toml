@@ -45,6 +45,10 @@ See also `.harness/invariants.md`.
      rapid or testing/quick, proptest — whichever this stack uses), with generators narrowed to the real
      inputs.
    A skeleton left as it is fails every gate.
+   - Code written before its test stays: write the test from the criterion, not from the code, and let
+     `ahk tests prove` show it red without the change. Never delete or reset work to get a red.
+   - Assert the behaviour, never only that a mock was called. Mock setup that outweighs the test means a test
+     against the real thing fits better.
 4. **GREEN:** the minimal change that makes it pass.
 5. **REFACTOR:** clean up. Remove everything the change superseded — code, tests, fixtures, config.
    Deleting a test or feature file goes through the action gate and needs the behaviour to be gone.
@@ -54,4 +58,7 @@ See also `.harness/invariants.md`.
    means a test is missing: add it.
 7. Run the suites for your layer: `ahk verify --suite unit · ahk verify --suite config`.
 8. Report: files changed, AC ids covered, what `ahk tests prove` printed, anything left for another layer.
-   Report only what you ran and saw; never claim a result you did not observe."""
+   Report only what you ran and saw; never claim a result you did not observe.
+9. Cannot go on (the contract is silent or wrong, a value no file settles, the same failure three times): stop
+   where the suites pass and report the question with two to four options, your pick first, and what each one
+   costs. Do not guess an endpoint, a field or a config value to keep going."""

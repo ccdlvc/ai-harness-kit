@@ -7,6 +7,7 @@ import bisect
 import datetime as _dt
 import json
 import os
+import re
 import threading
 import time
 import traceback
@@ -17,7 +18,7 @@ from urllib.parse import urlparse
 
 from . import config, events, feature, plan, projects, usage
 from .judge import ledger
-from .util import kit_root, read_json, read_jsonl
+from .util import SAFE_ID, kit_root, read_json, read_jsonl
 
 remember = projects.remember
 EVENT_WINDOW = _dt.timedelta(days=7)
@@ -34,12 +35,7 @@ def _real(path: str) -> str:
     return os.path.realpath(path)
 
 
-def _when(stamp: str) -> _dt.datetime | None:
-    try:
-        when = _dt.datetime.fromisoformat(str(stamp))
-    except ValueError:
-        return None
-    return when if when.tzinfo else when.replace(tzinfo=_dt.timezone.utc)
+_when = usage._when
 
 
 def _owner(git_file: Path) -> Path | None:
@@ -345,6 +341,50 @@ def serve(port: int = 8765, open_browser: bool = True) -> None:
         pass
     finally:
         server.server_close()
+
+
+TOOL_NAME = re.compile(r"[A-Za-z][A-Za-z0-9]{0,39}")          # one word, as built-in tools are; MCP tools are not
+MODEL_NAME = re.compile(r"(?:(?:us|eu|apac|global|us-gov|jp|au)\.)?(?:anthropic\.)?claude-"   # a cloud's published prefix
+                        r"(?:(?:\d{1,2}(?:-\d{1,2}){0,2}-)?(?:opus|sonnet|haiku|fable|mythos|instant)"
+                        r"(?:-\d{1,8}(?:\.\d{1,2})?){0,4}"
+                        r"|\d{1,2}(?:\.\d{1,2})?)"                                     # claude-2.1
+                        r"(?:@\d{8}|-v\d{1,2}(?::\d{1,2})?)?", re.ASCII)             # a cloud's version suffix
+SIZES = ("small", "standard")
+
+
+def _named(rows: dict, known: re.Pattern, rest) -> dict:
+    """Rows whose name the transcript chose are summed under a fixed name: a name can hold a path or what
+    someone typed in a config."""
+    out: dict[str, dict] = {}
+    for name, row in rows.items():
+        key = name if known.fullmatch(name) else rest(name)
+        seen = out.setdefault(key, dict.fromkeys(row, 0))
+        for k, v in row.items():
+            seen[k] += v
+    return dict(sorted(out.items()))
+
+
+def support(repo: Path) -> dict:
+    """What someone helping with this repository may see: numbers, one-word tool names, published model ids,
+    and feature ids and stages as the harness bounds them. No prompt, file content, title or path."""
+    from .update import version
+    real = _real(str(repo))
+    msgs = [m for path, found in projects_and_messages()[1].items() if _real(path) == real for m in found]
+    tokens = usage.aggregate(msgs)
+    return {"ahk": version(), "generated_at": _dt.datetime.now(_dt.timezone.utc).isoformat(),
+            "tokens": {**{k: tokens[k] for k in ("total", "sessions", "messages", "last")},
+                       "models": _named(tokens["models"], MODEL_NAME, lambda _: "other")},
+            "tools": _named(tokens["tools"], TOOL_NAME, lambda n: "mcp" if n.startswith("mcp__") else "other"),
+            "features": [_support_row(f) for f in _features(repo)]}
+
+
+def _support_row(f: dict) -> dict:
+    """state.json is a file a person can edit: a field that is not what the harness writes is left out."""
+    safe = lambda v: v if isinstance(v, str) and SAFE_ID.fullmatch(v) else None
+    return {"id": safe(f.get("id")), "stage": safe(f.get("stage")),
+            "size": f.get("size") if f.get("size") in SIZES else None,
+            **{k: f.get(k) if type(f.get(k)) is int else 0 for k in ("done", "total", "open_questions")},
+            "verify": safe(f.get("verify"))}
 
 
 def snapshot(path: Path) -> Path:

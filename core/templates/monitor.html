@@ -584,6 +584,14 @@ tbody tr[aria-selected="true"] { background: var(--wash); }
     tableView(mt, [{ label: "Model" }, ...FIELDS.map((f) => ({ label: FIELD_LABEL[f], num: true }))],
               Object.entries(p.tokens.models || {}).map(([m, t]) => [m, ...FIELDS.map((f) => (t[f] || 0).toLocaleString())]));
     kids.push(mt);
+    const tools = Object.entries(p.tokens.tools || {});
+    if (tools.length) {
+      kids.push(el("h3", { text: "Tools (all time)" }));
+      const tt = el("div");
+      tableView(tt, [{ label: "Tool" }, { label: "Calls", num: true }, { label: "Failed", num: true }, { label: "Time (s)", num: true }],
+                tools.sort((a, b) => b[1].ms - a[1].ms).map(([n, t]) => [n, (t.calls || 0).toLocaleString(), (t.errors || 0).toLocaleString(), Math.round((t.ms || 0) / 1000).toLocaleString()]));
+      kids.push(tt);
+    }
     if (p.tokens.cost != null) kids.push(el("p", { class: "sub", text: `Estimated cost (your configured prices): ${p.tokens.cost.toLocaleString()}` }));
     host.replaceChildren(...kids);
   }

@@ -241,7 +241,7 @@ ahk tests audit | prove | properties | mutate | check [ID] [--accept ID --reason
 ahk eval report | run | baseline | capture <ID> [--head REV] | replay [--case ID] [--trials N] [--keep] [--baseline]
 ahk eval ab [--case ID] [--trials N] [--keep]   # the same cases with the kit and without it
 ahk eval retrieval [--baseline] [--runs N] | mine   # measure kit changes: see “Evaluating kit changes”
-ahk hook <event>    ahk mcp    ahk monitor [--port N] [--no-open] [--html FILE]
+ahk hook <event>    ahk mcp    ahk monitor [--port N] [--no-open] [--html FILE] [--support]
 ahk skills search <q> | add <source>/<skill> [--layer L] | adopt <skill> [--accept ID] | status | verify [--upstream] | update | retire
 ```
 
@@ -402,11 +402,12 @@ project cannot. `ahk skills status` shows which skills your stack profile sugges
 ```bash
 ahk monitor                 # http://127.0.0.1:8765 — every project, its flow, and Claude Code token usage
 ahk monitor --html out.html # static snapshot, no server
+ahk monitor --support       # JSON for someone who helps: tool timings, token totals, feature stages; no content
 ```
 
 One page for all your repositories: harness mode and features in flight, the current stage, the goal, the
-last week's verify failures, escalations and blocked gates, ledger outcomes, and tokens per day, per
-project and per feature stage. Projects come from `ahk init` / `ahk feature-init` and from the working
+last week's verify failures, escalations and blocked gates, ledger outcomes, tokens per day, per
+project and per feature stage, and per tool the calls, the failed calls and the time they took. Projects come from `ahk init` / `ahk feature-init` and from the working
 directories in Claude Code transcripts (`~/.claude/projects`), so repos without the harness show up too.
 
 | Chart | Answers |

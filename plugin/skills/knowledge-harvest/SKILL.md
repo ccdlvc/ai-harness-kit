@@ -18,6 +18,10 @@ RAG is an index; knowledge is written to its source, then re-indexed.
    - **[experience]** — `ahk memory promote --id <ID> --name <a> --name <b>` (review them together, promote in
      one call); evidence is mandatory
      (passing test result, commit, incident link). Without evidence it is dropped, by design.
+     Word it for the next, unrelated feature: no feature id, criterion id, ticket or date in it, and about a kind
+     of code (a layer, a concern), not one class or endpoint. A lesson that would not change how another feature
+     is built is a fact about this one: it belongs in the project docs. When one on the same concern exists
+     (`ahk memory recall "<area>"`), sharpen that one instead of adding a second.
    - **[feedback]** — `ahk feedback decide <pid> accept|reject`.
 3. Mark each line `[x]` or `[skip: reason]`. `ahk record <ID> --stage release` succeeds only when no
    `[ ]` remains.
