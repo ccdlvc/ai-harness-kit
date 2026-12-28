@@ -5,6 +5,35 @@ Earlier history: `git log`.
 
 ## Unreleased
 
+## 0.8.2 — 2026-12-28
+
+- `ahk monitor` counts, per tool, the calls, the failed calls and the time from a call to its result, and shows
+  them on the page. `ahk monitor --support` prints those numbers with the token totals and the feature stages of
+  this repository as JSON for someone who helps: no prompt, file content, title or path. One-word tool names and published `claude-` model ids are printed; MCP
+  tools are summed as `mcp` and any other tool or model name as `other`. A feature id or stage outside the harness's safe id
+  pattern is left out.
+  The usage cache is rebuilt once. A transcript line stamped in year 1 or 9999 with an offset no longer stops the
+  monitor.
+- The code reviewer has a readiness mode (`mode: readiness`): for a standard feature it judges the design before
+  any code exists, and writes no verdict file.
+- The orchestrator skill says what is never `--size small` (an endpoint, event, schema, migration or dependency,
+  or a new decision about personal data, authentication or money), and has the suites run before the first
+  failing test: a suite that is red before the change goes to the user.
+- Intake and brainstorm list every interface with the place of its contract; intake marks a line no snapshot
+  holds with `(added)` and shows those, the assumptions and the interfaces without a source before the story is
+  recorded. Brainstorm asks for the confirmation as a question of its own.
+- The architect orders the changes as steps that each prove one behaviour and leave the suites green.
+- A reviewer keeps a finding that only an agent's own assumption, `(added)` line or scope line would clear; a
+  finding only the owner can settle becomes a question.
+- The security reviewer checks session rotation, idempotency of retried changes, failing closed and single-use
+  tokens. A promoted experience is worded for the next, unrelated feature. A layer engineer that cannot go on
+  reports the question with two to four options.
+- The orchestrator skill lists the only reasons to stop for the user (a failing gate is not one) and has the
+  post-release check run and written down. Brainstorm and intake ask now what each later stage would have to ask.
+  The architect marks risky steps with `Risk:`. A layer engineer keeps code that was written before its test and
+  never asserts only that a mock was called. The code reviewer flags leftovers of an earlier attempt and a shim
+  beside wrong code, and writes at most five minor findings.
+
 ## 0.8.1 — 2026-12-23
 
 - Context packs written by hooks no longer push out a pack made with `ahk context prepare`: the newest 50 of each

@@ -27,6 +27,11 @@ and record it again), `in_progress` (do the stage, then `next.command`), `done`.
 No feature yet → `ahk feature-init <ID> --title "..." --from <tracker-link> --from <wiki-link>`
 (`--size small` for one-layer changes without contract changes: one `feature.md`, one section per stage).
 
+Not `--size small`, whatever its diff looks like: a change that adds or changes an endpoint, an event, a schema, a
+migration or a dependency, or that decides something new about personal data, authentication or money. Each of
+those has a consumer or an owner outside the diff, so it needs the design stages. A bug with one thing to prove
+is small: start from the test that reproduces it.
+
 ### Indie mode (`mode = "indie"` in harness.toml)
 
 The workflow is lean: story (with acceptance criteria and an **Approach** section, written with the user,
@@ -66,7 +71,13 @@ For each stage:
 
 ## 3. Implementation — layer engineers, TDD
 
-`ahk check <ID> --before implementation` must print `clean`. Then dispatch the rendered layer
+`ahk check <ID> --before implementation` must print `clean`. For a standard feature, first dispatch the
+**code-reviewer** agent with `mode: readiness` and the feature id: it judges the design before any code exists and
+writes no verdict file; its blockers go to the architect, and the stage they name is recorded again.
+
+Then have the suites of the layers the change touches run once, as they are. A suite that is red before the change
+is shown to the user with the failing tests, not carried into the feature: they decide whether it is fixed first
+(its own small feature) or named as known in the verification. Then dispatch the rendered layer
 agents (`.claude/agents/*-engineer.md`) — in parallel only when layers are independent and the contract
 between them is fixed. Each one: RED (save `evidence/red.log`) → GREEN (`evidence/green.log`) → refactor,
 and tags tests with AC ids. Then `ahk tests audit <ID>` must have nothing open and `ahk tests prove <ID>`
@@ -83,6 +94,9 @@ the domain sensitive). Dispatch exactly those, in parallel. Each writes `review/
 again. After two rounds of changes the harness opens a question for the user: present the findings and let
 them decide with `ahk review decide <ID> <role> accept|rework --reason "<why>"`. Resolved findings become
 experience candidates and feedback automatically. Pass the "possible doc drift" list to code-reviewer.
+A finding only the owner can settle (the code departs from the ticket, and no source says which is right) is not
+closed by an assumption or a scope line an agent wrote: `ahk question add <ID> --text "..." --owner product
+--affects review`, and the user decides.
 
 ## 5. Verification and release
 
@@ -94,7 +108,19 @@ ahk knowledge publish <ID>      # company-scope drafts → the user's own wiki p
 ahk record <ID> --stage release
 ```
 
+After the release is live, run the post-release check and write it into the release artifact: the command, the
+signal it reads, the pass condition and the result. A failed one goes to the user with what failed and the
+rollback of the design; roll back only on their word.
+
 Use the **knowledge-harvest** skill for the release step and the **decision-gate** skill for risky actions.
+
+## When to stop
+
+Stop for the user only when: the feature is `blocked` on a question; `ahk record` ends with exit code 3 (the judge
+could not approve a check); a review is still open after two rounds of changes; a hook asks about a gated action;
+a suite is red before the change; or the next step is a merge, a release or a deploy, which need the user's own
+words. A failing gate or check is not a stop: fix what it names and run it again. Stopping to ask what a file or a
+command can answer costs the user a turn and tells them nothing.
 
 ## Rules
 

@@ -377,6 +377,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("monitor"); s.add_argument("--port", type=int, default=8765)
     s.add_argument("--no-open", action="store_true"); s.add_argument("--html", metavar="FILE")
+    s.add_argument("--support", action="store_true",
+                   help="print tool timings, token totals and feature stages of this repository: no content")
     s = sub.add_parser("update"); only = s.add_mutually_exclusive_group()
     only.add_argument("--check", action="store_true")
     only.add_argument("--plugin", action="store_true", help="only refresh the Claude Code plugin (no fetch, no Git change)")
@@ -705,7 +707,9 @@ def dispatch(a, repo) -> int:
                                if a.action == "gate" else {"task": a.args[0], "candidates": a.args[1:]}, repo=repo))
     elif a.cmd == "monitor":
         from . import monitor  # its HTTP server is a fifth of start-up; only this command needs it
-        if a.html:
+        if a.support:
+            print(json.dumps(monitor.support(repo), indent=2))
+        elif a.html:
             print(f"written {monitor.snapshot(Path(a.html))}")
         else:
             monitor.serve(a.port, open_browser=not a.no_open)

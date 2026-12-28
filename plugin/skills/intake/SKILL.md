@@ -30,7 +30,17 @@ Business spec, epic and story are owned by product. The developer imports them.
    - Never fill gaps with assumptions. Record them:
      `ahk question add <ID> --text "..." --owner product --affects <stage>`.
      The developer may continue with an explicit assumption: `ahk question assume <ID> --qid Q1 --text "..."`.
-3. `ahk record <ID> --stage biz-spec|epic|story`. The checks require unique AC ids and an example per AC.
-4. When the source changes later: `ahk intake <ID> --refresh` re-fetches CLI sources and lists the
+   - List every interface the story provides or consumes (an API, an event, a shared schema) with the place of
+     its contract. An interface with no contract in the snapshots, the repository or the shared index is a
+     question, never an assumed endpoint or field: an assumed one passes your tests and fails against the real
+     service.
+   - A line you add that no snapshot holds (a scope line, a constraint, an example) ends with `(added)`, so a
+     reader can tell the owner's words from yours.
+3. Before recording the story, show the developer every `(added)` line, every assumption and every interface
+   without a source, in one list, and record only after they agree with each. A list with nothing in it is said
+   to be empty, not skipped. For each later stage, think what it would have to ask the owner, and ask it now
+   as a question (`ahk question add`), while the story is still open.
+4. `ahk record <ID> --stage biz-spec|epic|story`. The checks require unique AC ids and an example per AC.
+5. When the source changes later: `ahk intake <ID> --refresh` re-fetches CLI sources and lists the
    MCP sources; re-fetch those through MCP and paste again with the same `--source`. A new revision
    updates the snapshot and makes the stage and everything after it stale.

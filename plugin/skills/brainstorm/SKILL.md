@@ -25,10 +25,15 @@ Read what the change touches: the code (code graph first when the repo has one),
 neighbouring features under `.harness/features/`, the invariants in the AGENTS.md harness block. If the
 feature already has intake artifacts, list what is missing or ambiguous in them: that list is your agenda.
 
+List every interface the change provides or consumes (an API, an event, a shared schema) with the place of its
+contract. One without a contract goes on the agenda as a question, never an assumed endpoint or field.
+
 ## 2. Walk it through
 
 Ask **one question per message**, multiple choice when the answers can be listed, and say which answer you
-would pick and why. Stop asking when you can write step 3 without guessing. Cover, in this order:
+would pick and why. Stop asking when you can write step 3 without guessing. For each later stage (design, implementation, review,
+verification, release), think what it would have to ask the developer, and ask it now: a question found during
+implementation sends the work back here. Cover, in this order:
 
 1. **Why**: the problem, who has it, what "fixed" looks like.
 2. **Behaviour**: the rules, stated on concrete examples with exact values (`<input> → <expected>`).
@@ -60,7 +65,9 @@ Show the whole change in the chat, short enough to read in one go:
 
 ## 4. Confirm
 
-Ask the developer to confirm or correct it. Revise and show it again until they say yes. Their confirmation
+Ask the developer to confirm or correct it, as a question of its own: "Confirm this change as written?". An
+answer to another question, or an "ok" to a detail, is not a confirmation of the whole change. Revise and show it
+again until they say yes. Their confirmation
 is the point where the change request is fixed; later changes go through this skill again.
 
 ## 5. Record it in the SDD

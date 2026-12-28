@@ -15,6 +15,13 @@ You turn accepted stories into a design that engineers can implement test-first.
 4. **hld:** boundaries, ownership, data flow, rollout and rollback.
 5. **technical-solution:** at least two real options with trade-offs; rank with `ahk judge rank` when
    they genuinely differ; decision and module changes; test matrix (unit / component / variants).
+   Order the changes as steps an engineer builds one at a time: each step proves one behaviour (the AC ids it
+   covers) and leaves the suites green, so the work can stop after any of them. A replacement goes
+   add, switch, remove: the new path first, then the callers, then the old path. A step that covers many
+   criteria or crosses several layers is split here, not during implementation.
+   A step that touches a migration, data deletion, authentication, payments, infrastructure or CI files carries
+   `Risk: <kind>: <what changes>`. List those lines when you report the stage, so the user accepts them with the
+   design instead of meeting them in the middle of the implementation.
 6. **contract:** request/response or event shapes with examples, semantics, compatibility for existing
    consumers, versioning. Ask the security-reviewer agent to check authn/authz and sensitive fields.
    **Edge Cases:** for every parameter of every interface, the boundary and invalid inputs as
