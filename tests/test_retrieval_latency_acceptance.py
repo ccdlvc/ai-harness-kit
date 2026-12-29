@@ -20,10 +20,12 @@ from aiharness.knowledge import search
 
 DOC = "# Refunds\n\nA carrier is refunded when a door fault prevents the drop.\n"
 QUERY = "carrier refunded door"
+AMPLE = 60   # seconds: a test that is not about time passes however slowly the machine starts a process
 
 
 class RagCase(TempRepoCase):
-    """A repository with one doc, `docs/a.md`, and the fake RAG installed; budget 2 s unless a test says."""
+    """A repository with one doc, `docs/a.md`, and the fake RAG installed. The budget is ample: a test
+    about a timeout sets a short one, after indexing when only its query is to be slow."""
 
     def setUp(self):
         super().setUp()
@@ -33,7 +35,7 @@ class RagCase(TempRepoCase):
             "PATH": f"{self.tmp / 'bin'}{os.pathsep}{os.environ['PATH']}", "FAKE_RAG_LOG": str(self.log)}))
         (self.home / "rag").mkdir(parents=True)
         (self.home / "rag" / ".installed").write_text("")
-        self.budget(2)
+        self.budget(AMPLE)
         self.write("docs/a.md", DOC)
 
     def budget(self, seconds, docs=None):
@@ -62,6 +64,7 @@ class RagCase(TempRepoCase):
 class BudgetTest(RagCase):
 
     def test_ac_1_a_slow_sync_gives_way_to_the_keyword_engine_in_time(self):  # AC-1
+        self.budget(2)
         with self.env(SYNC_SLEEP=30):
             hits, info, took = self.find()
         self.assertLess(took, 3)
@@ -78,6 +81,7 @@ class BudgetTest(RagCase):
         self.assertFalse(done.exists())
 
     def test_ac_12_a_sync_stopped_at_the_budget_is_shown_by_the_doctor(self):  # AC-12
+        self.budget(1)
         with self.env(SYNC_SLEEP=30):
             self.find()
         check = next(c for c in doctor.run(self.repo, offline=True)["checks"] if c["name"] == "knowledge index")
@@ -92,6 +96,8 @@ class BudgetTest(RagCase):
         self.assertTrue(hits)
 
     def test_ac_3_a_slow_query_gives_way_in_time(self):  # AC-3
+        self.find()                                            # indexed, so only the query can be stopped
+        self.budget(2)
         with self.env(QUERY_SLEEP=30):
             _, info, took = self.find()
         self.assertLess(took, 3)
@@ -129,26 +135,28 @@ class LockTest(RagCase):
         self.assertEqual(self.calls(), [])
 
     def test_ac_4_two_syncs_at_once_keep_both_records_and_index_waits(self):  # AC-4
-        self.budget(10, docs=["docs-a/", "docs-b/"])
+        self.budget(AMPLE, docs=["docs-a/", "docs-b/"])
         self.write("docs-a/a.md", DOC)
         self.write("docs-b/b.md", "# Sizes\n\nDoors come in three sizes.\n")
         started = self.tmp / "started"
-        ended = {}
+        searched, indexed, run = [], [], search._run
+        worker = threading.Thread(target=lambda: search._rag_cli(
+            QUERY, [self.repo / "docs-a"], 3, config.load(self.repo)))
 
-        def slow_search():
-            search._rag_cli(QUERY, [self.repo / "docs-a"], 3, config.load(self.repo))
-            ended["search"] = time.monotonic()
-        with self.env(SYNC_SLEEP=1.5, STARTED=started):
-            worker = threading.Thread(target=slow_search)
+        def spy(argv, timeout):
+            begun = time.monotonic()
+            try:
+                return run(argv, timeout)
+            finally:
+                (searched if threading.current_thread() is worker else indexed).append((begun, time.monotonic()))
+        with self.env(SYNC_SLEEP=1.5, STARTED=started), mock.patch.object(search, "_run", spy):
             worker.start()
-            for _ in range(200):
-                if started.exists():
-                    break
+            while not started.exists() and worker.is_alive():
                 time.sleep(0.02)
             search.index(self.repo, config.load(self.repo))
-            ended["index"] = time.monotonic()
             worker.join()
-        self.assertGreater(ended["index"], ended["search"])    # index waited for the lock
+        (_, sync_ended), _ = searched                          # the search's sync, then its query
+        self.assertGreater(min(begun for begun, _ in indexed), sync_ended)   # index waited for the lock
         state = search.index_state()
         for name in ("docs-a", "docs-b"):
             entry = state[str((self.repo / name).resolve())]
@@ -328,6 +336,7 @@ class ReviewSearchTest(RagCase):
         self.budget(1)
         with self.env(SYNC_SLEEP=30):
             self.find()
+            self.budget(AMPLE)                                 # the stopped sync is not retried: only a query runs
             hits, info, _ = self.find()
         self.assertEqual(info, {"engine": "rag", "fallback": None})
         self.assertTrue(hits)
@@ -345,9 +354,21 @@ class ReviewSearchTest(RagCase):
         previous = signal.signal(signal.SIGALRM, interrupt)
         self.addCleanup(signal.signal, signal.SIGALRM, previous)
         done, started = self.tmp / "done", self.tmp / "started"
+        cancelled = threading.Event()
+
+        def interrupt_the_sync():
+            while not started.exists() and not cancelled.wait(0.02):
+                pass
+            if not cancelled.wait(0.5):                        # by then the child of `npx` is there too
+                os.kill(os.getpid(), signal.SIGALRM)
+
+        def cancel():                                          # before the handler goes: SIGALRM would end the test run
+            cancelled.set()
+            worker.join()
         with self.env(SYNC_SLEEP=2.5, DONE=done, STARTED=started):
-            signal.setitimer(signal.ITIMER_REAL, 1)
-            self.addCleanup(signal.setitimer, signal.ITIMER_REAL, 0)
+            worker = threading.Thread(target=interrupt_the_sync)
+            worker.start()
+            self.addCleanup(cancel)
             with self.assertRaises(KeyboardInterrupt):
                 search.index(self.repo, config.load(self.repo))
             time.sleep(3)
