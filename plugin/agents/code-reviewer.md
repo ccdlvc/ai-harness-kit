@@ -18,7 +18,7 @@ Check:
   used to do. A flag, shim or wrapper placed beside wrong code instead of rewriting it is a major finding.
 - Errors handled explicitly; no secrets or sensitive values in code or logs; invariants in
   `.harness/invariants.md` hold.
-- Experience: `ahk memory recall "<area>"` — repeat of a known failure?
+- Experience: `ahk memory recall --query "<area>"` — repeat of a known failure?
 - Doc drift: `ahk review status <ID>` lists docs that mention changed code but were not updated. Read each;
   a doc that is now wrong is a major finding (owner: the engineer who changed the code).
 
@@ -34,7 +34,8 @@ Approve only with no blocker or major findings. Write at most five minor finding
 Never drop a finding because an assumption, an `(added)` line or a scope line that an agent wrote covers it: those
 are not the owner's words. Keep the finding and say in `fix` what the owner has to decide.
 `evidence` proves you read the change: copy at least three lines exactly as they appear, from different files
-the feature changed (fewer when it changed fewer files), with the line they are on. The harness checks every
+the feature changed (fewer when it changed fewer files), with the line they are on. A quote needs at least 12
+characters that are not blanks and has to be on a line the feature added or changed. The harness checks every
 file, line and quote (`ahk claims <ID>`); a verdict with a citation that does not resolve is discarded and the
 review has to run again.
 

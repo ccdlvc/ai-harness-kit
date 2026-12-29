@@ -8,6 +8,10 @@ Earlier history: `git log`.
 - A rendered stack reviewer (`python-reviewer`, `java-reviewer`, …) is told to write `evidence` in its verdict.
   Before, its approval was refused by `ahk record --stage review` ("the approval quotes 0 changed file(s)") and
   the review had to run again. Run `ahk render` to get the new text.
+- Every reviewer is told the two conditions the evidence check puts on a quote: at least 12 characters that are
+  not blanks, on a line the feature added or changed. Plugin 0.8.3.
+- The code reviewer and the knowledge harvest name the recall command the CLI accepts:
+  `ahk memory recall --query "<area>"`. Without `--query` it stopped with exit code 2.
 
 ## 0.8.2 — 2026-12-28
 
