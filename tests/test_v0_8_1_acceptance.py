@@ -345,10 +345,15 @@ class UnpinnedRulesTest(RagCase):
         self.assertEqual(self.find()[1], {"engine": "keyword", "fallback": "sync_busy"})
 
     def test_ac_8_sync_and_query_share_one_budget(self):  # AC-8
-        with self.env(SYNC_SLEEP=1.3, QUERY_SLEEP=30):
-            _, info, took = self.find()
-        self.assertEqual(info["fallback"], "query_timeout")
-        self.assertLess(took, 3)                               # 3.3 s with a budget of its own for the query
+        given, run = [], search._run
+
+        def spy(argv, timeout):
+            given.append(timeout)
+            return run(argv, timeout)
+        with self.env(SYNC_SLEEP=0.5), mock.patch.object(search, "_run", spy):
+            self.assertEqual(self.find()[1]["engine"], "rag")
+        for_sync, for_query = given
+        self.assertLessEqual(for_query, for_sync - 0.5)        # what the sync took is gone for the query
 
     def test_ac_8_a_query_that_cannot_start_is_an_error_not_a_timeout(self):  # AC-8
         self.find()                                            # indexed, so the next call is the query
