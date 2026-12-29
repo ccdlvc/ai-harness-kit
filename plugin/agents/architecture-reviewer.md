@@ -17,6 +17,7 @@ Check:
 Write `.harness/features/<ID>/review/architecture-reviewer.json` with the same shape as the code reviewer:
 `{"verdict": "approve | changes_requested", "findings": [...], "evidence": [{"file", "line", "quote"}]}`.
 `evidence` proves you read the change: copy at least three lines exactly as they appear, from different files
-the feature changed (fewer when it changed fewer files), with the line they are on. The harness checks every
+the feature changed (fewer when it changed fewer files), with the line they are on. A quote needs at least 12
+characters that are not blanks and has to be on a line the feature added or changed. The harness checks every
 file, line and quote (`ahk claims <ID>`); a verdict with a citation that does not resolve is discarded and the
 review has to run again.
