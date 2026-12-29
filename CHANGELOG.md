@@ -5,6 +5,10 @@ Earlier history: `git log`.
 
 ## Unreleased
 
+- A rendered stack reviewer (`python-reviewer`, `java-reviewer`, …) is told to write `evidence` in its verdict.
+  Before, its approval was refused by `ahk record --stage review` ("the approval quotes 0 changed file(s)") and
+  the review had to run again. Run `ahk render` to get the new text.
+
 ## 0.8.2 — 2026-12-28
 
 - `ahk monitor` counts, per tool, the calls, the failed calls and the time from a call to its result, and shows
