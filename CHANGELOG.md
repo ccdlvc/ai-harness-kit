@@ -12,6 +12,8 @@ Earlier history: `git log`.
   not blanks, on a line the feature added or changed. Plugin 0.8.3.
 - The code reviewer and the knowledge harvest name the recall command the CLI accepts:
   `ahk memory recall --query "<area>"`. Without `--query` it stopped with exit code 2.
+- `ahk tests prove` and `mutate` run several times in a row no longer run Python's bytecode of the version before. A
+  change of the same length could be refused ("the new tests pass without the change"), or a mutant survive wrongly.
 
 ## 0.8.2 — 2026-12-28
 
