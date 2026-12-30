@@ -54,6 +54,19 @@ class SwapStaleBytecodeAcceptance(test_proof_tests.TestsCase):
         self.assertEqual((self.repo / "calc.py").read_text(), BEFORE)
         self.assertEqual(self.date(), 1900000006)
 
+    def test_ac_1_an_old_file_is_dated_ahead_of_the_clock(self):  # AC-1
+        self.dated(1500000000)
+        with inplace.swapped(self.repo, {"calc.py": AFTER.encode()}):
+            self.assertEqual(self.date(), 1900000001)
+
+    def test_ac_1_a_file_only_the_swap_writes_is_newer_each_time(self):  # AC-1
+        dates = []
+        for text in (BEFORE, AFTER):                   # absent in between, so no version on disk says how new to be
+            with inplace.swapped(self.repo, {"extra.py": text.encode()}):
+                dates.append(int((self.repo / "extra.py").stat().st_mtime))
+            self.assertFalse((self.repo / "extra.py").exists())
+        self.assertEqual(dates, [1900000001, 1900000002])
+
 
 if __name__ == "__main__":
     unittest.main()
