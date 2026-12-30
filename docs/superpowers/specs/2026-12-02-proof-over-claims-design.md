@@ -81,6 +81,20 @@ environment, not the feature's code: the red run keeps them as they are now — 
 broke a pilot's test compilation, so its red said nothing about the code — mutation testing never mutates
 them, and a change to them alone is no "production code changed".
 
+A change without a source file (2026-12-30): an agent definition, a template or a document is swapped back and
+gets its red run like source code, as long as a test changed too. When that red fails, the change is proven;
+when it is blocked, it is not. When it passes, the gate still opens, because a line in a README needs no test,
+and the command says "accepted", not "proven", and names the files that no test specifies. Such a
+file is left out, with a note, when it cannot be put back in place (now a folder, a link, or below one). A deleted
+source file is not: left out, it would no longer count as code. The `no-tests` finding and mutation testing stay
+about source files.
+
+A link in place of a source file (2026-12-30), or one that leads or led to source files, changes what runs, and the
+red run cannot put the old code back. It counts as code; unless a red run failed, the proof is refused until a
+person accepts the audit's `linked-source` finding, which names the target. When a red run failed for other files,
+the proof says that it did not cover the link, and the finding stays open. Submodules are left out with a note and
+no finding: their code has its own repository.
+
 ### E4. Test integrity audit (`ahk tests audit [ID]`, check `tests_honest`)
 
 On the feature's diff (base → working tree, untracked included), language-aware patterns for Python,
@@ -97,6 +111,7 @@ JS/TS, Java/Kotlin, Go, Rust, PHP, Ruby, Swift and C#:
 | `test-detection` | production code that checks whether it runs under test |
 | `expected-changed` | an existing assertion's expected value edited |
 | `no-tests` | the feature changed production code and no test |
+| `linked-source` | a link in place of source files, or that leads or led to some |
 
 Each finding id is `rule@file#<hash of the line>` (stable when lines move). A person accepts one with
 `ahk tests audit <ID> --accept <id> --reason …` (recorded and signed, ledger decision). `tests_honest`

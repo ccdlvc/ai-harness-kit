@@ -5,6 +5,13 @@ Earlier history: `git log`.
 
 ## Unreleased
 
+- `ahk tests prove` runs the red for a change that holds no source file too (agent definitions, templates, documents)
+  when a test changed with it. Before, it said "nothing to turn red". Tests that pass without such a change are named
+  in the verdict and do not refuse it; a blocked red run does. A document that
+  cannot be put back in place (a link or file that became a folder, or the reverse) is left out with a note.
+- A link in place of a source file, or one that leads or led to source files, counts as a change to source files. Before,
+  `ahk tests prove` said "no production code changed" and a test that checks nothing let it through. Now it is refused
+  unless the red run failed, or a person accepts the new audit finding `linked-source`.
 - A rendered stack reviewer (`python-reviewer`, `java-reviewer`, …) is told to write `evidence` in its verdict.
   Before, its approval was refused by `ahk record --stage review` ("the approval quotes 0 changed file(s)") and
   the review had to run again. Run `ahk render` to get the new text.

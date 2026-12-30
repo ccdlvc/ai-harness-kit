@@ -302,7 +302,10 @@ scenarios next to the existing features (`@AC-1` / `@EDGE-1` tags, a `Then` step
 | Property | rules that must hold for every input | `properties_tested` |
 
 - **Red/green proof** (`ahk tests prove`): the suites pass with the change, and fail with the production
-  files swapped back to the base commit and the new tests kept. Build and dependency files (lockfiles,
+  files swapped back to the base commit and the new tests kept. Agent definitions, templates and documents are
+  swapped back too; when nothing else changed and the tests pass without them, the change is accepted and the files
+  no test specifies are named. A link in place of source files cannot be swapped: a person accepts it
+  (`linked-source` in the audit). Build and dependency files (lockfiles,
   manifests, build scripts: `[tests] build_globs`) stay as they are, so the red run fails for the missing
   code, not for a build the old lockfile cannot resolve; they are never mutated nor counted as production
   code. Swaps happen in place (dependencies and build caches keep working), journaled and undone even after

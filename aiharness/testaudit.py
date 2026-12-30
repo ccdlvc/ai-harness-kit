@@ -7,6 +7,7 @@ id with a reason; the acceptance is signed and recorded as a decision.
 """
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
@@ -89,6 +90,7 @@ WHY = {
     "expected-changed": "an existing assertion's expected value was edited",
     "test-detection": "production code that checks whether it runs under test",
     "no-tests": "production code changed and no test did",
+    "linked-source": "a link in place of source files, or that leads or led to some: the red run cannot put the old code back",
     "skeleton": "a generated test skeleton that is not written yet",
 }
 
@@ -249,7 +251,11 @@ def audit(repo: Path, fid: str) -> list[dict]:
             text = lines[number - 1] if number <= len(lines) else ""
             if DETECTION.search(text):
                 found.append(_finding("test-detection", path, text, number, text))
-    if code and not any(s != "D" for s, _ in tests):
+    linked = [p for s, p in diff if s != "D" and changes.linked_source(repo, cfg, since, p)]
+    for path in linked:
+        target = os.readlink(repo / path)
+        found.append(_finding("linked-source", path, target, None, f"→ {target}"))  # another target, another finding
+    if (code or linked) and not any(s != "D" for s, _ in tests):
         found.append(_finding("no-tests", "-", "feature"))
     return list({f["id"]: f for f in found}.values())
 
