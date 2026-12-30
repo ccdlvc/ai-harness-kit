@@ -52,12 +52,20 @@ def _current(path: Path) -> str | None:
     return _sha(path.read_bytes()) if path.is_file() and not path.is_symlink() else None
 
 
-def _touch(path: Path) -> None:
-    """A fresh modification time, newer than the clock and than the last one this file got: bytecode caches
+def _date(path: Path) -> float:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0  # no file, no version to be newer than
+
+
+def _touch(path: Path, before: float) -> None:
+    """A fresh modification time, in full seconds newer than the clock, than the version it replaces (`before`,
+    which another process may have dated ahead of the clock) and than the last one this file got: bytecode caches
     and mtime-based builds (Python .pyc, make, Maven, cargo) must see each swapped and each restored version
     as new, or a same-size mutant runs stale code, or a restored original keeps the mutant's build output."""
     key = str(path)
-    tick = max(float(int(time.time())) + 1, _TICKS.get(key, 0.0) + 1)
+    tick = max(float(int(time.time())) + 1, float(int(before)) + 1, _TICKS.get(key, 0.0) + 1)
     _TICKS[key] = tick
     try:
         os.utime(path, (tick, tick))
@@ -172,8 +180,9 @@ def _restore(repo: Path, entries: list[dict]) -> list[str]:
                     notes.append(f"{rel}: its backup is missing; left as is — check it against git")
                     continue
                 path.parent.mkdir(parents=True, exist_ok=True)
+                before = max(_date(path), _date(backup))  # a deleted file: later than its original
                 _replace_with(path, backup)
-                _touch(path)
+                _touch(path, before)
             else:
                 path.unlink(missing_ok=True)
                 for folder in entry.get("made_dirs") or []:
@@ -312,10 +321,11 @@ def swapped(repo: Path, changes: dict[str, bytes | None], modes: dict[str, int] 
                     path.unlink(missing_ok=True)
                 else:
                     path.parent.mkdir(parents=True, exist_ok=True)
+                    before = _date(path)
                     path.write_bytes(data)
                     if (modes or {}).get(rel):
                         os.chmod(path, modes[rel])
-                    _touch(path)
+                    _touch(path, before)
             yield notes
         finally:
             with _signals_blocked(main):
