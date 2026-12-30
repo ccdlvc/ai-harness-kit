@@ -6,6 +6,7 @@ import os
 import shutil
 import sys
 import unittest
+from unittest import mock
 
 import test_proof_tests
 from aiharness import changes, checks, cli, evidence, feature, testaudit
@@ -31,6 +32,8 @@ class ProveRedWithoutCodeAcceptance(test_proof_tests.TestsCase):
         self.fdir = feature.feature_dir(self.repo, "F2")
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(self.repo)
+        # a test file rewritten within the same second, with the same length, would run from its old bytecode
+        self.enterContext(mock.patch.dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
 
     def prove(self):
         """The CLI's exit code and output, and the signed record it wrote."""
