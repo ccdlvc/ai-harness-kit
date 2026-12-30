@@ -500,8 +500,10 @@ def cmd_tests(a, repo) -> int:
     if a.action == "prove":
         result = redgreen.prove(repo, fid)
         ok, why = redgreen.verdict(repo, fid)
+        label = "not proven" if not ok else "proven" if result["red"] == "fail" or not (result["red"] or result["linked"]) \
+            else "accepted"
         print(f"green: {result['green']} · red without the change: {result['red'] or 'not run'} · "
-              f"evidence: {result['evidence']}\n{'proven' if ok else 'not proven'}: {why}")
+              f"evidence: {result['evidence']}\n{label}: {why}")
         for note in result.get("notes") or []:
             print(f"warning: {note}")
         return 0 if ok else 1

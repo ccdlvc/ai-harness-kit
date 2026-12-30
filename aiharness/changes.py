@@ -5,6 +5,7 @@ leaves out the harness's own files and what `ahk render` generates.
 """
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import time
@@ -114,7 +115,6 @@ def run_suites(repo: Path, cfg: dict, chosen: list[dict], logdir: Path,
                timeout: float | None = None) -> tuple[str, float, str]:
     """Run the suites in the working tree: ("pass" | "fail" | "blocked", seconds, the deciding output's tail).
     The first failure decides."""
-    import os
     from .verify import _classify, _execute, log_path
     vcfg = cfg.get("verify", {})
     logdir.mkdir(parents=True, exist_ok=True)
@@ -134,6 +134,32 @@ def regular(repo: Path, path: str) -> bool:
     """A plain file of the working tree: not a symlink, not a submodule or other folder."""
     target = repo / path
     return target.is_file() and not target.is_symlink()
+
+
+def swappable(repo: Path, path: str) -> bool:
+    """`path` can be put back to its base content in place: a plain file or nothing is there now, and no folder above
+    it is a symlink (the swap would write through it) or has become a file."""
+    target = repo / path
+    folders = [repo / p for p in Path(path).parents if p != Path(".")]
+    if any(f.is_symlink() or (f.exists() and not f.is_dir()) for f in folders):
+        return False
+    return not target.is_symlink() and (target.is_file() or not target.exists())
+
+
+def _holds_source(target: str) -> bool:
+    return is_code(target) or any(is_code(p.name) for p in Path(target).rglob("*"))
+
+
+def linked_source(repo: Path, cfg: dict, since: str, path: str) -> bool:
+    """`path` is now a link (dangling or not) in place of a source file, or one that leads or led to source: a file or
+    a folder that holds some. It changes what runs, and the old code cannot be put back in its place."""
+    link = repo / path
+    if not link.is_symlink() or is_test(cfg, path) or is_build(cfg, path):
+        return False
+    if is_code(path) or _holds_source(os.path.realpath(link)):
+        return True
+    was_link = (git(repo, "ls-tree", since, "--", path) or "").startswith("120000")
+    return was_link and _holds_source(os.path.realpath(link.parent / os.fsdecode(at(repo, since, path) or b"")))
 
 
 def mode_at(repo: Path, rev: str, path: str) -> int | None:
