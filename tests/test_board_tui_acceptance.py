@@ -12,6 +12,7 @@ from unittest import mock
 
 from helpers import TempRepoCase
 from aiharness import cli, events, feature, hooks, review
+from aiharness.tui import views
 
 
 def state(fid: str, stage: str, recorded: tuple = (), questions: tuple = (), title: str = "A feature") -> str:
@@ -58,11 +59,6 @@ class BoardTuiAcceptance(unittest.TestCase):
         # example: `ahk board` with stdin closed → the text `needs a terminal` and exit code 2
         raise NotImplementedError("AC-1 is not written yet")
 
-    def test_ac_2_called_with_the_width_80(self):  # AC-2
-        # AC-2: called with the width 80, each of the seven view functions (`overview`, `needs`, `detail`, `features`, `evidence`, `projects`, `help_lines`) returns at least one line, no line longer than 80 characters and no line that contains the character ESC, also when a feature title holds an escape sequence and a path is 160 characters long; `too_small(60, 20)` returns exactly `["ahk board needs 80x24, this terminal is 60x20"]` and `too_small(80, 24)` returns `None`. (R2)
-        # example: the title `Refuse <ESC>[31mempty<ESC>[0m note<BEL>` → drawn as `Refuse empty note`
-        raise NotImplementedError("AC-2 is not written yet")
-
     def test_ac_3_the_waiting_list_holds_stage(self):  # AC-3
         # AC-3: the waiting list holds a stage that is current, not recorded and has a `confirmation_needed` event, with the key `c`; an escalated review with the keys `a` and `r`; an open question for the user that is no escalation, with its `ahk question resolve` command and no key; a feature at the stage `release`, with `ahk record <id> --stage release` and no key. (R3)
         # example: a feature at `review` with the open question `[review:code-reviewer] …` of the owner `user` → one item of the kind `review` with the keys `ar`
@@ -87,6 +83,57 @@ class BoardTuiAcceptance(unittest.TestCase):
         # AC-7: started in a pseudo-terminal of 100 columns and 30 rows, `ahk board` writes the word `overview` to it within 20 seconds, and exits with code 0 within 20 seconds after the byte `q` is written to it. (R1, R2)
         # example: `q` in the pseudo-terminal → exit code 0
         raise NotImplementedError("AC-7 is not written yet")
+
+
+SNAP = {"name": "shop", "error": None,
+        "features": [{"id": "f1", "title": "Export notes", "stage": "review", "done": 2, "total": 5},
+                     {"id": "f2", "title": "Refuse \x1b[31mempty\x1b[0m note\x07", "stage": "story", "done": 0, "total": 5},
+                     {"id": "bad", "title": None, "stage": None, "done": 0, "total": 0, "error": "unreadable state.json"}],
+        "events": {"feature_done": 6, "review_changes_requested": 8, "verify_failed": 2, "verify_blocked": 1,
+                   "gate_ask": 34}}
+ITEM = {"kind": "review", "feature": "f1", "stage": "review", "role": "code-reviewer", "keys": "ar",
+        "since": "2026-12-29T10:00:00+00:00", "text": "[review:code-reviewer] 3 rounds without approval",
+        "command": 'ahk review decide f1 code-reviewer accept|rework --reason "<why>"', "detail": ["finding one"]}
+
+
+class Views(unittest.TestCase):
+
+    def test_ac_2_control_codes_are_removed(self):  # AC-2
+        self.assertEqual(views.clean("Refuse \x1b[31mempty\x1b[0m note\x07\r\n"), "Refuse empty note")
+
+    def test_ac_2_no_line_is_wider_than_the_terminal(self):  # AC-2
+        now = "2026-12-31T10:00:00+00:00"
+        screens = [views.overview(SNAP, [ITEM], 80), views.needs([ITEM], 0, now, 80),
+                   views.detail(ITEM, 0, 80, 20), views.features(SNAP["features"], 0, 80),
+                   views.evidence("f1", [("RED → GREEN", True, "proved"), ("mutation", False, "x" * 200)], 80),
+                   views.projects(["/a/shop", "/a/" + "long" * 40], 0, 80), views.help_lines(80)]
+        for lines in screens:
+            self.assertTrue(lines)
+            self.assertLessEqual(max(len(line) for line in lines), 80)
+            self.assertNotIn("\x1b", "".join(lines))
+
+    def test_ac_2_the_overview_counts_and_points_at_what_waits(self):  # AC-2
+        text = "\n".join(views.overview(SNAP, [ITEM], 80))
+        for part in ("shop", "Features done      6", "Reviews sent back  8", "Verify failed      2",
+                     "Verify blocked     1", "Gates that asked   34", "1 waits for you: press n"):
+            self.assertIn(part, text)
+
+    def test_ac_2_what_needs_you_says_how_long_and_which_keys(self):  # AC-2
+        line = views.needs([ITEM], 0, "2026-12-31T10:00:00+00:00", 80)[2]
+        self.assertTrue(line.startswith("> f1"))
+        self.assertIn("2 d", line)
+        self.assertIn("[a r]", line)
+        self.assertEqual(views.needs([], 0, "2026-12-31T10:00:00+00:00", 80)[2], "  Nothing waits for you.")
+
+    def test_ac_2_features_stand_under_their_stage(self):  # AC-2
+        lines = views.features(SNAP["features"], 1, 80)
+        self.assertIn("review", lines[2])
+        self.assertTrue(any(line.startswith("> f2") and "Refuse empty note" in line for line in lines))
+        self.assertTrue(any("bad" in line and "unreadable state.json" in line for line in lines))
+
+    def test_ac_2_a_small_terminal_says_so(self):  # AC-2
+        self.assertEqual(views.too_small(60, 20), ["ahk board needs 80x24, this terminal is 60x20"])
+        self.assertIsNone(views.too_small(80, 24))
 
 
 if __name__ == "__main__":
