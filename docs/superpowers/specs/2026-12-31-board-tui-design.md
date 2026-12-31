@@ -120,7 +120,12 @@ every other line is cut to the width of the terminal.
 - Reading the data fails: the last data stays, with one line above the keys of every page that says what
   failed; `a reason is required` and `cancelled` stand there first. An unreadable `state.json`
   is one line with its error, as on the monitor page.
-- A decision fails: its error is shown, nothing is retried.
+- A decision fails: its error is shown, nothing is retried. The line says what is on disk after the fault:
+  `not done: <fault>` when nothing was written; `recorded <stage>, but then: <fault>` when the stage was saved
+  before the fault (the events of `feature.record` come after the save); `<choice> recorded for <role> of
+  <id>, but then: <fault>` when the escalation question was closed (only the round's bookkeeping was left);
+  `<choice> may have been recorded for <role> of <id>, but then: <fault>` with `check: ahk review status <id>`
+  when the verdict or the ledger was written and the question is still open.
 - The terminal is resized: the next refresh draws for the new size.
 
 ## Tests

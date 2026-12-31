@@ -560,6 +560,72 @@ class Decisions(BoardCase):
         with mock.patch.object(feature, "record", side_effect=feature.FeatureError("the judge is away")):
             self.assertEqual(loop._decide(self.repo, self.repo, ("decide", CONFIRM, "c", "")), "not done: the judge is away")
 
+    def test_ac_4_a_fault_after_the_stage_was_saved_says_recorded(self):  # AC-4
+        call = ("decide", CONFIRM, "c", "")
+
+        def saves_then_fails(repo, fid, stage, confirm=False):  # as feature.record: the state, then the event
+            self.feature(fid, "implementation", recorded=(stage,))
+            raise OSError("events.jsonl: disk full")
+
+        self.feature("f1", "story")
+        with mock.patch.object(feature, "record", side_effect=saves_then_fails):
+            self.assertEqual(loop._decide(self.repo, self.repo, call), "recorded story, but then: events.jsonl: disk full")
+        self.feature("f1", "story")
+        with mock.patch.object(feature, "record", side_effect=OSError("state.json: disk full")):  # before the save
+            self.assertEqual(loop._decide(self.repo, self.repo, call), "not done: state.json: disk full")
+        self.feature("f1", "implementation", recorded=("story",))  # recorded before the key, not by it
+        with mock.patch.object(feature, "record", side_effect=feature.FeatureError("cannot record story")):
+            self.assertEqual(loop._decide(self.repo, self.repo, call), "not done: cannot record story")
+
+    def escalated(self) -> None:
+        self.write(".harness/harness.toml", "")
+        self.feature("f1", "review", recorded=("story", "implementation"), questions=(ESCALATED,))
+        self.write(".harness/features/f1/review/code-reviewer.json", json.dumps({"verdict": "changes_requested"}))
+
+    def on_disk(self) -> tuple[str, list[str], int]:
+        """What `review.decide` writes: the verdict, the open questions, the lines of the ledger."""
+        verdict = json.loads((self.repo / ".harness/features/f1/review/code-reviewer.json").read_text())["verdict"]
+        waits = [q["id"] for q in feature.load(self.repo, "f1")["questions"] if q["status"] == "open"]
+        ledger = self.repo / ".harness" / "ledger.jsonl"
+        return verdict, waits, len(ledger.read_text().splitlines()) if ledger.exists() else 0
+
+    def test_ac_4_a_fault_after_the_review_was_decided_says_recorded(self):  # AC-4
+        for key, choice, verdict in (("a", "accept", "approve"), ("r", "rework", "changes_requested")):
+            self.escalated()
+            before = self.on_disk()[2]
+            with mock.patch.object(review, "sync", side_effect=OSError("git is gone")):  # the last thing it does
+                said = loop._decide(self.repo, self.repo, ("decide", REVIEW, key, "why"))
+            self.assertEqual(said, f"{choice} recorded for code-reviewer of f1, but then: git is gone")
+            self.assertEqual(self.on_disk(), (verdict, [], before + 1))
+
+    def test_ac_4_a_fault_in_the_middle_of_a_review_decision_says_to_check(self):  # AC-4
+        check = "may have been recorded for code-reviewer of f1, but then: disk full\ncheck: ahk review status f1"
+        for key, choice, verdict in (("a", "accept", "approve"), ("r", "rework", "changes_requested")):
+            self.escalated()
+            before = self.on_disk()[2]
+            with mock.patch.object(feature, "resolve", side_effect=OSError("disk full")):  # verdict and ledger are written
+                said = loop._decide(self.repo, self.repo, ("decide", REVIEW, key, "why"))
+            self.assertEqual(said, f"{choice} {check}")
+            self.assertEqual(self.on_disk(), (verdict, ["Q1"], before + 1))
+        self.escalated()
+        with mock.patch.object(review.ledger, "record", side_effect=OSError("disk full")):  # the verdict is written
+            said = loop._decide(self.repo, self.repo, ("decide", REVIEW, "a", "why"))
+        self.assertEqual((said, self.on_disk()[:2]), (f"accept {check}", ("approve", ["Q1"])))
+
+    def test_ac_4_a_review_decision_that_wrote_nothing_says_not_done(self):  # AC-4
+        self.escalated()
+        before = self.on_disk()
+        with mock.patch.object(review.ledger, "record", side_effect=OSError("disk full")):  # rework writes it first
+            said = loop._decide(self.repo, self.repo, ("decide", REVIEW, "r", "why"))
+        self.assertEqual((said, self.on_disk()), ("not done: disk full", before))
+        self.write(".harness/features/f1/review/code-reviewer.json", json.dumps({"verdict": "blocked"}))
+        said = loop._decide(self.repo, self.repo, ("decide", REVIEW, "r", "why"))
+        self.assertEqual(said, "not done: nothing to send back: code-reviewer says 'blocked'")
+        self.assertEqual(loop._decide(self.repo, self.repo, ("decide", REVIEW, "a", "why")),
+                         "not done: nothing to send back: code-reviewer says 'blocked'")
+        (self.repo / ".harness/features/f1/review/code-reviewer.json").unlink()
+        self.assertTrue(loop._decide(self.repo, self.repo, ("decide", REVIEW, "a", "why")).startswith("not done: no verdict"))
+
     def test_ac_4_accept_wants_the_feature_id_the_others_a_y(self):  # AC-4
         self.assertEqual(actions.confirm_word(REVIEW, "a"), "f1")
         self.assertEqual(actions.confirm_word(REVIEW, "r"), "y")
