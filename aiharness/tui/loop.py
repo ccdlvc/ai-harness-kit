@@ -148,6 +148,17 @@ def _read(repo: Path, home: Path, snap: dict, items: list[dict]) -> tuple[dict, 
         return {**snap, "error": f"could not read {repo.name}: {exc}"}, items
 
 
+def _decide(repo: Path, home: Path, call: tuple) -> str:
+    """One decision, on the item that was opened, in the repository the screen was opened in and nowhere else:
+    another project is shown without keys (`_read`), and a decision that came from there anyway is refused."""
+    if repo != home:
+        return f"not done: a decision is made in {home.name}, the screen shows {repo.name}"
+    try:
+        return actions.decide(home, call[1], call[2], call[3])
+    except Exception as exc:  # the function's own words, on the screen: the person decides what next
+        return f"not done: {exc}"
+
+
 def _draw(screen: Any, curses: Any, lines: list[str]) -> None:
     height, _ = screen.getmaxyx()
     screen.erase()
@@ -191,14 +202,11 @@ def _run(screen: Any, curses: Any, home: Path) -> int:
             return 0
         if call[0] == "feature":
             proof = actions.evidence(repo, call[1])
-        elif call[0] == "project":
+        elif call[0] == "project":  # nothing of the project that was shown stays, not its data either
             repo, state, proof, read_at = Path(paths[call[1]]), START, [], 0.0
-        elif call[0] == "decide":  # always in the repository the screen was opened in, on the item that was opened
-            try:
-                said = actions.decide(home, call[1], call[2], call[3])
-            except Exception as exc:  # the function's own words, on the screen: the person decides what next
-                said = f"not done: {exc}"
-            state, read_at = {**state, "message": said}, 0.0
+            snap, items = {**EMPTY, "name": repo.name}, []
+        elif call[0] == "decide":
+            state, read_at = {**state, "message": _decide(repo, home, call)}, 0.0
 
 
 def main(repo: Path) -> int:

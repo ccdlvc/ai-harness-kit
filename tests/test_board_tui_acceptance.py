@@ -288,6 +288,24 @@ class Malformed(BoardCase):
         self.assertIn(f"! could not read {self.repo.name}: invalid feature id",
                       "\n".join(loop.render(loop.START, again[0], again[1], [], [], self.NOW, 80, 24)))
 
+    def test_ac_5_the_loop_reads_another_project_without_keys(self):  # AC-5
+        self.feature("f1", "review", questions=(ESCALATED,))
+        home = self.tmp / "home-repo"
+        self.assertEqual([i["keys"] for i in loop._read(self.repo, home, loop.EMPTY, [])[1]], [""])
+        self.assertEqual([i["keys"] for i in loop._read(self.repo, self.repo, loop.EMPTY, [])[1]], ["ar"])
+
+    def test_ac_5_the_loop_decides_only_where_the_screen_was_opened(self):  # AC-5
+        call = ("decide", REVIEW, "r", "fix it")
+        with mock.patch.object(actions, "decide", return_value="rework recorded") as decide:
+            self.assertEqual(loop._decide(self.repo, self.repo, call), "rework recorded")
+            decide.assert_called_once_with(self.repo, REVIEW, "r", "fix it")
+            decide.reset_mock()
+            said = loop._decide(self.tmp / "other", self.repo, call)
+            decide.assert_not_called()
+        self.assertEqual(said, f"not done: a decision is made in {self.repo.name}, the screen shows other")
+        with mock.patch.object(actions, "decide", side_effect=feature.FeatureError("nothing to decide")):
+            self.assertEqual(loop._decide(self.repo, self.repo, call), "not done: nothing to decide")
+
     def test_ac_2_a_page_that_cannot_be_drawn_says_so_and_keeps_the_keys(self):  # AC-2
         broken = {"name": "shop", "error": None}  # no features, no events
         for screen in "hf":
