@@ -127,10 +127,13 @@ def confirm_word(item: dict, key: str) -> str:
 
 
 def decide(repo: Path, item: dict, key: str, reason: str) -> str:
-    """One decision of the person, through the function the CLI calls. Returns the line to show."""
+    """One decision of the person, through the function the CLI calls. Returns the line to show. A feature
+    another command is writing is not decided: the screen does not wait for it."""
     if key not in item["keys"]:
         raise ValueError(f"{item['kind']} of {item['feature']} offers no {key!r}")
     fid = item["feature"]
+    if feature.busy(repo, fid):
+        return f"{fid} is being written by another command: nothing was decided. Press the key again in a moment."
     if key == "c":
         feature.record(repo, fid, item["stage"], confirm=True)  # asks the judge again: its doubts may be others now
         checks = feature.confirmed_checks(repo, fid, item["stage"])

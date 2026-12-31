@@ -89,6 +89,24 @@ def locked(repo: Path, fid: str):
             fcntl.flock(handle, fcntl.LOCK_UN)
 
 
+def busy(repo: Path, fid: str) -> bool:
+    """Whether another process or thread holds the feature's lock right now. Asked without waiting, and true
+    only for this moment: a writer may take the lock right after. False where `locked` does not serialize (no
+    fcntl, no feature directory, a mount without lock support) and when this thread itself holds the lock."""
+    path = feature_dir(repo, fid) / "state.lock"
+    if fcntl is None or str(path) in _HELD.__dict__.get("paths", ()) or not path.parent.is_dir():
+        return False
+    try:
+        with path.open("a") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(handle, fcntl.LOCK_UN)
+    except BlockingIOError:
+        return True
+    except OSError:  # the lock file cannot be opened, or the mount has no locks: `locked` goes on there too
+        return False
+    return False
+
+
 def update(repo: Path, fid: str, change):
     """Apply `change(state)` to the state as it is now, under the feature's lock, and save it. Every writer
     goes through here (or holds `locked` itself), so two of them never overwrite each other."""

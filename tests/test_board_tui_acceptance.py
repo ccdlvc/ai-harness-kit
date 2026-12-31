@@ -15,6 +15,7 @@ import struct
 import subprocess
 import sys
 import termios
+import threading
 import time
 import unittest
 from contextlib import redirect_stdout
@@ -374,6 +375,46 @@ class Decisions(BoardCase):
                     actions.decide(self.repo, item, key, "why")
         decide.assert_not_called()
         record.assert_not_called()
+
+    def held(self, fid: str) -> subprocess.Popen:
+        """Another process that holds the feature's lock until it is killed."""
+        lock = self.repo / ".harness" / "features" / fid / "state.lock"
+        code = ("import fcntl, sys, time; h = open(sys.argv[1], 'a'); fcntl.flock(h, fcntl.LOCK_EX); "
+                "print('held', flush=True); time.sleep(60)")
+        holder = subprocess.Popen([sys.executable, "-c", code, str(lock)], stdout=subprocess.PIPE, text=True)
+        self.addCleanup(holder.wait)
+        self.addCleanup(holder.kill)
+        self.assertEqual(holder.stdout.readline(), "held\n")
+        self.addCleanup(holder.stdout.close)
+        return holder
+
+    def test_ac_4_a_feature_another_command_writes_is_not_decided(self):  # AC-4
+        self.feature("f1", "review", questions=(ESCALATED,))
+        self.assertFalse(feature.busy(self.repo, "f1"))
+        self.assertFalse(feature.busy(self.repo, "no-such-feature"))
+        with feature.locked(self.repo, "f1"):
+            self.assertFalse(feature.busy(self.repo, "f1"))  # this thread holds it: it may write
+            other = []
+            thread = threading.Thread(target=lambda: other.append(feature.busy(self.repo, "f1")))
+            thread.start()
+            thread.join()
+            self.assertEqual(other, [True])  # another thread of the same process
+        holder = self.held("f1")
+        self.assertTrue(feature.busy(self.repo, "f1"))
+        refused = "f1 is being written by another command: nothing was decided. Press the key again in a moment."
+        with mock.patch.object(review, "decide") as decide, mock.patch.object(feature, "record") as record:
+            started = time.monotonic()
+            said = [actions.decide(self.repo, item, key, "why") for item, key in ((REVIEW, "a"), (REVIEW, "r"), (CONFIRM, "c"))]
+            self.assertLess(time.monotonic() - started, 1)
+            self.assertEqual(said, [refused] * 3)
+            decide.assert_not_called()
+            record.assert_not_called()
+            self.assertEqual(loop._decide(self.repo, self.repo, ("decide", REVIEW, "r", "why")), refused)
+            holder.kill()
+            holder.wait()
+            self.assertFalse(feature.busy(self.repo, "f1"))
+            self.assertEqual(actions.decide(self.repo, REVIEW, "r", "why"), "rework recorded for code-reviewer of f1")
+            decide.assert_called_once_with(self.repo, "f1", "code-reviewer", "rework", "why")
 
     def test_ac_4_accept_wants_the_feature_id_the_others_a_y(self):  # AC-4
         self.assertEqual(actions.confirm_word(REVIEW, "a"), "f1")

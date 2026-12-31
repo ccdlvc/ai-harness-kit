@@ -49,7 +49,7 @@ and has such an event. A new event type changes no stored data that exists.
 |---|---|
 | `h` | Overview: features done, reviews sent back, verify failed and blocked, gates that asked, over 7 days; how many items wait |
 | `n` | What needs you: one line per waiting decision, with how long it has waited |
-| `f` | Features by stage, one column per stage; `Enter` opens a feature |
+| `f` | Features by stage: the features are listed under a heading per stage; `Enter` opens a feature |
 | `e` | Evidence of the open feature: RED, GREEN, review, verify, mutation, and acceptance criteria without a test |
 | `p` | Pick another project the kit knows (`projects.known()`), for looking only |
 | `?` | Every key |
@@ -73,8 +73,8 @@ command and have no key.
 
 One decision goes like this:
 
-1. `Enter` on a line shows what is being decided: the story's acceptance criteria, or the reviewer's open
-   findings. It scrolls.
+1. `Enter` on a line shows what is being decided: the names of the checks the judge did not approve for the
+   stage, or the reviewer's open findings. It scrolls.
 2. The action key. Accept and rework ask for a reason, which may not be empty.
 3. A confirmation screen repeats the feature, the role, the choice and the reason. Confirm and rework go on
    with `y` and `Enter`. Accept overrides a reviewer, so it goes on only when the feature's id is typed in full,
@@ -82,7 +82,9 @@ One decision goes like this:
 4. The result, or the error of the called function word for word, stays on the screen until a key is pressed.
 
 The calls are the ones the CLI makes, so signatures, the ledger and the feature lock behave the same. A
-feature whose lock is held reports that and runs nothing.
+feature whose lock is held reports that and runs nothing. The look at the lock and the decision are two steps
+(`feature.busy`, then the call), so another writer can still take the lock in between, and the decision then
+waits for it as the CLI does: a lock is held for one read, modify and write.
 
 ## Keeping decisions a person's
 
@@ -96,7 +98,8 @@ there today, so the screen makes nothing worse.
 ## Safe drawing
 
 Every string that comes from a repository (feature ids, findings, reasons, project names) has terminal
-control codes removed before it is drawn, and is cut to the width of the terminal.
+control codes removed before it is drawn. A long finding is wrapped on the page of one item, which scrolls;
+every other line is cut to the width of the terminal.
 
 ## Errors
 
