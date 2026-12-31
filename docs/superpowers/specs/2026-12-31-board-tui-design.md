@@ -1,0 +1,129 @@
+# `ahk board`: the harness in one terminal screen
+
+Date: 2026-12-31. Status: design, awaiting approval.
+
+## Why
+
+`ahk monitor` shows numbers in a browser, and everything else is one command at a time. Someone who manages
+the work wants to see from above how a project is doing, what is stuck and what waits for them, and to answer
+it there. The idea comes from OpenFactory's terminal screen; the kit takes the screen, not the runner.
+
+## Scope
+
+One feature, `board`: the screens, the decisions, and the guard that keeps decisions a person's.
+
+Not in it: who is doing what right now (reads running transcripts, a later feature), tokens and goals (the
+`ahk monitor` page has them), recording the release stage, chat, accounts, starting agents, mouse, themes.
+
+## Command
+
+`ahk board` opens the screen for the repository of the working directory. macOS and Linux, `curses` from the
+standard library: no new dependency.
+
+It needs a real terminal on both stdin and stdout. Without one it prints why and which `ahk` commands do the
+same, and exits with code 2. There is no flag that turns this off.
+
+## Structure
+
+New package `aiharness/tui/`:
+
+| File | Holds | Depends on |
+|---|---|---|
+| `views.py` | One pure function per screen: data in, list of lines out, for a given width and height | nothing but the data |
+| `actions.py` | What the screens show, read from feature state and events; what waits for the person; and each decision as a call into existing code | `feature`, `review`, `events` |
+| `loop.py` | A pure step function (state and key in, state and call out) and the `curses` loop around it | `views`, `actions` |
+
+Data is read from this repository's `state.json` files and `events.jsonl`, every 5 seconds. Not from
+`monitor.summary()`: that scans the transcripts of every project, which is too slow for a screen that refreshes.
+
+### A refused confirmation leaves a trace
+
+Today a stage the judge does not approve only prints and exits: nothing on disk says that it waits. So
+`feature.record` emits the event `confirmation_needed` (feature, stage, the checks) before it raises
+`NeedsConfirmation`. A stage waits for confirmation while it is the feature's current stage, is not recorded,
+and has such an event. A new event type changes no stored data that exists.
+
+## Screens
+
+| Key | Screen |
+|---|---|
+| `h` | Overview: features done, reviews sent back, verify failed and blocked, gates that asked, over 7 days; how many items wait |
+| `n` | What needs you: one line per waiting decision, with how long it has waited |
+| `f` | Features by stage, one column per stage; `Enter` opens a feature |
+| `e` | Evidence of the open feature: RED, GREEN, review, verify, mutation, and acceptance criteria without a test |
+| `p` | Pick another project the kit knows (`projects.known()`), for looking only |
+| `?` | Every key |
+| `q` | Leave |
+
+A terminal smaller than 80 by 24 shows one line that says so instead of a broken layout.
+
+## Decisions
+
+Only on the `n` screen, and only for the repository `ahk board` was opened in. A project picked with `p` is
+read-only: its waiting items show the `ahk` command to run there.
+
+| Waiting item | Key | Calls |
+|---|---|---|
+| A story the judge did not approve | `c` | `feature.record(repo, fid, "story", confirm=True)` |
+| A review that was escalated | `a` | `review.decide(repo, fid, role, "accept", reason)` |
+| A review that was escalated | `r` | `review.decide(repo, fid, role, "rework", reason)` |
+
+A release that waits, and an open question for the user that is no escalation, are listed with their `ahk`
+command and have no key.
+
+One decision goes like this:
+
+1. `Enter` on a line shows what is being decided: the story's acceptance criteria, or the reviewer's open
+   findings. It scrolls.
+2. The action key. Accept and rework ask for a reason, which may not be empty.
+3. A confirmation screen repeats the feature, the role, the choice and the reason. Confirm and rework go on
+   with `y` and `Enter`. Accept overrides a reviewer, so it goes on only when the feature's id is typed in full,
+   then `Enter`. Anything else cancels.
+4. The result, or the error of the called function word for word, stays on the screen until a key is pressed.
+
+The calls are the ones the CLI makes, so signatures, the ledger and the feature lock behave the same. A
+feature whose lock is held reports that and runs nothing.
+
+## Keeping decisions a person's
+
+- No terminal, no screen (see Command).
+- The hook treats `ahk board` as `human-decision`, which always asks, when an agent runs it through its shell.
+- No flag skips the confirmation.
+
+Known limit: an agent that drives a real terminal can press keys. The same holds for typing the CLI commands
+there today, so the screen makes nothing worse.
+
+## Safe drawing
+
+Every string that comes from a repository (feature ids, findings, reasons, project names) has terminal
+control codes removed before it is drawn, and is cut to the width of the terminal.
+
+## Errors
+
+- Reading the data fails: the last data stays, with one line that says what failed. An unreadable `state.json`
+  is one line with its error, as on the monitor page.
+- A decision fails: its error is shown, nothing is retried.
+- The terminal is resized: the next refresh draws for the new size.
+
+## Tests
+
+Tests first, `unittest`, none needs a terminal except the last.
+
+- Each view: sample data gives the expected lines; an empty project; a string with control codes; a narrow width.
+- `actions`: the waiting items read from state are the right ones; each decision calls the right function
+  with the right arguments; an empty reason, a `y` for accept, or any other key calls nothing.
+- No terminal gives exit code 2 and names the commands.
+- The hook asks when an agent runs `ahk board`.
+- A picked project offers no decision.
+- One smoke test of the loop through a pty: it opens, draws the overview and leaves on `q`.
+
+## Compatibility
+
+No stored data changes: decisions are written by the existing functions. One new command, exit code 2 only
+for the missing terminal. `plugin/` is touched only if the hook's list lives there; then the plugin version
+and the changelog move with it.
+
+## Later
+
+- Who is doing what right now, and how long each has been quiet.
+- Tokens and goals as screens, if the web page proves not enough.
