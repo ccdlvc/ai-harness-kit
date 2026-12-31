@@ -96,8 +96,11 @@ waits for it as the CLI does: a lock is held for one read, modify and write.
 
 Known limit: an agent that drives a real terminal can press keys. The same holds for typing the CLI commands
 there today, so the screen makes nothing worse. The hook reads the command as it is written: it sees through options
-and redirections between the program and `board`, not through a command word spelled with quotes inside it
-(`b""oard`) or held in a variable.
+and redirections between the program and `board`, also `2>| file` and a target that is quoted or a `$(...)`
+(`2>"/tmp/a b"`, `2>$(mktemp)`), not through a command word spelled with quotes inside it (`b""oard`) or held in
+a variable. It is no shell parser. A redirection target it cannot read to its end, right after the program (a
+`$(...)` with a quote or another `(` inside, a `<(...)`), makes it ask, whatever follows. Inside a quoted
+command line (`sh -c "ahk 2>&1 board"`) it knows redirections to a bare word only.
 
 ## Safe drawing
 

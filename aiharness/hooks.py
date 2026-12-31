@@ -63,22 +63,45 @@ def _simple_commands(command: str, background: str = "&") -> list[str]:
 
 
 REDIRECTION = re.compile(r"(?:(?<!\S)\d+)?(?:&>>?|>>?&?|<&?)\s*[^\s<>]*")  # `2>/dev/null`, `2>&1`, `> file`, `<file`, `&>file`
+_QUOTED = r"""\\.|"(?:[^"\\]|\\.)*"|'[^']*'"""  # an escaped character, a quoted text: one piece of a word
+# A text that is kept as written (quoted: a `>` or `|` in it is no operator here), or a redirection with a target
+# of more than a bare word: `2>"a b"`, `2>$(mktemp).log`, `` 2>`mktemp` ``, `2>/tmp/a\ b`.
+WHOLE_REDIRECTION = re.compile(rf"""(?P<kept>{_QUOTED})|(?:(?<!\S)\d+)?(?:&>>?|>>?&?|<&?)\s*"""
+                               rf"""(?:{_QUOTED}|\$\([^()"'`]*\)|`[^`]*`|[^\s<>;|&"'`()\\])*""", re.S)
+UNREAD = "\x00"  # stands for a redirection whose target is not read to its end
+
+
+def _without_redirections(command: str) -> str:
+    """The command with its redirections taken out, target and all; `>|` is read as `>`. A quoted text stays as
+    it is: a command line inside one (`sh -c "ahk 2>&1 board"`) is read by `REDIRECTION` afterwards, which knows
+    bare targets only. A target that cannot be read to its end (a `$(...)` with a quote or another `(` in it, a
+    `<(...)`, a quote that is not closed) would need a real shell parser: `UNREAD` stands in its place, and
+    `_opens_board` asks when that is where `board` could be."""
+    def cut(found: re.Match) -> str:
+        if found["kept"]:
+            return found[0]
+        return f" {UNREAD} " if found.string[found.end():found.end() + 1] in ('"', "'", "`", "(") else " "
+    return WHOLE_REDIRECTION.sub(cut, re.sub(r"\\\r?\n", "", command).replace(">|", ">"))
+
+
 MODULE = re.compile(r"-[A-Za-z]*m ?aiharness(?:\.__main__)?")  # `-m aiharness`, `-Bm aiharness`, `-maiharness.__main__`
 
 
 def _opens_board(command: str) -> bool:
     """Whether the command starts the kit's screen, which decides on a key, so only a person opens it: `board`
     is the first word after the program that is no option and no redirection (`ahk -- board`,
-    `ahk 2>&1 board`; ahk has no option with a value). The program is `ahk` by any path, or the module
-    `aiharness` (or its `__main__`) that a `python…` or `pypy…` runs with `-m`, alone, at the end of a group of
-    short options or with the module joined to it: an argument of another command named `aiharness` is not it."""
-    for part in _simple_commands(command, r"(?<![<>])&(?!>)"):  # the `&` of `2>&1` and `&>file` ends no command
+    `ahk 2>&1 board`; ahk has no option with a value), or a redirection stands there whose target cannot be
+    read, which may hide it. The program is `ahk` by any path, or the module `aiharness` (or its `__main__`)
+    that a `python…` or `pypy…` runs with `-m`, alone, at the end of a group of short options or with the
+    module joined to it: an argument of another command named `aiharness` is not it."""
+    # the `&` of `2>&1` and `&>file` ends no command
+    for part in _simple_commands(_without_redirections(command), r"(?<![<>])&(?!>)"):
         tokens = REDIRECTION.sub(" ", re.sub(r"[\"'`()]", " ", part)).split()
         for i, token in enumerate(tokens):
             module = (any(MODULE.fullmatch(form) for form in (token, " ".join(tokens[max(i - 1, 0):i + 1])))
                       and any(t.rsplit("/", 1)[-1].startswith(("python", "pypy")) for t in tokens[:i]))
             if ((module or token.rsplit("/", 1)[-1] == "ahk")
-                    and next((w for w in tokens[i + 1:] if not w.startswith("-")), None) == "board"):
+                    and next((w for w in tokens[i + 1:] if not w.startswith("-")), None) in ("board", UNREAD)):
                 return True
     return False
 

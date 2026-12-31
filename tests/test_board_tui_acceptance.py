@@ -84,6 +84,23 @@ class BoardTuiAcceptance(unittest.TestCase):
                         "ahk board 2>&1", "true & ahk board", "python3 -I -m aiharness 2>&1 board"):
             self.assertEqual(hooks._builtin_hit(command), {"name": "human-decision", "always": "ask"}, command)
 
+    def test_ac_6_a_redirection_to_more_than_a_bare_word_still_asks(self):  # AC-6
+        for command in ("ahk 2>| /dev/null board", 'ahk 2>"/tmp/a b" board', "ahk 2>$(mktemp) board",
+                        "ahk 2>'/tmp/a b' board", "ahk 2>`mktemp` board", "ahk >|out.txt board",
+                        'ahk 2>"$TMPDIR"/a.log board', "ahk 2>/tmp/a\\ b board", "ahk 2>$(mktemp).log -- board",
+                        'python3 -m aiharness 2>"/tmp/a b" board', 'echo ">"; ahk board; echo ""',
+                        "ahk 2>\\\n/dev/null board", 'sh -c "ahk 2>&1 board"', "bash -c 'ahk 2>/dev/null board'",
+                        'sh -c "ahk 2>| /dev/null board"', "echo it's > f; ahk board; echo it's"):
+            self.assertEqual(hooks._builtin_hit(command), {"name": "human-decision", "always": "ask"}, command)
+
+    def test_ac_6_a_redirection_target_the_hook_cannot_read_asks(self):  # AC-6
+        for command in ("ahk 2>$(mktemp -d $(pwd)) board", 'ahk 2>$(mktemp -t "x") status', "ahk <(echo x) board"):
+            self.assertEqual(hooks._builtin_hit(command), {"name": "human-decision", "always": "ask"}, command)
+        for command in ("ahk status 2>$(mktemp -d $(pwd)) board", "ls 2>$(mktemp -d $(pwd)) board",
+                        'ahk 2>"/tmp/a b" status board', "ahk 2>| board", 'ahk 2>"board" status', "ahk 2>$(board) status",
+                        'ahk status >"/tmp/a b"', "diff <(ls a) <(ls b)"):
+            self.assertIsNone(hooks._builtin_hit(command), command)
+
     def test_ac_6_the_module_is_seen_in_every_plain_spelling(self):  # AC-6
         for command in ("python3 -Bm aiharness board", "python3 -maiharness board", "python3 -m aiharness.__main__ board",
                         "pypy3 -m aiharness board", "/usr/bin/python3.12 -Im aiharness -- board",
