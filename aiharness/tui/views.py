@@ -48,8 +48,6 @@ def _waited(since: str | None, now: str) -> str:
 def overview(snap: dict, items: list[dict], width: int) -> list[str]:
     body = [f"{label:<18} {snap['events'].get(key, 0)}" for label, key in COUNTS]
     body += ["", "Last 7 days.", "", f"{len(items)} waits for you: press n" if items else "Nothing waits for you."]
-    if snap.get("error"):
-        body += ["", f"! {clean(snap['error'])}"]
     return _page(f"{clean(snap['name'])} · overview", body, width)
 
 

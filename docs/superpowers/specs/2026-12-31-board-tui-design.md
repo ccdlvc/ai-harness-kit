@@ -105,7 +105,8 @@ every other line is cut to the width of the terminal.
 
 ## Errors
 
-- Reading the data fails: the last data stays, with one line that says what failed. An unreadable `state.json`
+- Reading the data fails: the last data stays, with one line above the keys of every page that says what
+  failed; `a reason is required` and `cancelled` stand there first. An unreadable `state.json`
   is one line with its error, as on the monitor page.
 - A decision fails: its error is shown, nothing is retried.
 - The terminal is resized: the next refresh draws for the new size.

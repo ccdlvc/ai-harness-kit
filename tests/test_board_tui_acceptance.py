@@ -314,6 +314,30 @@ class Malformed(BoardCase):
         self.assertIn(f"! could not read {self.repo.name}: invalid feature id",
                       "\n".join(loop.render(loop.START, again[0], again[1], [], [], self.NOW, 80, 24)))
 
+    def test_ac_3_a_read_fault_is_named_on_every_page(self):  # AC-3
+        self.feature("f1", "review", questions=(ESCALATED,))
+        snap, items = loop._read(self.repo, self.repo, loop.EMPTY, [])
+        with mock.patch.object(actions, "snapshot", side_effect=RuntimeError("boom")):
+            snap, items = loop._read(self.repo, self.repo, snap, items)
+        fault = f"! could not read {self.repo.name}: boom"
+        open_item = {"screen": "n", "item": items[0]}
+        states = [{"screen": screen} for screen in "hnfep?"] + [
+            {**open_item, "mode": "detail"}, {**open_item, "mode": "reason", "key": "r"},
+            {**open_item, "mode": "confirm", "key": "r", "reason": "why"},
+            {**open_item, "mode": "result", "message": "rework recorded for code-reviewer of f1"}]
+        for state in states:
+            drawn = loop.render({**loop.START, "feature": "f1", **state}, snap, items, [], [], self.NOW, 80, 24)
+            self.assertEqual((len(drawn), drawn[-2:]), (24, [fault, views.BAR]), state)
+            self.assertEqual(drawn.count(fault), 1, state)  # once, and in the same place on every page
+        said = loop.render({**loop.START, **states[-1]}, snap, items, [], [], self.NOW, 80, 24)
+        self.assertEqual(said[0], "rework recorded for code-reviewer of f1")  # the result stays, the fault below it
+        for message in ("a reason is required", "cancelled: nothing was decided"):  # what the person just did first
+            drawn = loop.render({**loop.START, "screen": "n", "message": message}, snap, items, [], [], self.NOW, 80, 24)
+            self.assertEqual(drawn[-2:], [message, views.BAR])
+            self.assertNotIn(fault, drawn)
+        fine = loop.render({**loop.START, "screen": "n"}, {**snap, "error": None}, items, [], [], self.NOW, 80, 24)
+        self.assertEqual(fine[-2:], ["", views.BAR])
+
     def test_ac_5_the_loop_reads_another_project_without_keys(self):  # AC-5
         self.feature("f1", "review", questions=(ESCALATED,))
         home = self.tmp / "home-repo"

@@ -88,8 +88,9 @@ def _question(state: dict, item: dict, width: int) -> list[str]:
 
 def render(state: dict, snap: dict, items: list[dict], proof: list, projects: list[str], now: str,
            width: int, height: int) -> list[str]:
-    """Every line of the terminal for this state: the page, the message, the bar of keys. The pages of one item
-    (detail, reason, confirm) show `state["item"]`, the item the person opened, whatever `items` holds by now."""
+    """Every line of the terminal for this state: the page, the message or the fault of the last reading, the bar
+    of keys. The pages of one item (detail, reason, confirm) show `state["item"]`, the item the person opened,
+    whatever `items` holds by now."""
     small = views.too_small(width, height)
     if small:
         return small
@@ -109,7 +110,9 @@ def render(state: dict, snap: dict, items: list[dict], proof: list, projects: li
                 "p": lambda: views.projects(projects, state["sel"], width),
                 "?": lambda: views.help_lines(width)}[state["screen"]]()
     page = page[:room]
-    note = "" if state["mode"] == "result" else views.fit(views.clean(state["message"]), width)
+    said = "" if state["mode"] == "result" else state["message"]  # a result is the page itself
+    fault = f"! {snap['error']}" if snap.get("error") else ""  # on every page: what it shows is the last reading
+    note = views.fit(views.clean(said or fault), width)  # what the person just did comes first
     return page + [""] * (room - len(page)) + [note, views.fit(views.BAR, width)]
 
 
