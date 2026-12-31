@@ -272,8 +272,10 @@ def doc_drift(repo: Path, cfg: dict, files: list[str]) -> list[dict]:
     return out
 
 
-def status(repo: Path, fid: str) -> dict:
-    sync(repo, fid)
+def status(repo: Path, fid: str, record: bool = True) -> dict:
+    """`record=False` only reads: no snapshot, no round, no event (a screen that looks)."""
+    if record:
+        sync(repo, fid)
     cfg = config.load(repo)
     fdir = feature.feature_dir(repo, fid)
     diff = _diff(repo, feature.load(repo, fid))

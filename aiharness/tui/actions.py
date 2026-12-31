@@ -115,17 +115,14 @@ def _row(name: str, check) -> tuple[str, bool, str]:
     return name, bool(ok), str(why)
 
 
+READ_ONLY = " (read only: no round is recorded, that is ahk review status)"
+
+
 def _reviews(repo: Path, fid: str) -> tuple[bool, str]:
-    """Every reviewer the change calls for, and what each says. A verdict nobody asked for proves nothing; whether
-    an approval still fits the code is `ahk review status`."""
-    folder, said = feature.feature_dir(repo, fid) / "review", {}
-    for need in review.required(repo, fid):
-        try:
-            data = read_json(folder / f"{need['role']}.json")
-        except (OSError, ValueError):
-            data = "unreadable"
-        said[need["role"]] = data.get("verdict", "missing") if isinstance(data, dict) else data or "missing"
-    return set(said.values()) == {"approve"}, ", ".join(f"{role}: {verdict}" for role, verdict in said.items())
+    """The gate's own answer, asked without writing: a screen that looks records no round and raises no event."""
+    from .. import checks
+    ok, why = checks.reviewers_approve(repo, fid, record=False)
+    return ok, why + READ_ONLY
 
 
 def _gate(repo: Path, fid: str, check: str) -> tuple[bool, str]:

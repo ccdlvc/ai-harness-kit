@@ -140,10 +140,12 @@ def verdict_problems(repo: Path, fid: str, role: str, data: dict | None = None,
     return problems
 
 
-def verdicts(repo: Path, fid: str) -> dict[str, list[str]]:
-    """Problems per reviewer verdict file of the feature (roles with none are left out)."""
+def verdicts(repo: Path, fid: str, record: bool = True) -> dict[str, list[str]]:
+    """Problems per reviewer verdict file of the feature (roles with none are left out). `record=False` only
+    reads: the verdicts are not snapshotted first."""
     from . import feature, review
-    review.sync(repo, fid)
+    if record:
+        review.sync(repo, fid)
     rdir = feature.feature_dir(repo, fid) / "review"
     files = sorted(p for p in rdir.glob("*.json") if SAFE_ID.fullmatch(p.stem)) if rdir.is_dir() else []
     changed = _changed(repo, fid) if files else []

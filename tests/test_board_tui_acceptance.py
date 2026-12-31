@@ -231,18 +231,6 @@ class Decisions(BoardCase):
         self.assertEqual(actions.confirm_word(REVIEW, "r"), "y")
         self.assertEqual(actions.confirm_word(CONFIRM, "c"), "y")
 
-    def test_ac_4_a_review_is_proved_only_when_every_required_reviewer_approves(self):  # AC-4
-        self.feature("f1", "review")
-        self.write(".harness/features/f1/review/code-reviewer.json", json.dumps({"verdict": "approve"}))
-        self.write(".harness/features/f1/review/notes.v2.json", json.dumps({"verdict": "approve"}))
-        need = [{"role": "code-reviewer", "why": "always"}, {"role": "security-reviewer", "why": "auth"}]
-        with mock.patch.object(review, "required", return_value=need):
-            row = dict((name, (ok, why)) for name, ok, why in actions.evidence(self.repo, "f1"))["review"]
-        self.assertEqual(row, (False, "code-reviewer: approve, security-reviewer: missing"))
-        with mock.patch.object(review, "required", return_value=need[:1]):
-            row = dict((name, (ok, why)) for name, ok, why in actions.evidence(self.repo, "f1"))["review"]
-        self.assertEqual(row, (True, "code-reviewer: approve"))
-
     def test_ac_4_evidence_names_each_proof_and_never_raises(self):  # AC-4
         self.feature("f1", "review")
         rows = actions.evidence(self.repo, "f1")
@@ -288,6 +276,40 @@ class Proof(BoardCase):
         self.write("src/app.py", "def refund(amount, fee):\n    return amount - fee\n")
         self.assertEqual(self.row("verify"), (False, "code changed since the latest verification; run it again"))
         self.assertEqual(self.row("verify"), self.gate("verification_passed"))
+
+
+    def verdict(self, role: str, data: dict) -> None:
+        self.write(f".harness/features/F1/review/{role}.json", json.dumps(data))
+
+    def files(self) -> dict:
+        return {str(p): p.read_bytes() for p in sorted(self.repo.rglob("*")) if p.is_file() and ".git/" not in str(p)}
+
+    def test_ac_4_a_review_is_proved_only_when_every_required_reviewer_approves(self):  # AC-4
+        quote = {"file": "src/app.py", "line": 2, "quote": "if amount < fee:"}
+        self.verdict("code-reviewer", {"verdict": "approve", "findings": [], "evidence": [quote]})
+        need = [{"role": "code-reviewer", "why": "always"}, {"role": "security-reviewer", "why": "auth"}]
+        with mock.patch.object(review, "required", return_value=need):
+            self.assertEqual(self.row("review"), (False, "missing verdicts: security-reviewer (auth) — run them "
+                                                         "(ahk review status)" + actions.READ_ONLY))
+        with mock.patch.object(review, "required", return_value=need[:1]):
+            self.assertEqual(self.row("review"), (True, "1 required reviewers approve" + actions.READ_ONLY))
+
+    def test_ac_4_the_review_row_refuses_what_the_gate_refuses_and_writes_nothing(self):  # AC-4
+        self.verdict("code-reviewer", {"verdict": "approve", "findings": [],
+                                       "evidence": [{"file": "README.md", "line": 1, "quote": "# service"}]})
+        self.verdict("security-reviewer", {"verdict": "changes_requested", "findings": []})
+        before = self.files()
+        ok, why = self.row("review")
+        self.assertEqual(self.files(), before)  # drawing a screen records no round and no event
+        self.assertFalse(ok)
+        self.assertIn("not approved: security-reviewer", why)  # a reviewer nobody required, who says no
+        self.assertIn("unverified verdicts", why)
+        self.assertIn("quotes README.md, which this feature did not change", why)
+        self.assertTrue(why.endswith(actions.READ_ONLY))
+        self.assertIn("ahk review status", actions.READ_ONLY)
+        gate = self.gate("all_active_reviewers_approve")  # the gate itself, which records the round
+        self.assertEqual((ok, why), (gate[0], gate[1] + actions.READ_ONLY))
+        self.assertNotEqual(self.files(), before)
 
 
 class Steps(unittest.TestCase):
