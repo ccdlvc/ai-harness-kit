@@ -402,7 +402,8 @@ def record(repo: Path, fid: str, sid: str, artifacts: list[str] | None = None,
     carried = None
     if failing and not confirm:
         carried = _carry_confirmation(cfg, fdir, sid, failing)
-        if carried is None:
+        if carried is None:  # on disk, so `ahk board` can list what waits for the person
+            events.emit(repo, "confirmation_needed", feature=fid, stage=sid, checks=[i["check"] for i in failing])
             raise NeedsConfirmation(sid, failing)
     if failing:
         reason = f"earlier confirmation carried (similarity {carried:.3f})" if carried is not None else "confirmed by user"
