@@ -242,6 +242,7 @@ ahk eval report | run | baseline | capture <ID> [--head REV] | replay [--case ID
 ahk eval ab [--case ID] [--trials N] [--keep]   # the same cases with the kit and without it
 ahk eval retrieval [--baseline] [--runs N] | mine   # measure kit changes: see “Evaluating kit changes”
 ahk hook <event>    ahk mcp    ahk monitor [--port N] [--no-open] [--html FILE] [--support]
+ahk board                        # this repository in one terminal screen, for a person: needs a terminal, exit 2 without one
 ahk skills search <q> | add <source>/<skill> [--layer L] | adopt <skill> [--accept ID] | status | verify [--upstream] | update | retire
 ```
 

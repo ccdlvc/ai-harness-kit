@@ -1,6 +1,6 @@
 # `ahk board`: the harness in one terminal screen
 
-Date: 2026-12-31. Status: design, awaiting approval.
+Date: 2026-12-31. Status: approved by the user on 2026-12-31.
 
 ## Why
 
@@ -64,7 +64,7 @@ read-only: its waiting items show the `ahk` command to run there.
 
 | Waiting item | Key | Calls |
 |---|---|---|
-| A story the judge did not approve | `c` | `feature.record(repo, fid, "story", confirm=True)` |
+| The current stage, which the judge did not approve (a story, or any other stage) | `c` | `feature.record(repo, fid, stage, confirm=True)` |
 | A review that was escalated | `a` | `review.decide(repo, fid, role, "accept", reason)` |
 | A review that was escalated | `r` | `review.decide(repo, fid, role, "rework", reason)` |
 
