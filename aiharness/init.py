@@ -3,12 +3,13 @@ from __future__ import annotations
 
 import datetime as _dt
 import fnmatch
+import glob
 import json
 import os
 import shutil
 from pathlib import Path
 
-from . import config, intake, projects, skills
+from . import changes, config, intake, projects, skills
 from . import stages as stages_mod
 from .knowledge import scopes
 from .util import glob_match, harness_home, kit_root, leaves_repo, load_toml, npx_rag, repo_files
@@ -78,6 +79,9 @@ def greenfield(repo: Path, mode: str, spec: str | None = None, org: str | None =
     return written
 
 
+VENDORED = {"node_modules", "vendor", "Pods", "venv"}  # at any depth; the other SKIP_DIRS are output only at the root
+LAYER_CODE = changes.CODE | {".vue", ".svelte", ".m", ".mm"}  # changes.CODE is what the proofs can revert and mutate
+CODE_LAYER = {"agent": "code-engineer", "description": "Application code no other layer covers"}
 DETECT_DEPTH = 3  # root, child and grandchild entries (e.g. apps/web/next.config.js)
 
 
@@ -139,7 +143,7 @@ def _matches(files: list[str], pattern: str) -> bool:
 
 
 def _toml_list(values: list[str]) -> str:
-    return "[" + ", ".join(json.dumps(v) for v in values) + "]"
+    return "[" + ", ".join(_toml_str(v) for v in values) + "]"
 
 
 def _toml_str(value: str) -> str:
@@ -154,6 +158,29 @@ def _layer_lines(name: str, layer: dict, paths: list[str], stack: str | None, ex
         lines += [f'stack = "{stack}"', f"expertise = {_toml_str(expertise)}",
                   f"invariants = {_toml_list(layer.get('invariants', []))}"]
     return lines + [""]
+
+
+def _uncovered(repo: Path, files: list[str], patterns: list[str]) -> list[str]:
+    """Paths for the source files no pattern covers: the widest folders without a covered source file, and single
+    files where a folder is shared. Tests, build files, empty files and vendored or hidden folders need no layer."""
+    cfg = load_toml(kit_root() / "core" / "defaults.toml")
+    owned, loose = set(), []
+    for f in files:
+        folders = f.split("/")[:-1]
+        if Path(f).suffix.lower() not in LAYER_CODE or changes.is_test(cfg, f) or changes.is_build(cfg, f):
+            continue
+        if any(d in VENDORED or d.startswith(".") for d in folders) or SKIP_DIRS & set(folders[:1]):
+            continue
+        parents = ["/".join(folders[:n]) for n in range(1, len(folders) + 1)]
+        if any(glob_match(f, p) for p in patterns):
+            owned.update(parents)
+        elif (repo / f).is_file() and (repo / f).stat().st_size:
+            loose.append((f, parents))
+    found = set()
+    for f, parents in loose:
+        free = next((d for d in parents if d not in owned), None)
+        found.add(glob.escape(f) if free is None else glob.escape(free) + "/**")
+    return sorted(found)
 
 
 def propose(repo: Path, profile: str | list[str] | None = None, mode: str | None = None,
@@ -188,6 +215,7 @@ def propose(repo: Path, profile: str | list[str] | None = None, mode: str | None
     suites: list[str] = []
     commands: dict[str, str] = {}
     extra_tables: list[str] = []
+    drafts: dict[str, tuple] = {}
     for name, prof in profs.items():
         secondary = name != primary
         prefix = f"{name}-" if secondary else ""
@@ -202,7 +230,7 @@ def propose(repo: Path, profile: str | list[str] | None = None, mode: str | None
             key = f"{name}-{lname}" if secondary else lname  # secondary stacks always prefixed
             expertise = "\n".join(x for x in (prof.get("stack", {}).get("expertise", "").strip(),
                                                layer.get("expertise", "")) if x)
-            lines += _layer_lines(key, layer, present, name if secondary else None, expertise)
+            drafts[key] = (layer, present, name if secondary else None, expertise)
             invariants += [f"- [{key}] {inv}" for inv in layer.get("invariants", [])]
         if secondary:
             for kind, spec in prof.get("test_kinds", {}).items():
@@ -211,6 +239,12 @@ def propose(repo: Path, profile: str | list[str] | None = None, mode: str | None
             for rev, spec in prof.get("reviewers", {}).items():
                 extra_tables += [f"[reviewers.{rev}]", f"focus = {_toml_list(spec['focus'])}",
                                  f'stack = "{name}"', ""]
+    rest = [] if greenfield else _uncovered(repo, files, [p for d in drafts.values() for p in d[1]])
+    if rest:  # code in folders no profile names: without a layer, no engineer may edit it
+        layer, present, *origin = drafts.get("code", (CODE_LAYER, [], None, ""))
+        drafts["code"] = (layer, present + rest, *origin)
+    for key, draft in drafts.items():
+        lines += _layer_lines(key, *draft)
     if len(names) > 1:  # suites of every stack, prefixed so commands do not collide
         languages = [lang for p in profs.values() for lang in p.get("stack", {}).get("languages", [])]
         lines += ["[stack]", f"languages = {_toml_list(list(dict.fromkeys(languages)))}", "",
@@ -222,7 +256,7 @@ def propose(repo: Path, profile: str | list[str] | None = None, mode: str | None
     (out / "PROPOSAL.md").write_text(
         f"# Review this proposal\n\nDetected stacks: {', '.join(names)}. Layers were detected from file paths only. "
         "Before accepting, check:\n"
-        "- every layer's paths, and add layers the heuristic missed;\n"
+        "- every layer's paths; `code` holds the source files no other layer covers: split or rename it as fits;\n"
         "- the verify suites and matrix (variants such as tenants or regions); in a monorepo, prefix commands "
         "with the sub-project directory (`cd ios && ...`);\n"
         "- invariants and expertise specific to this repository (migrations, masking, contracts, conventions).\n"

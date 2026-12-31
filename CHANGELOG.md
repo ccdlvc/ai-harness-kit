@@ -8,6 +8,8 @@ Earlier history: `git log`.
 - A `/**/` inside a path pattern also matches zero folders: `src/**/services/**` covers `src/services/a.ts`. Before,
   `ahk init` missed the usual layouts of the Node, Flutter, Go, React Native and web profiles. It holds
   for every path glob: a guardrail on `src/main/**/*.java` now also reads the files right under `src/main`.
+- `ahk init` proposes a layer `code` for source files no layer of the stack profile covers, such as
+  `src/receipts/`. Before, they were left out without a word, and no layer engineer was allowed to edit them.
 
 ## 0.8.3 — 2026-12-31
 
