@@ -23,7 +23,7 @@ from contextlib import redirect_stdout
 from unittest import mock
 
 from helpers import KIT, TempRepoCase
-from aiharness import checks, cli, events, evidence, feature, hooks, review, verify
+from aiharness import checks, claims, cli, events, evidence, feature, hooks, review, verify
 from aiharness.tui import actions, loop, views
 
 
@@ -483,6 +483,16 @@ class Decisions(BoardCase):
         self.assertEqual(actions.confirm_word(REVIEW, "a"), "f1")
         self.assertEqual(actions.confirm_word(REVIEW, "r"), "y")
         self.assertEqual(actions.confirm_word(CONFIRM, "c"), "y")
+
+    def test_ac_4_the_gates_record_a_round_unless_told_to_only_read(self):  # AC-4
+        self.feature("f1", "review")
+        for ask in (claims.verdicts, review.status, checks.reviewers_approve):
+            with mock.patch.object(review, "sync") as sync:
+                ask(self.repo, "f1")
+                sync.assert_called_with(self.repo, "f1")  # the default is the gate's: `ahk claims`, `ahk review status`
+                sync.reset_mock()
+                ask(self.repo, "f1", record=False)
+                sync.assert_not_called()
 
     def test_ac_4_evidence_names_each_proof_and_never_raises(self):  # AC-4
         self.feature("f1", "review")
