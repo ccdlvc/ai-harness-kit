@@ -128,15 +128,14 @@ def _reviews(repo: Path, fid: str) -> tuple[bool, str]:
     return set(said.values()) == {"approve"}, ", ".join(f"{role}: {verdict}" for role, verdict in said.items())
 
 
-def _verified(repo: Path, fid: str) -> tuple[bool, str]:
-    from ..verify import latest_signed
-    result = latest_signed(repo, fid)
-    outcome = result.get("outcome") if isinstance(result, dict) else None
-    return outcome == "pass", str(outcome or f"not run: ahk verify {fid}")
+def _gate(repo: Path, fid: str, check: str) -> tuple[bool, str]:
+    """What the harness's own gate says: the check a stage is recorded with, asked the same way."""
+    from .. import checks
+    return checks.run(check, {"repo": repo, "feature_dir": feature.feature_dir(repo, fid)})
 
 
 def evidence(repo: Path, fid: str) -> list[tuple[str, bool, str]]:
     from .. import mutation, redgreen, spectests
     return [_row("RED → GREEN", lambda: redgreen.verdict(repo, fid)), _row("review", lambda: _reviews(repo, fid)),
-            _row("verify", lambda: _verified(repo, fid)), _row("mutation", lambda: mutation.verdict(repo, fid)),
+            _row("verify", lambda: _gate(repo, fid, "verification_passed")), _row("mutation", lambda: mutation.verdict(repo, fid)),
             _row("AC tests", lambda: spectests.acceptance_examples_tested(repo, fid))]

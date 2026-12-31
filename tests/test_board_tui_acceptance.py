@@ -21,7 +21,7 @@ from contextlib import redirect_stdout
 from unittest import mock
 
 from helpers import KIT, TempRepoCase
-from aiharness import cli, events, feature, hooks, review
+from aiharness import checks, cli, events, evidence, feature, hooks, review, verify
 from aiharness.tui import actions, loop, views
 
 
@@ -248,6 +248,46 @@ class Decisions(BoardCase):
         rows = actions.evidence(self.repo, "f1")
         self.assertEqual([name for name, _, _ in rows], ["RED → GREEN", "review", "verify", "mutation", "AC tests"])
         self.assertTrue(all(isinstance(ok, bool) and isinstance(why, str) for _, ok, why in rows))
+
+
+class Proof(BoardCase):
+    """The evidence rows against a feature the harness made, with a change of its own."""
+
+    def setUp(self):
+        super().setUp()
+        self.write(".harness/harness.toml", 'version = 1\n[verify]\nsuites = ["unit"]\n[verify.commands]\nunit = "true"\n')
+        self.write("README.md", "# service\n")
+        self.commit_all("base")
+        feature.init_feature(self.repo, "F1")
+        self.fdir = feature.feature_dir(self.repo, "F1")
+        self.write("src/app.py", "def refund(amount, fee):\n    if amount < fee:\n        return 0\n    return amount - fee\n")
+
+    def row(self, name: str) -> tuple[bool, str]:
+        return dict((n, (ok, why)) for n, ok, why in actions.evidence(self.repo, "F1"))[name]
+
+    def gate(self, name: str) -> tuple[bool, str]:
+        return checks.run(name, {"repo": self.repo, "feature_dir": self.fdir})
+
+    def test_ac_4_the_verify_row_says_what_the_gate_says(self):  # AC-4
+        self.assertEqual(self.row("verify"), (False, "no verification run; use: ahk verify <id>"))
+        verify.run(self.repo, "F1")
+        self.assertEqual(self.row("verify"), (True, "latest verification: pass"))
+        [result] = list((self.fdir / "verify").glob("*/result.json"))
+        signed = json.loads(result.read_text())
+        partial = evidence.sign({**{k: v for k, v in signed.items() if k != "mac"}, "partial": True})
+        result.write_text(json.dumps(partial))
+        self.assertEqual(self.row("verify"), (False, "latest verification ran only some suites; run the full gate: "
+                                                     "ahk verify <id>"))
+        result.write_text(json.dumps(signed))
+        newer = result.parent.parent / "9999" / "result.json"  # a newer run nobody signed hides the older pass
+        newer.parent.mkdir()
+        newer.write_text(json.dumps({"outcome": "pass"}))
+        self.assertFalse(self.row("verify")[0])
+        self.assertIn("not signed", self.row("verify")[1])
+        newer.unlink()
+        self.write("src/app.py", "def refund(amount, fee):\n    return amount - fee\n")
+        self.assertEqual(self.row("verify"), (False, "code changed since the latest verification; run it again"))
+        self.assertEqual(self.row("verify"), self.gate("verification_passed"))
 
 
 class Steps(unittest.TestCase):
