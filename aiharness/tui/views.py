@@ -86,7 +86,7 @@ def features(rows: list[dict], selected: int, width: int) -> list[str]:
 
 def evidence(fid: str, rows: list[tuple[str, bool, str]], width: int) -> list[str]:
     body = [f"{'ok ' if ok else 'no '} {name:<14} {clean(why)}" for name, ok, why in rows]
-    return _page(f"{clean(fid)} · evidence", body, width)
+    return _page(f"{clean(fid)} · evidence", body or ["  The evidence is being read."], width)
 
 
 def projects(paths: list[str], selected: int, width: int) -> list[str]:

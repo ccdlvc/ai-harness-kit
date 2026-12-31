@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -151,13 +152,46 @@ def _read(repo: Path, home: Path, snap: dict, items: list[dict]) -> tuple[dict, 
         return {**snap, "error": f"could not read {repo.name}: {exc}"}, items
 
 
-def _proof(repo: Path, state: dict, proof: list) -> list:
-    """The evidence rows of the open feature, read now if its page is the one shown; else as they were. The loop
-    asks on every way onto the page (Enter on a feature, the key e) and on every refresh, the one after a
-    decision too, so the page never shows rows older than the other pages' data."""
+class Reading:
+    """The evidence rows of a feature, read beside the loop that reads the keys: a reading takes most of a second
+    (the review row runs git) and the keys must not wait for it. The loop says what it wants (`ask`) and takes
+    what there is (`rows`) on every turn. One reading runs at a time; what is asked meanwhile is read after it."""
+
+    def __init__(self) -> None:
+        self._wanted: tuple[Path, str] | None = None
+        self._read: tuple[tuple[Path, str] | None, list] = (None, [])  # of which feature, its rows
+        self._thread: threading.Thread | None = None
+
+    def ask(self, repo: Path, fid: str) -> None:
+        self._wanted = (repo, fid)
+
+    def busy(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    def rows(self, repo: Path, fid: str) -> list:
+        """The last rows read of this feature, none if the last reading was of another. Never waits: it starts
+        the reading that was asked for, unless one runs."""
+        if self._wanted and not self.busy():
+            wanted, self._wanted = self._wanted, None
+            self._thread = threading.Thread(target=self._run, args=wanted, daemon=True)  # `q` does not wait for it
+            self._thread.start()
+        of, rows = self._read
+        return rows if of == (repo, fid) else []
+
+    def _run(self, repo: Path, fid: str) -> None:
+        try:
+            rows = actions.evidence(repo, fid)
+        except Exception as exc:  # a thread that dies says nothing: the fault is the row
+            rows = [("evidence", False, f"cannot be read: {exc}")]
+        self._read = ((repo, fid), rows)  # one assignment: the loop sees the old pair or the new one
+
+
+def _ask(reading: Reading, repo: Path, state: dict) -> None:
+    """Asks for the evidence of the open feature if its page is the one shown. The loop does so on every way
+    onto the page (Enter on a feature, the key e) and on every refresh, the one after a decision too, so the
+    page shows rows as old as the other pages' data, plus the time one reading takes."""
     if state["screen"] == "e" and state["feature"]:
-        return actions.evidence(repo, state["feature"])
-    return proof
+        reading.ask(repo, state["feature"])
 
 
 def _decide(repo: Path, home: Path, call: tuple) -> str:
@@ -193,14 +227,15 @@ def _run(screen: Any, curses: Any, home: Path) -> int:
     screen.timeout(500)  # arrows arrive as KEY_UP and KEY_DOWN: curses.wrapper turned the keypad on
     wide = hasattr(screen, "get_wch") and "utf" in locale.nl_langinfo(locale.CODESET).lower()
     read_key = screen.get_wch if wide else screen.getch  # a reason in any language, where the terminal speaks UTF-8
-    state, repo, proof, read_at = START, home, [], 0.0
+    state, repo, reading, read_at = START, home, Reading(), 0.0
     snap, items = {**EMPTY, "name": home.name}, []
     paths = [str(p) for p in known.known()]
     while True:
         if time.monotonic() - read_at >= REFRESH:
             (snap, items), read_at = _read(repo, home, snap, items), time.monotonic()
-            proof = _proof(repo, state, proof)
+            _ask(reading, repo, state)
         height, width = screen.getmaxyx()
+        proof = reading.rows(repo, state["feature"] or "")
         _draw(screen, curses, draw(state, snap, items, proof, paths, now_iso(), width, height))
         try:
             key = _key(read_key(), curses)
@@ -210,13 +245,13 @@ def _run(screen: Any, curses: Any, home: Path) -> int:
             continue
         state, call = step(state, key, items, snap["features"], len(paths))
         if key == "e" or (call and call[0] == "feature"):
-            proof = _proof(repo, state, proof)
+            _ask(reading, repo, state)
         if not call:
             continue
         if call[0] == "quit":
             return 0
         if call[0] == "project":  # nothing of the project that was shown stays, not its data either
-            repo, state, proof, read_at = Path(paths[call[1]]), START, [], 0.0
+            repo, state, read_at = Path(paths[call[1]]), START, 0.0  # `reading` hands out rows by repository
             snap, items = {**EMPTY, "name": repo.name}, []
         elif call[0] == "decide":
             state, read_at = {**state, "message": _decide(repo, home, call)}, 0.0

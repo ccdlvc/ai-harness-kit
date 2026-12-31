@@ -36,6 +36,13 @@ New package `aiharness/tui/`:
 Data is read from this repository's `state.json` files and `events.jsonl`, every 5 seconds. Not from
 `monitor.summary()`: that scans the transcripts of every project, which is too slow for a screen that refreshes.
 
+The evidence rows take most of a second to read (the review row runs git), so they are read in a thread
+beside the loop that reads the keys (`loop.Reading`): asked for on Enter on a feature, on `e` and on every
+refresh while the page is shown, the one after a decision too. The loop draws the rows it has and never waits;
+until the first rows of a feature are there the page says that the evidence is being read. One reading runs at
+a time, a fault in it is a row, and `q` does not wait for it. The readers write nothing and take no feature
+lock, so a decision made meanwhile is not held up by them.
+
 ### A refused confirmation leaves a trace
 
 Today a stage the judge does not approve only prints and exits: nothing on disk says that it waits. So

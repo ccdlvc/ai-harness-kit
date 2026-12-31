@@ -365,20 +365,75 @@ class Malformed(BoardCase):
         fine = loop.render({**loop.START, "screen": "n"}, {**snap, "error": None}, items, [], [], self.NOW, 80, 24)
         self.assertEqual(fine[-2:], ["", views.BAR])
 
+    def rows_of(self, reading: "loop.Reading", fid: str = "f1") -> list:
+        """What the loop draws once nothing is being read any more: the loop asks on every turn and never waits."""
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            rows = reading.rows(self.repo, fid)  # starts what was asked for, as a turn of the loop does
+            if not reading.busy():
+                return rows
+            time.sleep(0.01)
+        self.fail("the reading did not end")
+
     def test_ac_4_the_evidence_is_read_again_while_its_page_is_shown(self):  # AC-4
-        old, new = [("verify", False, "no verification run")], [("verify", True, "latest verification: pass")]
+        new = [("verify", True, "latest verification: pass")]
         shown = {**loop.START, "screen": "e", "feature": "f1"}
         with mock.patch.object(actions, "evidence", return_value=new) as read:
-            self.assertEqual(loop._proof(self.repo, shown, old), new)  # the key e, Enter on a feature, the refresh
+            reading = loop.Reading()
+            loop._ask(reading, self.repo, shown)  # the key e, Enter on a feature, the refresh
+            self.assertEqual(self.rows_of(reading), new)
             read.assert_called_once_with(self.repo, "f1")
             read.reset_mock()
             for state in (loop.START, {**loop.START, "screen": "n", "feature": "f1"}, {**loop.START, "screen": "e"}):
-                self.assertEqual(loop._proof(self.repo, state, old), old)  # no page that shows it: nothing is read
+                loop._ask(reading, self.repo, state)  # no page that shows it: nothing is read
+                self.assertEqual(self.rows_of(reading), new)
             read.assert_not_called()
         opened, call = loop.step({**loop.START, "screen": "f"}, "\n", [], SNAP["features"], 0)
         again, _ = loop.step({**opened, "screen": "n"}, "e", [], SNAP["features"], 0)
-        for state in (opened, again):  # both ways onto the page are a state `_proof` reads for
+        for state in (opened, again):  # both ways onto the page are a state `_ask` reads for
             self.assertEqual((state["screen"], state["feature"]), ("e", "f1"))
+
+    def test_ac_4_a_slow_reading_of_the_evidence_does_not_hold_the_keys(self):  # AC-4
+        old, new = [("verify", False, "no verification run")], [("verify", True, "latest verification: pass")]
+        go, calls = threading.Event(), []
+
+        def slow(repo, fid):
+            calls.append(fid)
+            go.wait(5)
+            return new if len(calls) > 1 else old
+
+        with mock.patch.object(actions, "evidence", side_effect=slow):
+            reading = loop.Reading()
+            reading.ask(self.repo, "f1")
+            began = time.monotonic()
+            self.assertEqual(reading.rows(self.repo, "f1"), [])  # nothing read yet: the page says so
+            self.assertLess(time.monotonic() - began, 0.5)  # the reading waits on `go`, the loop does not
+            self.assertTrue(reading.busy())
+            reading.ask(self.repo, "f1")  # the next refresh, and a decision, while the first reading runs
+            reading.ask(self.repo, "f1")
+            self.assertEqual(reading.rows(self.repo, "f1"), [])
+            self.assertEqual(calls, ["f1"])  # no second reading beside the first
+            go.set()
+            self.assertEqual(self.rows_of(reading), new)  # what was asked meanwhile is read after it, once
+            self.assertEqual(calls, ["f1", "f1"])
+            self.assertEqual(self.rows_of(reading), new)
+            self.assertEqual(calls, ["f1", "f1"])  # nothing asked, nothing read
+            self.assertTrue(reading._thread.daemon)  # q leaves at once, a reading does not hold the process
+        self.assertEqual(views.evidence("f1", [], 80)[2:], ["  The evidence is being read."])
+
+    def test_ac_4_the_rows_of_one_feature_are_not_shown_for_another(self):  # AC-4
+        with mock.patch.object(actions, "evidence", side_effect=lambda repo, fid: [("verify", True, fid)]):
+            reading = loop.Reading()
+            reading.ask(self.repo, "f1")
+            self.assertEqual(self.rows_of(reading), [("verify", True, "f1")])
+            self.assertEqual(reading.rows(self.repo, "f2"), [])
+            self.assertEqual(reading.rows(self.repo / "other", "f1"), [])
+
+    def test_ac_4_a_fault_of_the_reading_is_a_row_not_a_crash(self):  # AC-4
+        with mock.patch.object(actions, "evidence", side_effect=RuntimeError("git is gone")):
+            reading = loop.Reading()
+            reading.ask(self.repo, "f1")
+            self.assertEqual(self.rows_of(reading), [("evidence", False, "cannot be read: git is gone")])
 
     def test_ac_5_the_loop_reads_another_project_without_keys(self):  # AC-5
         self.feature("f1", "review", questions=(ESCALATED,))
@@ -761,8 +816,8 @@ class Command(BoardCase):
         self.assertEqual(code, 0)
 
     def test_ac_7_every_screen_draws_in_the_smallest_terminal(self):  # AC-7
-        keys = [b"n", b"\n", b"\x1b", b"f", b"\x1bOB", b"\n", b"?", b"p", b"h", b"q"]
-        seen, code = self.in_a_terminal(80, 24, keys)
+        keys = [b"n", b"\n", b"\x1b", b"f", b"\x1bOB", b"\n"]  # the evidence is read beside the keys: its rows
+        seen, code = self.in_a_terminal(80, 24, keys, b"AC tests", [b"?", b"p", b"h", b"q"])  # come with no key pressed
         for part in (b"overview", b"What needs you", b"Features by stage", b"evidence", b"Keys", b"Projects"):
             self.assertIn(part, seen)
         for title in (" · overview", "Last 7 days", "f1 · evidence", "AC tests", "Projects (to look, not to decide)"):
@@ -770,9 +825,10 @@ class Command(BoardCase):
         self.assertNotIn(b"needs 80x24", seen)
         self.assertEqual(code, 0)
 
-    def in_a_terminal(self, columns: int, rows: int, keys: list[bytes]) -> tuple[bytes, int | None]:
+    def in_a_terminal(self, columns: int, rows: int, keys: list[bytes], shown: bytes = b"",
+                      later: tuple | list = ()) -> tuple[bytes, int | None]:
         """What `ahk board` wrote to a pseudo-terminal of that size, and its exit code: `keys` go in once the
-        overview stands."""
+        overview stands, `later` once it wrote `shown` after them."""
         self.write(".harness/harness.toml", "")
         self.feature("f1", "review", recorded=("story", "implementation"))
         master, slave = pty.openpty()
@@ -785,6 +841,9 @@ class Command(BoardCase):
             seen = self.read_until(master, lambda seen: b"overview" in seen)
             if b"overview" in seen:
                 os.write(master, b"".join(keys))
+            if later:
+                seen += self.read_until(master, lambda new: shown in new)
+                os.write(master, b"".join(later))
             seen += self.read_until(master, lambda new: proc.poll() is not None)
             seen += self.read_until(master, lambda new: False, seconds=0.5)  # what it wrote last, still in the terminal
             return seen, proc.poll()
