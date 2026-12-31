@@ -3,6 +3,12 @@
 Releases are git tags (`vX.Y.Z`) that match the plugin version in `plugin/.claude-plugin/plugin.json`.
 Earlier history: `git log`.
 
+## Unreleased
+
+- A `/**/` inside a path pattern also matches zero folders: `src/**/services/**` covers `src/services/a.ts`. Before,
+  `ahk init` missed the usual layouts of the Node, Flutter, Go, React Native and web profiles. It holds
+  for every path glob: a guardrail on `src/main/**/*.java` now also reads the files right under `src/main`.
+
 ## 0.8.3 — 2026-12-31
 
 - `ahk tests prove` runs the red for a change that holds no source file too (agent definitions, templates, documents)

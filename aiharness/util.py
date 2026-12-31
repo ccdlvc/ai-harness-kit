@@ -263,10 +263,18 @@ def similarity(a: str, b: str) -> float:
     return overlap(stem_words(a), stem_words(b))
 
 
-def glob_match(rel: str, pattern: str) -> bool:
-    """Glob where '*' may cross '/', and a leading '**/' also matches at the root."""
+@functools.lru_cache(maxsize=1024)
+def _glob_regex(pattern: str) -> re.Pattern:
+    """A '/**/' becomes "any text that ends with a slash": '*' and a look back, so fnmatch keeps the cost linear."""
     import fnmatch
-    return fnmatch.fnmatch(rel, pattern) or (pattern.startswith("**/") and fnmatch.fnmatch(rel, pattern[3:]))
+    marked = re.sub(r"(\[!?\]?[^]]*\])|/(?:\*\*/)+", lambda m: m[1] or "/*\0", pattern)  # a [set] stays as it is
+    return re.compile(fnmatch.translate(marked).replace("\0", "(?<=/)"))
+
+
+def glob_match(rel: str, pattern: str) -> bool:
+    """Glob where '*' may cross '/', and a '**/', leading or inside, also matches zero folders."""
+    rel, pattern = (os.path.normcase(x).replace(os.sep, "/") for x in (rel, pattern))  # Windows, as fnmatch does
+    return _glob_regex("/" + pattern).match("/" + rel) is not None
 
 
 def repo_files(repo: Path, limit: int = 20000) -> list[str]:
