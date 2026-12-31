@@ -111,6 +111,13 @@ def git_out(repo: Path, *args: str, codes: tuple = (0,)) -> str | None:
     return out if code in codes else None
 
 
+def git_paths(repo: Path, command: str, *args: str) -> list[str] | None:
+    """The file names a git command lists, as they are on disk: without -z git quotes and escapes a name that is not
+    ASCII or holds a quote, and git() would strip a blank. None when git fails."""
+    out = git_out(repo, command, "-z", *args)
+    return None if out is None else [name for name in out.split("\0") if name]
+
+
 def leaves_repo(repo: Path, path: Path) -> bool:
     """`path`, with every symlink on the way followed, is outside the repository, in a git folder or cannot be
     known (a link to itself)."""
@@ -279,9 +286,9 @@ def glob_match(rel: str, pattern: str) -> bool:
 
 def repo_files(repo: Path, limit: int = 20000) -> list[str]:
     """Tracked + untracked (not ignored) files, falling back to a filesystem walk outside git."""
-    out = git(repo, "ls-files", "--cached", "--others", "--exclude-standard")
-    if out is not None:
-        return out.splitlines()[:limit]
+    names = git_paths(repo, "ls-files", "--cached", "--others", "--exclude-standard")
+    if names is not None:
+        return names[:limit]
     files = []
     for path in repo.rglob("*"):
         if path.is_file() and ".git" not in path.parts:

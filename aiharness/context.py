@@ -16,7 +16,7 @@ from .knowledge import cross, frontmatter
 from . import stages as stages_mod
 from .knowledge import search as ksearch
 from .knowledge.redact import redact
-from .util import (append_jsonl, deep_merge, estimate_tokens, git_out, kit_root, load_toml, now_iso, overlap,
+from .util import (append_jsonl, deep_merge, estimate_tokens, git_paths, kit_root, load_toml, now_iso, overlap,
                    read_json, read_jsonl, sha256_text, stem_words, write_json)
 
 POINTER_TOKENS = 60
@@ -131,8 +131,8 @@ def _repo_paths(repo: Path, query: str) -> list[str]:
 
 def _cochange(repo: Path, query: str, n: int) -> list[dict]:
     """Files named in the task (else the active work's changed files) and the files that usually change with them."""
-    names = _repo_paths(repo, query) or [f for f in (git_out(repo, "diff", "--name-only", "HEAD") or "").splitlines()
-                                         if f and not f.startswith(".harness/")]
+    names = _repo_paths(repo, query) or [f for f in git_paths(repo, "diff", "--name-only", "HEAD") or []
+                                         if not f.startswith(".harness/")]
     items = []
     for name in names[:2]:
         pairs = graph.co_change(repo, name, limit=3)

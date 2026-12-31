@@ -16,7 +16,7 @@ from pathlib import Path
 
 from . import config, events, evidence, experience, feature, guardrails
 from .knowledge.redact import redact, sensitive_fields
-from .util import git, git_out, now_iso, read_json, sha256_text, worktree_digest, worktree_state, write_json
+from .util import git, git_out, git_paths, now_iso, read_json, sha256_text, worktree_digest, worktree_state, write_json
 
 MATRIX_SUITE = re.compile(r"^([\w-]+):\$\{matrix\.(\w+)\}$")
 LOG_UNSAFE = re.compile(r"[^\w.-]")
@@ -125,8 +125,8 @@ def _fix_patch(repo: Path, head: str | None, rundir: Path, fields: list[str]) ->
     if not head:
         return None
     diff = git_out(repo, "diff", head, "--", ".", ":(exclude).harness") or ""
-    for name in (git_out(repo, "ls-files", "--others", "--exclude-standard") or "").splitlines():
-        if name and not name.startswith(".harness/"):  # diff --no-index exits 1 when the files differ
+    for name in git_paths(repo, "ls-files", "--others", "--exclude-standard") or []:
+        if not name.startswith(".harness/"):  # diff --no-index exits 1 when the files differ
             diff += git_out(repo, "diff", "--no-index", "--", "/dev/null", name, codes=(0, 1)) or ""
     if not diff.strip():
         return None

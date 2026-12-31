@@ -10,6 +10,9 @@ Earlier history: `git log`.
   for every path glob: a guardrail on `src/main/**/*.java` now also reads the files right under `src/main`.
 - `ahk init` proposes a layer `code` for source files no layer of the stack profile covers, such as
   `src/receipts/`. Before, they were left out without a word, and no layer engineer was allowed to edit them.
+- Files whose names are not ASCII (`đơn/tính.py`) or hold a quote or a backslash are no longer missed. git quotes such
+  names in its lists, so `ahk init`, guardrails, review triggers and the fix patch looked for a file that does not
+  exist, and the diff for a mutation tool held such a file twice.
 
 ## 0.8.3 — 2026-12-31
 

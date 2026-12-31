@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 from . import feature
-from .util import CODE_PATHS, GIT, git, glob_match
+from .util import CODE_PATHS, GIT, git, git_paths, glob_match
 
 GENERATED = ("AGENTS.md", "CLAUDE.md", ".mcp.json", ".gitignore")
 CODE = {".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".java", ".kt", ".kts", ".groovy", ".scala", ".go",
@@ -39,8 +39,7 @@ def changed(repo: Path, since: str) -> list[tuple[str, str]]:
         raise feature.FeatureError(f"cannot diff against the feature's base {since[:12]}: fetch it, or start again")
     fields = [f for f in out.split("\0") if f]
     found = {path: status[0] for status, path in zip(fields[::2], fields[1::2])}
-    untracked = git(repo, "ls-files", "--others", "--exclude-standard", "-z", *CODE_PATHS) or ""
-    for path in filter(None, untracked.split("\0")):
+    for path in git_paths(repo, "ls-files", "--others", "--exclude-standard", *CODE_PATHS) or []:
         found.setdefault(path, "A")
     return sorted(((s, p) for p, s in found.items() if not _ours(p)), key=lambda sp: sp[1])
 

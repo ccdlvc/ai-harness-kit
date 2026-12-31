@@ -19,7 +19,7 @@ from pathlib import Path
 
 from . import changes, config, evidence, inplace
 from .judge import ledger
-from .util import git_out, worktree_digest
+from .util import git_out, git_paths, worktree_digest
 
 MIN_TIMEOUT = 30  # seconds a mutant may run at least; a hanging mutant counts as killed
 NO_MUTANTS = "no-mutants@feature"
@@ -197,7 +197,7 @@ def _measure(output: str, tool: dict) -> tuple[float | None, int | None, int | N
 def _diff(repo: Path, since: str, files: list[str]) -> str:
     """The feature's diff of its production files, new (untracked) ones included."""
     text = git_out(repo, "diff", since, "--", *files) or "" if files else ""
-    tracked = set((git_out(repo, "ls-files", "--", *files) or "").split("\n")) if files else set()
+    tracked = set(git_paths(repo, "ls-files", "--", *files) or []) if files else set()
     for path in (f for f in files if f not in tracked):
         text += git_out(repo, "diff", "--no-index", "--", "/dev/null", path, codes=(0, 1)) or ""
     return text

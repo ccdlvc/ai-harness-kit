@@ -14,7 +14,7 @@ from . import config, events, experience, feature, feedback, graph
 from .judge import ledger
 from .knowledge import scopes
 from .knowledge.redact import sensitive_fields
-from .util import SAFE_ID, git, git_out, glob_match, now_iso, read_json, safe_id, worktree_digest, write_json
+from .util import SAFE_ID, git, git_out, git_paths, glob_match, now_iso, read_json, safe_id, worktree_digest, write_json
 
 SERIOUS = ("blocker", "major")
 UNTRACKED_MAX = 200_000    # bytes read from each new file when looking for sensitive fields
@@ -49,20 +49,20 @@ def _base(repo: Path, state: dict) -> str | None:
 
 
 def _untracked(repo: Path) -> list[str]:
-    return [f for f in (git_out(repo, "ls-files", "--others", "--exclude-standard") or "").splitlines()
-            if f and not f.startswith(".harness/")]
+    return [f for f in git_paths(repo, "ls-files", "--others", "--exclude-standard") or []
+            if not f.startswith(".harness/")]
 
 
 def _diff(repo: Path, state: dict) -> tuple[list[str], str, bool]:
     """Files changed since the feature's base (renames as delete + add, new and staged files included, outside
     .harness/), the added text, and whether the base was known."""
     if git(repo, "rev-parse", "--verify", "HEAD") is None:  # no commit yet: everything staged or new is the diff
-        names = git_out(repo, "diff", "--cached", "--no-renames", "--name-only", *PATHS) or ""
+        names = git_paths(repo, "diff", "--cached", "--no-renames", "--name-only", *PATHS) or []
         patch, known = git_out(repo, "diff", "--cached", "--no-renames", *PATHS) or "", True
     else:
         base = _base(repo, state)
         known = base is not None
-        names = git_out(repo, "diff", "--no-renames", "--name-only", base or "HEAD", *PATHS) or ""
+        names = git_paths(repo, "diff", "--no-renames", "--name-only", base or "HEAD", *PATHS) or []
         patch = git_out(repo, "diff", "--no-renames", base or "HEAD", *PATHS) or ""
     untracked = _untracked(repo)
     added = [line[1:] for line in patch.splitlines() if line.startswith("+") and not line.startswith("+++")]
@@ -72,7 +72,7 @@ def _diff(repo: Path, state: dict) -> tuple[list[str], str, bool]:
                 added.append(handle.read(UNTRACKED_MAX).decode(errors="ignore"))
         except OSError:
             continue
-    return sorted({f for f in names.splitlines() + untracked if f}), "\n".join(added)[:ADDED_MAX], known
+    return sorted({*names, *untracked}), "\n".join(added)[:ADDED_MAX], known
 
 
 def _mentions(field: str, text: str) -> bool:

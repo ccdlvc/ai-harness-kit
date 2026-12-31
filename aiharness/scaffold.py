@@ -158,7 +158,8 @@ def _contract_hints(repo: Path, lang: str) -> list[str]:
     hints = []
     spec = next((f for f in files if any(glob_match(f, g) for g in OPENAPI)), None)
     if spec:
-        hints.append(f"validate requests and responses against {spec} ({schema})")
+        name = " ".join(spec.splitlines())  # the hint is a comment: a line break in the name would end it
+        hints.append(f"validate requests and responses against {name} ({schema})")
     if any(glob_match(f, g) for f in files for g in PACTS):
         hints.append(f"verify the provider against the pacts ({pact})")
     if any(glob_match(f, g) for f in files for g in MIGRATIONS):
