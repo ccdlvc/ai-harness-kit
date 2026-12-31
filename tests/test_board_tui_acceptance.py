@@ -157,6 +157,18 @@ class Waiting(BoardCase):
         self.feature("f1", "implementation", recorded=("story",))
         self.assertEqual(self.kinds(), [])
 
+    def test_ac_3_a_refusal_older_than_the_last_record_or_stale_does_not_wait(self):  # AC-3
+        self.feature("f1", "story")
+        self.feature("f2", "story")
+        for later in ({"type": "stage_recorded", "stage": "story", "judge": "kev"}, {"type": "stale", "stages": ["story"]}):
+            events.emit(self.repo, "confirmation_needed", feature="f1", stage="story", checks=["old check"])
+            events.emit(self.repo, "confirmation_needed", feature="f2", stage="story", checks=["other"])
+            events.emit(self.repo, later["type"], feature="f1", **{k: v for k, v in later.items() if k != "type"})
+            self.assertEqual(self.kinds(), [("f2", "confirm", "c")], later)  # the stage is current and not recorded
+            events.emit(self.repo, "confirmation_needed", feature="f1", stage="story", checks=["new check"])
+            found = {i["feature"]: i["detail"] for i in actions.waiting(self.repo)}
+            self.assertEqual(found, {"f1": ["new check"], "f2": ["other"]}, later)
+
     def test_ac_3_an_escalated_review_waits_with_both_keys(self):  # AC-3
         self.feature("f1", "review", recorded=("story", "implementation"), questions=(ESCALATED,))
         self.write(".harness/features/f1/review/code-reviewer.json",
@@ -221,10 +233,30 @@ REVIEW = {"kind": "review", "feature": "f1", "stage": "review", "role": "code-re
 class Decisions(BoardCase):
 
     def test_ac_4_confirm_records_the_stage_with_the_persons_yes(self):  # AC-4
-        with mock.patch.object(feature, "record") as record, mock.patch.object(feature, "next_action", return_value="x"):
+        with mock.patch.object(feature, "record") as record, mock.patch.object(feature, "next_action", return_value="x"), \
+             mock.patch.object(feature, "confirmed_checks", return_value=["Is it testable?", "Is it small?"]):
             said = actions.decide(self.repo, CONFIRM, "c", "")
         record.assert_called_once_with(self.repo, "f1", "story", confirm=True)
         self.assertIn("recorded story", said)
+        self.assertEqual(said.splitlines()[1:], ["You confirmed 2 check(s) the judge did not approve:",
+                                                 "- Is it testable?", "- Is it small?"])
+
+    def test_ac_4_a_confirmation_the_judge_no_longer_needs_says_so(self):  # AC-4
+        with mock.patch.object(feature, "record"), mock.patch.object(feature, "next_action", return_value="x"), \
+             mock.patch.object(feature, "confirmed_checks", return_value=[]):
+            said = actions.decide(self.repo, CONFIRM, "c", "")
+        self.assertEqual(said.splitlines()[1:], ["The judge was asked again and refused no check: nothing was confirmed.",
+                                                 "What it said: .harness/ledger.jsonl"])
+
+    def test_ac_4_the_confirmed_checks_are_those_of_the_stage_as_recorded(self):  # AC-4
+        self.feature("f1", "implementation", recorded=("story",))
+        self.write(".harness/features/f1/confirmed/story.json", json.dumps({"Is it testable?": {"verdict": "reject"}}))
+        self.assertEqual(feature.confirmed_checks(self.repo, "f1", "story"), [])  # recorded without a person's yes
+        state_now = json.loads((self.repo / ".harness/features/f1/state.json").read_text())
+        stages = {**state_now["stages"], "story": {"status": "recorded", "user_confirmed": True}}
+        self.write(".harness/features/f1/state.json", json.dumps({**state_now, "stages": stages}))
+        self.assertEqual(feature.confirmed_checks(self.repo, "f1", "story"), ["Is it testable?"])
+        self.assertEqual(feature.confirmed_checks(self.repo, "f1", "review"), [])
 
     def test_ac_4_accept_and_rework_go_to_review_decide(self):  # AC-4
         for key, choice in (("a", "accept"), ("r", "rework")):

@@ -63,12 +63,24 @@ def _findings(repo: Path, fid: str, role: str) -> list[str]:
     return [line for f in found for line in _finding(f)] if isinstance(found, list) else []
 
 
-def waiting(repo: Path, decide: bool = True) -> list[dict]:
-    """Every decision that waits for the person, the oldest first. `decide=False` is another project: no keys."""
+def _refused(repo: Path) -> dict[tuple[str, str], dict]:
+    """(feature, stage) → the judge's last refusal that still stands: the log is in the order things happened,
+    and a stage of the feature recorded or gone stale since then makes the refusal one about another text."""
     asked: dict[tuple[str, str], dict] = {}
     for event in events.read(repo):
-        if event.get("type") == "confirmation_needed":
-            asked[(str(event.get("feature")), str(event.get("stage")))] = event
+        if not isinstance(event, dict):
+            continue
+        kind, fid = event.get("type"), str(event.get("feature"))
+        if kind == "confirmation_needed":
+            asked = {**asked, (fid, str(event.get("stage"))): event}
+        elif kind in ("stage_recorded", "stale"):
+            asked = {key: old for key, old in asked.items() if key[0] != fid}
+    return asked
+
+
+def waiting(repo: Path, decide: bool = True) -> list[dict]:
+    """Every decision that waits for the person, the oldest first. `decide=False` is another project: no keys."""
+    asked = _refused(repo)
     items = []
     for fid, state, _ in _states(repo):
         if state is None:
@@ -112,8 +124,12 @@ def decide(repo: Path, item: dict, key: str, reason: str) -> str:
         raise ValueError(f"{item['kind']} of {item['feature']} offers no {key!r}")
     fid = item["feature"]
     if key == "c":
-        feature.record(repo, fid, item["stage"], confirm=True)
-        return f"recorded {item['stage']}. Next: {feature.next_action(repo, fid)}"
+        feature.record(repo, fid, item["stage"], confirm=True)  # asks the judge again: its doubts may be others now
+        checks = feature.confirmed_checks(repo, fid, item["stage"])
+        what = ([f"You confirmed {len(checks)} check(s) the judge did not approve:"] + [f"- {c}" for c in checks]
+                if checks else ["The judge was asked again and refused no check: nothing was confirmed.",
+                                "What it said: .harness/ledger.jsonl"])
+        return "\n".join([f"recorded {item['stage']}. Next: {feature.next_action(repo, fid)}"] + what)
     review.decide(repo, fid, item["role"], CHOICES[key], reason)
     return f"{CHOICES[key]} recorded for {item['role']} of {fid}"
 

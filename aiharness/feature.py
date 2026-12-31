@@ -345,6 +345,16 @@ def _save_confirmation(fdir: Path, sid: str, failing: list[dict]) -> None:
                                                          "at": now_iso()} for c in failing})
 
 
+def confirmed_checks(repo: Path, fid: str, sid: str) -> list[str]:
+    """The checks a person confirmed against the judge for the stage as it is recorded now ([] when the judge
+    refused none, or an earlier confirmation was carried)."""
+    entry = load(repo, fid)["stages"].get(sid)
+    if not isinstance(entry, dict) or entry.get("user_confirmed") is not True:
+        return []
+    found = read_json(_confirmed_path(feature_dir(repo, fid), sid))
+    return [str(check) for check in found] if isinstance(found, dict) else []
+
+
 def _carry_confirmation(cfg: dict, fdir: Path, sid: str, failing: list[dict]) -> float | None:
     """Reuse an earlier human approval when every failing check was approved before, its verdict is
     no worse, and the text the judge read is nearly unchanged (a rename, a typo). Returns the lowest similarity."""
