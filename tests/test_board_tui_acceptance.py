@@ -12,7 +12,7 @@ from unittest import mock
 
 from helpers import TempRepoCase
 from aiharness import cli, events, feature, hooks, review
-from aiharness.tui import actions, views
+from aiharness.tui import actions, loop, views
 
 
 def state(fid: str, stage: str, recorded: tuple = (), questions: tuple = (), title: str = "A feature") -> str:
@@ -58,11 +58,6 @@ class BoardTuiAcceptance(unittest.TestCase):
         # AC-1: without a terminal on stdin and stdout, `ahk board` prints why and the commands `ahk status` and `ahk review decide`, and exits with code 2. (R1)
         # example: `ahk board` with stdin closed → the text `needs a terminal` and exit code 2
         raise NotImplementedError("AC-1 is not written yet")
-
-    def test_ac_5_waiting_repo_decide_false_returns(self):  # AC-5
-        # AC-5: `waiting(repo, decide=False)` returns every item with `keys == ""`; on such an item the keys `a`, `c` and `r` leave the step function in the mode `detail` and return no call. (R3)
-        # example: the same escalated review read with `decide=False` → the keys are empty
-        raise NotImplementedError("AC-5 is not written yet")
 
     def test_ac_6_the_hook_answers_human_decision(self):  # AC-6
         # AC-6: the hook answers `human-decision` for the shell commands `ahk board`, `bin/ahk board` and `python3 -m aiharness board`, and answers nothing for `ahk status board-tui`. (R5)
@@ -230,6 +225,64 @@ class Decisions(BoardCase):
         rows = actions.evidence(self.repo, "f1")
         self.assertEqual([name for name, _, _ in rows], ["RED → GREEN", "review", "verify", "mutation", "AC tests"])
         self.assertTrue(all(isinstance(ok, bool) and isinstance(why, str) for _, ok, why in rows))
+
+
+class Steps(unittest.TestCase):
+    ITEMS = [{**ITEM}, {"kind": "confirm", "feature": "f2", "stage": "story", "role": None, "keys": "c",
+                        "since": None, "text": "The judge did not approve story", "detail": [], "command": "x"}]
+    ROWS = SNAP["features"]
+
+    def play(self, keys: list[str], state: dict | None = None) -> tuple[dict, list]:
+        state, calls = state or loop.START, []
+        for key in keys:
+            state, call = loop.step(state, key, self.ITEMS, self.ROWS, 2)
+            if call:
+                calls.append(call)
+        return state, calls
+
+    def typed(self, text: str) -> list[str]:
+        return list(text)
+
+    def test_ac_4_accept_runs_only_with_a_reason_and_the_feature_id(self):  # AC-4
+        keys = ["n", "\n", "a"] + self.typed("about another change") + ["\n"] + self.typed("f1") + ["\n"]
+        state, calls = self.play(keys)
+        self.assertEqual(calls, [("decide", self.ITEMS[0], "a", "about another change")])
+        self.assertEqual(state["mode"], "result")
+
+    def test_ac_4_a_y_does_not_accept(self):  # AC-4
+        state, calls = self.play(["n", "\n", "a"] + self.typed("why") + ["\n", "y", "\n"])
+        self.assertEqual(calls, [])
+        self.assertEqual((state["mode"], state["message"]), ("browse", "cancelled: nothing was decided"))
+
+    def test_ac_4_an_empty_reason_goes_nowhere(self):  # AC-4
+        state, calls = self.play(["n", "\n", "r", " ", "\n"])
+        self.assertEqual(calls, [])
+        self.assertEqual((state["mode"], state["message"]), ("reason", "a reason is required"))
+
+    def test_ac_4_rework_and_confirm_run_on_y(self):  # AC-4
+        _, calls = self.play(["n", "\n", "r"] + self.typed("fix it") + ["\n", "y", "\n"])
+        self.assertEqual(calls, [("decide", self.ITEMS[0], "r", "fix it")])
+        _, calls = self.play(["n", "DOWN", "\n", "c", "y", "\n"])
+        self.assertEqual(calls, [("decide", self.ITEMS[1], "c", "")])
+
+    def test_ac_4_escape_cancels_at_every_point(self):  # AC-4
+        for keys in (["n", "\n", "ESC"], ["n", "\n", "a", "x", "ESC"], ["n", "\n", "a", "x", "\n", "ESC"]):
+            state, calls = self.play(keys)
+            self.assertEqual((calls, state["mode"]), ([], "browse"))
+
+    def test_ac_5_an_item_without_keys_takes_no_decision(self):  # AC-5
+        self.ITEMS = [{**ITEM, "keys": ""}]
+        state, calls = self.play(["n", "\n", "a", "c", "r"])
+        self.assertEqual((calls, state["mode"]), ([], "detail"))
+
+    def test_ac_2_the_keys_move_between_the_screens(self):  # AC-2
+        state, calls = self.play(["f", "DOWN", "\n"])
+        self.assertEqual((state["screen"], calls), ("e", [("feature", "f2")]))
+        self.assertEqual(self.play(["e"])[0]["screen"], "h")  # no feature is open yet
+        self.assertEqual(self.play(["p", "DOWN", "\n"])[1], [("project", 1)])
+        self.assertEqual(self.play(["?"])[0]["screen"], "?")
+        self.assertEqual(self.play(["q"])[1], [("quit",)])
+        self.assertEqual(self.play(["n", "UP", "UP"])[0]["sel"], 0)
 
 
 if __name__ == "__main__":
