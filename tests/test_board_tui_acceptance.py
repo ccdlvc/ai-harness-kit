@@ -575,6 +575,7 @@ class Command(BoardCase):
     def test_ac_7_in_a_terminal_it_draws_the_overview_and_leaves_on_q(self):  # AC-7
         seen, code = self.in_a_terminal(100, 30, [b"q"])
         self.assertIn(b"overview", seen)
+        self.assertIn(" · overview".encode(), seen)  # the page's title: the bar of keys holds the word on every page
         self.assertEqual(code, 0)
 
     def test_ac_7_every_screen_draws_in_the_smallest_terminal(self):  # AC-7
@@ -582,6 +583,8 @@ class Command(BoardCase):
         seen, code = self.in_a_terminal(80, 24, keys)
         for part in (b"overview", b"What needs you", b"Features by stage", b"evidence", b"Keys", b"Projects"):
             self.assertIn(part, seen)
+        for title in (" · overview", "Last 7 days", "f1 · evidence", "AC tests", "Projects (to look, not to decide)"):
+            self.assertIn(title.encode(), seen)  # text that only its page has, not the bar of keys
         self.assertNotIn(b"needs 80x24", seen)
         self.assertEqual(code, 0)
 
@@ -601,6 +604,7 @@ class Command(BoardCase):
             if b"overview" in seen:
                 os.write(master, b"".join(keys))
             seen += self.read_until(master, lambda new: proc.poll() is not None)
+            seen += self.read_until(master, lambda new: False, seconds=0.5)  # what it wrote last, still in the terminal
             return seen, proc.poll()
         finally:
             proc.kill()
