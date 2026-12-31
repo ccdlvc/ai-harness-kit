@@ -151,6 +151,15 @@ def _read(repo: Path, home: Path, snap: dict, items: list[dict]) -> tuple[dict, 
         return {**snap, "error": f"could not read {repo.name}: {exc}"}, items
 
 
+def _proof(repo: Path, state: dict, proof: list) -> list:
+    """The evidence rows of the open feature, read now if its page is the one shown; else as they were. The loop
+    asks on every way onto the page (Enter on a feature, the key e) and on every refresh, the one after a
+    decision too, so the page never shows rows older than the other pages' data."""
+    if state["screen"] == "e" and state["feature"]:
+        return actions.evidence(repo, state["feature"])
+    return proof
+
+
 def _decide(repo: Path, home: Path, call: tuple) -> str:
     """One decision, on the item that was opened, in the repository the screen was opened in and nowhere else:
     another project is shown without keys (`_read`), and a decision that came from there anyway is refused."""
@@ -190,6 +199,7 @@ def _run(screen: Any, curses: Any, home: Path) -> int:
     while True:
         if time.monotonic() - read_at >= REFRESH:
             (snap, items), read_at = _read(repo, home, snap, items), time.monotonic()
+            proof = _proof(repo, state, proof)
         height, width = screen.getmaxyx()
         _draw(screen, curses, draw(state, snap, items, proof, paths, now_iso(), width, height))
         try:
@@ -199,13 +209,13 @@ def _run(screen: Any, curses: Any, home: Path) -> int:
         if not key:
             continue
         state, call = step(state, key, items, snap["features"], len(paths))
+        if key == "e" or (call and call[0] == "feature"):
+            proof = _proof(repo, state, proof)
         if not call:
             continue
         if call[0] == "quit":
             return 0
-        if call[0] == "feature":
-            proof = actions.evidence(repo, call[1])
-        elif call[0] == "project":  # nothing of the project that was shown stays, not its data either
+        if call[0] == "project":  # nothing of the project that was shown stays, not its data either
             repo, state, proof, read_at = Path(paths[call[1]]), START, [], 0.0
             snap, items = {**EMPTY, "name": repo.name}, []
         elif call[0] == "decide":

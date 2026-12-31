@@ -338,6 +338,21 @@ class Malformed(BoardCase):
         fine = loop.render({**loop.START, "screen": "n"}, {**snap, "error": None}, items, [], [], self.NOW, 80, 24)
         self.assertEqual(fine[-2:], ["", views.BAR])
 
+    def test_ac_4_the_evidence_is_read_again_while_its_page_is_shown(self):  # AC-4
+        old, new = [("verify", False, "no verification run")], [("verify", True, "latest verification: pass")]
+        shown = {**loop.START, "screen": "e", "feature": "f1"}
+        with mock.patch.object(actions, "evidence", return_value=new) as read:
+            self.assertEqual(loop._proof(self.repo, shown, old), new)  # the key e, Enter on a feature, the refresh
+            read.assert_called_once_with(self.repo, "f1")
+            read.reset_mock()
+            for state in (loop.START, {**loop.START, "screen": "n", "feature": "f1"}, {**loop.START, "screen": "e"}):
+                self.assertEqual(loop._proof(self.repo, state, old), old)  # no page that shows it: nothing is read
+            read.assert_not_called()
+        opened, call = loop.step({**loop.START, "screen": "f"}, "\n", [], SNAP["features"], 0)
+        again, _ = loop.step({**opened, "screen": "n"}, "e", [], SNAP["features"], 0)
+        for state in (opened, again):  # both ways onto the page are a state `_proof` reads for
+            self.assertEqual((state["screen"], state["feature"]), ("e", "f1"))
+
     def test_ac_5_the_loop_reads_another_project_without_keys(self):  # AC-5
         self.feature("f1", "review", questions=(ESCALATED,))
         home = self.tmp / "home-repo"
