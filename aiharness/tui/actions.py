@@ -21,8 +21,9 @@ def _states(repo: Path) -> list[tuple[str, dict | None, str | None]]:
         except (OSError, ValueError) as exc:
             out.append((path.parent.name, None, f"unreadable state.json: {exc}"))
             continue
-        ok = isinstance(state, dict) and isinstance(state.get("stages"), dict)
-        out.append((path.parent.name, state if ok else None, None if ok else "unreadable state.json: not a feature state"))
+        why = ("not a feature state" if not (isinstance(state, dict) and isinstance(state.get("stages"), dict))
+               else "questions is not a list" if not isinstance(state.get("questions") or [], list) else None)
+        out.append((path.parent.name, None if why else state, f"unreadable state.json: {why}" if why else None))
     return out
 
 
@@ -38,9 +39,13 @@ def snapshot(repo: Path) -> dict:
         rows.append({"id": fid, "title": state.get("title"), "stage": state.get("stage"), "total": len(stages),
                      "done": sum(1 for s in stages.values() if isinstance(s, dict) and s.get("status") == "recorded")})
     since = (_dt.datetime.fromisoformat(now_iso()) - WINDOW).isoformat()
-    counts = Counter(e.get("type") for e in events.read(repo) if str(e.get("at", "")) >= since)
+    found = events.read(repo)
+    real = [e for e in found if isinstance(e, dict) and isinstance(e.get("type"), str)]
+    counts = Counter(e["type"] for e in real if str(e.get("at", "")) >= since)
     rows = sorted(rows, key=lambda r: (not r["stage"], str(r["stage"]), r["id"]))  # as drawn: by stage, unreadable last
-    return {"name": repo.name, "features": rows, "events": dict(counts), "error": None}
+    odd = len(found) - len(real)
+    return {"name": repo.name, "features": rows, "events": dict(counts),
+            "error": f"events.jsonl: {odd} line(s) are no event and were left out" if odd else None}
 
 
 def _finding(found: object) -> list[str]:
@@ -57,8 +62,8 @@ def _finding(found: object) -> list[str]:
 def _findings(repo: Path, fid: str, role: str) -> list[str]:
     try:
         data = read_json(feature.feature_dir(repo, fid) / "review" / f"{role}.json")
-    except (OSError, ValueError):
-        return []
+    except (OSError, ValueError, feature.FeatureError) as exc:
+        return [f"findings cannot be read: {exc}"]
     found = data.get("findings") if isinstance(data, dict) else None
     return [line for f in found for line in _finding(f)] if isinstance(found, list) else []
 
@@ -69,7 +74,7 @@ def _refused(repo: Path) -> dict[tuple[str, str], dict]:
     asked: dict[tuple[str, str], dict] = {}
     for event in events.read(repo):
         if not isinstance(event, dict):
-            continue
+            continue  # `snapshot` says how many such lines there are
         kind, fid = event.get("type"), str(event.get("feature"))
         if kind == "confirmation_needed":
             asked = {**asked, (fid, str(event.get("stage"))): event}
@@ -89,16 +94,19 @@ def waiting(repo: Path, decide: bool = True) -> list[dict]:
         current = state["stages"].get(stage)
         event = asked.get((fid, stage))
         if event and isinstance(current, dict) and current.get("status") != "recorded":
+            checks = event.get("checks")
             items.append({"kind": "confirm", "feature": fid, "stage": stage, "role": None, "keys": "c",
                           "since": event.get("at"), "text": f"The judge did not approve {stage}",
-                          "detail": [str(c) for c in event.get("checks", [])],
+                          "detail": [str(c) for c in checks] if isinstance(checks, list) else [],
                           "command": f"ahk record {fid} --stage {stage} --confirm"})
         for q in state.get("questions") or []:
             if not isinstance(q, dict) or q.get("status") != "open" or q.get("owner") != "user":
                 continue
+            q = {**q, "text": str(q.get("text") or "(a question without text)"), "id": q.get("id") or "<id>",
+                 "affects": q["affects"] if isinstance(q.get("affects"), list) else []}  # what feature.py reads
             role = feature.escalation(q)
             items.append({"kind": "review" if role else "question", "feature": fid, "stage": stage, "role": role,
-                          "keys": "ar" if role else "", "since": q.get("created"), "text": str(q.get("text")),
+                          "keys": "ar" if role else "", "since": q.get("created"), "text": q["text"],
                           "detail": _findings(repo, fid, role) if role else [],
                           "command": feature.answer_command(fid, q)})
         if stage == "release":

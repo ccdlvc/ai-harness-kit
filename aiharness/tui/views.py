@@ -38,7 +38,7 @@ def _page(title: str, body: list[str], width: int) -> list[str]:
 def _waited(since: str | None, now: str) -> str:
     try:
         seconds = (_dt.datetime.fromisoformat(now) - _dt.datetime.fromisoformat(str(since))).total_seconds()
-    except ValueError:
+    except (ValueError, TypeError):  # no time, or one without a zone: how long is not known
         return ""
     hours = int(max(seconds, 0) // 3600)
     return f"{hours // 24} d" if hours >= 24 else f"{hours} h"

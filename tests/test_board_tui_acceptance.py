@@ -226,6 +226,77 @@ class Waiting(BoardCase):
         drawn = views.features(list(reversed(rows)), 0, 80)  # the view draws what it is given, in that order
         self.assertEqual([line[2:].split()[0] for line in drawn if line[:2] in ("> ", "  ")], ["c", "a", "d", "b"])
 
+
+class Malformed(BoardCase):
+    """Repository data of a wrong shape: the screen goes on, and says what it could not read."""
+    NOW = "2026-12-31T10:00:00+00:00"
+
+    def page(self, screen: str, **state) -> str:
+        snap, items = actions.snapshot(self.repo), actions.waiting(self.repo)
+        drawn = loop.render({**loop.START, "screen": screen, **state}, snap, items, [], [], self.NOW, 80, 24)
+        self.assertEqual(len(drawn), 24)
+        return "\n".join(drawn)
+
+    def test_ac_3_an_event_that_is_no_event_is_counted_out_and_named(self):  # AC-3
+        self.feature("f1", "story")
+        events.emit(self.repo, "feature_done", feature="f0")
+        log = self.repo / ".harness/events.jsonl"
+        log.write_text(log.read_text() + '7\n"text"\n[1]\n' + json.dumps({"at": "2026-12-31T00:00:00+00:00",
+                                                                         "type": ["feature_done"]}) + "\n")
+        events.emit(self.repo, "confirmation_needed", feature="f1", stage="story", checks=5)
+        snap = actions.snapshot(self.repo)
+        self.assertEqual(snap["events"], {"feature_done": 1, "confirmation_needed": 1})
+        self.assertEqual(snap["error"], "events.jsonl: 4 line(s) are no event and were left out")
+        [item] = actions.waiting(self.repo)
+        self.assertEqual((item["kind"], item["detail"]), ("confirm", []))
+        self.assertIn("! events.jsonl: 4 line(s) are no event", self.page("h"))
+
+    def test_ac_3_questions_that_are_no_list_make_the_feature_unreadable(self):  # AC-3
+        self.write(".harness/features/f1/state.json", json.dumps({**json.loads(state("f1", "story")), "questions": 5}))
+        self.assertEqual(actions.waiting(self.repo), [])
+        [row] = actions.snapshot(self.repo)["features"]
+        self.assertEqual(row["error"], "unreadable state.json: questions is not a list")
+        self.assertIn("unreadable state.json: questions is not a list", self.page("f"))
+
+    def test_ac_3_a_question_without_text_or_id_still_waits(self):  # AC-3
+        bare = {"owner": "user", "status": "open", "affects": 5, "created": "2026-12-30T10:00:00"}  # and no zone
+        self.feature("f1", "story", questions=(bare, "not a question"))
+        [item] = actions.waiting(self.repo)
+        self.assertEqual((item["kind"], item["keys"], item["text"]), ("question", "", "(a question without text)"))
+        self.assertIn("ahk question resolve f1 --qid", item["command"])
+        self.assertIn("f1  question: story", self.page("n"))
+        self.assertIn("(a question without text)", self.page("n", mode="detail", item=item))
+
+    def test_ac_3_a_feature_folder_with_no_valid_name_shows_why_it_has_no_findings(self):  # AC-3
+        self.feature("bad name!", "review", questions=(ESCALATED,))
+        self.write(".harness/features/bad name!/review/code-reviewer.json", json.dumps({"findings": ["x"]}))
+        [item] = actions.waiting(self.repo)
+        self.assertEqual((item["kind"], item["role"]), ("review", "code-reviewer"))
+        self.assertEqual(len(item["detail"]), 1)
+        self.assertIn("findings cannot be read: invalid feature id", item["detail"][0])
+        self.assertIn("findings cannot be read", self.page("n", mode="detail", item=item))
+
+    def test_ac_3_the_loop_keeps_the_last_reading_and_names_the_fault(self):  # AC-3
+        self.feature("f1", "review", questions=(ESCALATED,))
+        snap, items = loop._read(self.repo, self.repo, loop.EMPTY, [])
+        self.assertEqual(([r["id"] for r in snap["features"]], [i["feature"] for i in items]), (["f1"], ["f1"]))
+        for fault in (AttributeError("'int' object has no attribute 'get'"), feature.FeatureError("invalid feature id")):
+            with mock.patch.object(actions, "waiting", side_effect=fault):
+                again = loop._read(self.repo, self.repo, snap, items)
+            self.assertEqual(again, ({**snap, "error": f"could not read {self.repo.name}: {fault}"}, items))
+        self.assertIn(f"! could not read {self.repo.name}: invalid feature id",
+                      "\n".join(loop.render(loop.START, again[0], again[1], [], [], self.NOW, 80, 24)))
+
+    def test_ac_2_a_page_that_cannot_be_drawn_says_so_and_keeps_the_keys(self):  # AC-2
+        broken = {"name": "shop", "error": None}  # no features, no events
+        for screen in "hf":
+            drawn = loop.draw({**loop.START, "screen": screen}, broken, [], [], [], self.NOW, 80, 24)
+            self.assertEqual((len(drawn), drawn[-1]), (24, views.BAR))
+            self.assertTrue(drawn[0].startswith("this page cannot be drawn: "), drawn[0])
+        fine = loop.draw(loop.START, SNAP, [ITEM], [], [], self.NOW, 80, 24)
+        self.assertEqual(fine, loop.render(loop.START, SNAP, [ITEM], [], [], self.NOW, 80, 24))
+
+
 CONFIRM = {"kind": "confirm", "feature": "f1", "stage": "story", "role": None, "keys": "c"}
 REVIEW = {"kind": "review", "feature": "f1", "stage": "review", "role": "code-reviewer", "keys": "ar"}
 

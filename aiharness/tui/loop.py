@@ -11,6 +11,7 @@ from . import actions, views
 REFRESH = 5.0  # seconds between two readings of the repository
 START = {"screen": "h", "sel": 0, "mode": "browse", "key": "", "text": "", "reason": "", "message": "",
          "feature": None, "scroll": 0, "item": None}
+EMPTY = {"name": "", "features": [], "events": {}, "error": None}  # before the first reading
 SCREENS = "hnfep?"
 NO_TERMINAL = ("ahk board needs a terminal: it is where a person looks and decides.\n"
                "The same without one: ahk status · ahk review status <id> · "
@@ -112,6 +113,16 @@ def render(state: dict, snap: dict, items: list[dict], proof: list, projects: li
     return page + [""] * (room - len(page)) + [note, views.fit(views.BAR, width)]
 
 
+def draw(state: dict, snap: dict, items: list[dict], proof: list, projects: list[str], now: str,
+         width: int, height: int) -> list[str]:
+    """`render`, or the fault that kept the page from being drawn above the bar of keys: the screen goes on."""
+    try:
+        return render(state, snap, items, proof, projects, now, width, height)
+    except Exception as exc:  # the same promise as `_read`: one line that says what failed
+        said = views.fit(views.clean(f"this page cannot be drawn: {type(exc).__name__}: {exc}"), width)
+        return ([said] + [""] * max(height - 2, 0))[:max(height - 1, 0)] + [views.fit(views.BAR, width)]
+
+
 def _key(got: int | str, curses: Any) -> str:
     """What the terminal sent, as `step` names it: a character, or a function key by its number."""
     if isinstance(got, int) and 0 <= got < 128:  # a byte above is a piece of a letter: no key
@@ -129,12 +140,12 @@ def _key(got: int | str, curses: Any) -> str:
     return got if isinstance(got, str) and got.isprintable() else ""
 
 
-def _read(repo: Path, home: Path, last: dict) -> tuple[dict, list[dict]]:
-    """The repository now; on a fault the last reading stays, with the fault in it."""
+def _read(repo: Path, home: Path, snap: dict, items: list[dict]) -> tuple[dict, list[dict]]:
+    """The repository now; on a fault of any kind the last reading stays, with the fault in it."""
     try:
         return actions.snapshot(repo), actions.waiting(repo, decide=repo == home)
-    except (OSError, ValueError) as exc:
-        return {**last, "error": f"could not read {repo.name}: {exc}"}, []
+    except Exception as exc:  # data of a shape nobody foresaw must not end the screen
+        return {**snap, "error": f"could not read {repo.name}: {exc}"}, items
 
 
 def _draw(screen: Any, curses: Any, lines: list[str]) -> None:
@@ -160,13 +171,13 @@ def _run(screen: Any, curses: Any, home: Path) -> int:
     wide = hasattr(screen, "get_wch") and "utf" in locale.nl_langinfo(locale.CODESET).lower()
     read_key = screen.get_wch if wide else screen.getch  # a reason in any language, where the terminal speaks UTF-8
     state, repo, proof, read_at = START, home, [], 0.0
-    snap, items = {"name": home.name, "features": [], "events": {}, "error": None}, []
+    snap, items = {**EMPTY, "name": home.name}, []
     paths = [str(p) for p in known.known()]
     while True:
         if time.monotonic() - read_at >= REFRESH:
-            (snap, items), read_at = _read(repo, home, snap), time.monotonic()
+            (snap, items), read_at = _read(repo, home, snap, items), time.monotonic()
         height, width = screen.getmaxyx()
-        _draw(screen, curses, render(state, snap, items, proof, paths, now_iso(), width, height))
+        _draw(screen, curses, draw(state, snap, items, proof, paths, now_iso(), width, height))
         try:
             key = _key(read_key(), curses)
         except curses.error:  # get_wch says so when no key came in time
