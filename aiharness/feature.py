@@ -254,7 +254,7 @@ def escalation(q: dict) -> str | None:
     return found[1] if found and q.get("owner") == "user" and "review" in q.get("affects", []) else None
 
 
-def _answer_command(fid: str, q: dict) -> str:
+def answer_command(fid: str, q: dict) -> str:
     role = escalation(q)
     if role:
         return f'ahk review decide {fid} {role} accept|rework --reason "<why>"'
@@ -266,7 +266,7 @@ def answer(repo: Path, fid: str, qid: str, text: str, assumed: bool = False) -> 
     ask about closes it."""
     question = _question(load(repo, fid), qid)
     if escalation(question):
-        raise FeatureError(f"{qid} is the user's decision: {_answer_command(fid, question)}")
+        raise FeatureError(f"{qid} is the user's decision: {answer_command(fid, question)}")
     (assume if assumed else resolve)(repo, fid, qid, text)
 
 
@@ -534,7 +534,7 @@ def status(repo: Path, fid: str) -> dict:
     if stage:
         scope = set(stages_mod.upstream(stage_list, stage["id"])) | {stage["id"]}
         asked = [{"code": "question_open", "stage": stage["id"], "owner": q["owner"], "id": q["id"], "text": q["text"],
-                  "action": _answer_command(fid, q)}
+                  "action": answer_command(fid, q)}
                  for q in _blocking_questions(state, scope)]
     if not stage:
         kind = "done"

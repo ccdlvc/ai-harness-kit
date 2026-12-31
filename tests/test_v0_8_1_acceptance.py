@@ -130,7 +130,7 @@ class QuotedStageTest(TempRepoCase):
             feature.record(self.repo, "F1", "z; touch PWN")
 
     def test_ac_5_a_question_id_is_quoted_too(self):  # AC-5
-        self.assertIn("--qid 'Q1; touch PWN'", feature._answer_command("F1", {"id": "Q1; touch PWN", "text": "Why?"}))
+        self.assertIn("--qid 'Q1; touch PWN'", feature.answer_command("F1", {"id": "Q1; touch PWN", "text": "Why?"}))
 
 
 class SigtermTest(RagCase):

@@ -12,7 +12,7 @@ from unittest import mock
 
 from helpers import TempRepoCase
 from aiharness import cli, events, feature, hooks, review
-from aiharness.tui import views
+from aiharness.tui import actions, views
 
 
 def state(fid: str, stage: str, recorded: tuple = (), questions: tuple = (), title: str = "A feature") -> str:
@@ -58,11 +58,6 @@ class BoardTuiAcceptance(unittest.TestCase):
         # AC-1: without a terminal on stdin and stdout, `ahk board` prints why and the commands `ahk status` and `ahk review decide`, and exits with code 2. (R1)
         # example: `ahk board` with stdin closed → the text `needs a terminal` and exit code 2
         raise NotImplementedError("AC-1 is not written yet")
-
-    def test_ac_3_the_waiting_list_holds_stage(self):  # AC-3
-        # AC-3: the waiting list holds a stage that is current, not recorded and has a `confirmation_needed` event, with the key `c`; an escalated review with the keys `a` and `r`; an open question for the user that is no escalation, with its `ahk question resolve` command and no key; a feature at the stage `release`, with `ahk record <id> --stage release` and no key. (R3)
-        # example: a feature at `review` with the open question `[review:code-reviewer] …` of the owner `user` → one item of the kind `review` with the keys `ar`
-        raise NotImplementedError("AC-3 is not written yet")
 
     def test_ac_4_calls_feature_record_repo_fid(self):  # AC-4
         # AC-4: `c` calls `feature.record(repo, fid, stage, confirm=True)`; `a` and `r` call `review.decide(repo, fid, role, "accept" | "rework", reason)`. An empty reason, a confirmation word other than the expected one, or `Esc` calls neither. The expected word is the feature's id for accept and `y` for confirm and rework. (R3)
@@ -134,6 +129,62 @@ class Views(unittest.TestCase):
     def test_ac_2_a_small_terminal_says_so(self):  # AC-2
         self.assertEqual(views.too_small(60, 20), ["ahk board needs 80x24, this terminal is 60x20"])
         self.assertIsNone(views.too_small(80, 24))
+
+
+ESCALATED = {"id": "Q1", "text": "[review:code-reviewer] 3 rounds without approval", "owner": "user",
+             "affects": ["review"], "status": "open", "created": "2026-12-29T10:00:00+00:00"}
+PLAIN = {"id": "Q2", "text": "Which currency?", "owner": "user", "affects": ["story"], "status": "open",
+         "created": "2026-12-30T10:00:00+00:00"}
+
+
+class Waiting(BoardCase):
+
+    def kinds(self, **kw) -> list[tuple]:
+        return [(i["feature"], i["kind"], i["keys"]) for i in actions.waiting(self.repo, **kw)]
+
+    def test_ac_3_a_refused_confirmation_waits_until_the_stage_is_recorded(self):  # AC-3
+        self.feature("f1", "story")
+        self.assertEqual(self.kinds(), [])
+        events.emit(self.repo, "confirmation_needed", feature="f1", stage="story", checks=["Is it testable?"])
+        item = actions.waiting(self.repo)[0]
+        self.assertEqual((item["feature"], item["kind"], item["stage"], item["keys"]), ("f1", "confirm", "story", "c"))
+        self.assertEqual(item["detail"], ["Is it testable?"])
+        self.feature("f1", "implementation", recorded=("story",))
+        self.assertEqual(self.kinds(), [])
+
+    def test_ac_3_an_escalated_review_waits_with_both_keys(self):  # AC-3
+        self.feature("f1", "review", recorded=("story", "implementation"), questions=(ESCALATED,))
+        self.write(".harness/features/f1/review/code-reviewer.json",
+                   json.dumps({"verdict": "changes_requested", "findings": [{"summary": "an empty note is saved"}]}))
+        item = actions.waiting(self.repo)[0]
+        self.assertEqual((item["kind"], item["role"], item["keys"]), ("review", "code-reviewer", "ar"))
+        self.assertEqual(item["since"], "2026-12-29T10:00:00+00:00")
+        self.assertEqual(item["detail"], ["an empty note is saved"])
+
+    def test_ac_3_a_question_and_a_release_wait_with_their_command(self):  # AC-3
+        self.feature("f1", "story", questions=(PLAIN,))
+        self.feature("f2", "release", recorded=("story", "implementation", "review", "verification"))
+        found = {i["feature"]: i for i in actions.waiting(self.repo)}
+        self.assertEqual((found["f1"]["kind"], found["f1"]["keys"]), ("question", ""))
+        self.assertIn("ahk question resolve f1 --qid Q2", found["f1"]["command"])
+        self.assertEqual((found["f2"]["kind"], found["f2"]["keys"]), ("release", ""))
+        self.assertEqual(found["f2"]["command"], "ahk record f2 --stage release")
+
+    def test_ac_5_another_project_offers_no_key(self):  # AC-5
+        self.feature("f1", "review", questions=(ESCALATED,))
+        self.assertEqual(self.kinds(decide=False), [("f1", "review", "")])
+
+    def test_ac_3_the_snapshot_counts_seven_days_and_survives_a_broken_state(self):  # AC-3
+        self.feature("f1", "review", recorded=("story", "implementation"))
+        self.write(".harness/features/bad/state.json", "{not json")
+        events.emit(self.repo, "feature_done", feature="f0")
+        self.write(".harness/events.jsonl", (self.repo / ".harness/events.jsonl").read_text()
+                   + json.dumps({"at": "2026-01-01T00:00:00+00:00", "type": "feature_done", "feature": "old"}) + "\n")
+        snap = actions.snapshot(self.repo)
+        self.assertEqual(snap["events"]["feature_done"], 1)
+        rows = {r["id"]: r for r in snap["features"]}
+        self.assertEqual((rows["f1"]["stage"], rows["f1"]["done"], rows["f1"]["total"]), ("review", 2, 5))
+        self.assertIn("unreadable state.json", rows["bad"]["error"])
 
 
 if __name__ == "__main__":
