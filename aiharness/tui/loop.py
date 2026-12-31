@@ -4,6 +4,7 @@ from __future__ import annotations
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 from . import actions, views
 
@@ -67,3 +68,141 @@ def step(state: dict, key: str, items: list[dict], rows: list[dict], projects: i
     if state["text"] != actions.confirm_word(item, state["key"]):
         return _closed(state, "cancelled: nothing was decided"), None
     return {**state, "mode": "result", "text": ""}, ("decide", item, state["key"], state["reason"])
+
+
+ASKS = {"c": "confirm", "a": "accept", "r": "rework"}
+
+
+def _question(state: dict, item: dict, width: int) -> list[str]:
+    word = actions.confirm_word(item, state["key"])
+    who = views.clean(item.get("role") or item["stage"])
+    lines = [f"{ASKS[state['key']]} · {who} · {views.clean(item['feature'])}", ""]
+    if state["mode"] == "reason":
+        lines += ["Why? It is recorded with the decision. Enter goes on, Esc cancels.", "", "> " + state["text"]]
+    else:
+        lines += [f"Reason: {state.get('reason') or '(none needed)'}", "",
+                  f"Type {word} and Enter to go on. Anything else cancels.", "", "> " + state["text"]]
+    return [views.fit(line, width) for line in lines]
+
+
+def render(state: dict, snap: dict, items: list[dict], proof: list, projects: list[str], now: str,
+           width: int, height: int) -> list[str]:
+    """Every line of the terminal for this state: the page, the message, the bar of keys. The pages of one item
+    (detail, reason, confirm) show `state["item"]`, the item the person opened, whatever `items` holds by now."""
+    small = views.too_small(width, height)
+    if small:
+        return small
+    item, room = state["item"], height - 2
+    if state["mode"] in ("reason", "confirm") and item:
+        page = _question(state, item, width)
+    elif state["mode"] == "detail" and item:
+        page = views.detail(item, state["scroll"], width, room)
+    elif state["mode"] == "result":
+        said = [views.fit(views.clean(line), width) for line in state["message"].splitlines()]
+        page = said + ["", "Any key goes on."]
+    else:
+        page = {"h": lambda: views.overview(snap, items, width),
+                "n": lambda: views.needs(items, state["sel"], now, width),
+                "f": lambda: views.features(snap["features"], state["sel"], width),
+                "e": lambda: views.evidence(state["feature"] or "", proof, width),
+                "p": lambda: views.projects(projects, state["sel"], width),
+                "?": lambda: views.help_lines(width)}[state["screen"]]()
+    page = page[:room]
+    note = "" if state["mode"] == "result" else views.fit(views.clean(state["message"]), width)
+    return page + [""] * (room - len(page)) + [note, views.fit(views.BAR, width)]
+
+
+def _key(got: int | str, curses: Any) -> str:
+    """What the terminal sent, as `step` names it: a character, or a function key by its number."""
+    if isinstance(got, int) and 0 <= got < 128:  # a byte above is a piece of a letter: no key
+        got = chr(got)
+    if got in ("\n", "\r", curses.KEY_ENTER):
+        return "\n"
+    if got == "\x1b":
+        return "ESC"
+    if got in ("\x7f", "\b", curses.KEY_BACKSPACE):
+        return "BS"
+    if got == curses.KEY_UP:
+        return "UP"
+    if got == curses.KEY_DOWN:
+        return "DOWN"
+    return got if isinstance(got, str) and got.isprintable() else ""
+
+
+def _read(repo: Path, home: Path, last: dict) -> tuple[dict, list[dict]]:
+    """The repository now; on a fault the last reading stays, with the fault in it."""
+    try:
+        return actions.snapshot(repo), actions.waiting(repo, decide=repo == home)
+    except (OSError, ValueError) as exc:
+        return {**last, "error": f"could not read {repo.name}: {exc}"}, []
+
+
+def _draw(screen: Any, curses: Any, lines: list[str]) -> None:
+    height, _ = screen.getmaxyx()
+    screen.erase()
+    for row, line in enumerate(lines[:height]):
+        try:
+            screen.addstr(row, 0, line)
+        except curses.error:  # the last cell of the window is drawn and then refused: nothing is lost
+            pass
+    screen.refresh()
+
+
+def _run(screen: Any, curses: Any, home: Path) -> int:
+    import locale
+    from .. import projects as known
+    from ..util import now_iso
+    try:
+        curses.curs_set(0)
+    except curses.error:  # a terminal that cannot hide its cursor shows it
+        pass
+    screen.timeout(500)  # arrows arrive as KEY_UP and KEY_DOWN: curses.wrapper turned the keypad on
+    wide = hasattr(screen, "get_wch") and "utf" in locale.nl_langinfo(locale.CODESET).lower()
+    read_key = screen.get_wch if wide else screen.getch  # a reason in any language, where the terminal speaks UTF-8
+    state, repo, proof, read_at = START, home, [], 0.0
+    snap, items = {"name": home.name, "features": [], "events": {}, "error": None}, []
+    paths = [str(p) for p in known.known()]
+    while True:
+        if time.monotonic() - read_at >= REFRESH:
+            (snap, items), read_at = _read(repo, home, snap), time.monotonic()
+        height, width = screen.getmaxyx()
+        _draw(screen, curses, render(state, snap, items, proof, paths, now_iso(), width, height))
+        try:
+            key = _key(read_key(), curses)
+        except curses.error:  # get_wch says so when no key came in time
+            key = ""
+        if not key:
+            continue
+        state, call = step(state, key, items, snap["features"], len(paths))
+        if not call:
+            continue
+        if call[0] == "quit":
+            return 0
+        if call[0] == "feature":
+            proof = actions.evidence(repo, call[1])
+        elif call[0] == "project":
+            repo, state, proof, read_at = Path(paths[call[1]]), START, [], 0.0
+        elif call[0] == "decide":  # always in the repository the screen was opened in, on the item that was opened
+            try:
+                said = actions.decide(home, call[1], call[2], call[3])
+            except Exception as exc:  # the function's own words, on the screen: the person decides what next
+                said = f"not done: {exc}"
+            state, read_at = {**state, "message": said}, 0.0
+
+
+def main(repo: Path) -> int:
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        print(NO_TERMINAL)
+        return 2
+    import curses
+    import locale
+    try:
+        locale.setlocale(locale.LC_ALL, "")  # curses draws and reads letters outside ASCII by the terminal's locale
+    except locale.Error:
+        pass  # an unknown locale: the screen still opens, in ASCII
+    if hasattr(curses, "set_escdelay"):
+        curses.set_escdelay(25)  # Esc cancels at once, it does not wait a second for the rest of a sequence
+    try:
+        return curses.wrapper(lambda screen: _run(screen, curses, repo))  # gives the terminal back, also on a fault
+    except KeyboardInterrupt:
+        return 130

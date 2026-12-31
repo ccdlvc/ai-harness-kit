@@ -4,13 +4,23 @@ Written by the harness from the feature's acceptance criteria when board-tui ent
 test fails until someone writes it: call the code as a user of the feature would, with the example's values,
 and check the example's expected result: the harness checks that the test states it.
 """
+import fcntl
+import curses
 import io
 import json
+import os
+import pty
+import select
+import struct
+import subprocess
+import sys
+import termios
+import time
 import unittest
 from contextlib import redirect_stdout
 from unittest import mock
 
-from helpers import TempRepoCase
+from helpers import KIT, TempRepoCase
 from aiharness import cli, events, feature, hooks, review
 from aiharness.tui import actions, loop, views
 
@@ -54,20 +64,10 @@ class ConfirmationEvent(BoardCase):
 
 class BoardTuiAcceptance(unittest.TestCase):
 
-    def test_ac_1_without_terminal_on_stdin_and(self):  # AC-1
-        # AC-1: without a terminal on stdin and stdout, `ahk board` prints why and the commands `ahk status` and `ahk review decide`, and exits with code 2. (R1)
-        # example: `ahk board` with stdin closed → the text `needs a terminal` and exit code 2
-        raise NotImplementedError("AC-1 is not written yet")
-
     def test_ac_6_the_hook_answers_human_decision(self):  # AC-6
         # AC-6: the hook answers `human-decision` for the shell commands `ahk board`, `bin/ahk board` and `python3 -m aiharness board`, and answers nothing for `ahk status board-tui`. (R5)
         # example: `ahk board` → `human-decision`; `ahk status board-tui` → no answer
         raise NotImplementedError("AC-6 is not written yet")
-
-    def test_ac_7_started_in_pseudo_terminal_of(self):  # AC-7
-        # AC-7: started in a pseudo-terminal of 100 columns and 30 rows, `ahk board` writes the word `overview` to it within 20 seconds, and exits with code 0 within 20 seconds after the byte `q` is written to it. (R1, R2)
-        # example: `q` in the pseudo-terminal → exit code 0
-        raise NotImplementedError("AC-7 is not written yet")
 
 
 SNAP = {"name": "shop", "error": None,
@@ -319,6 +319,96 @@ class Steps(unittest.TestCase):
         self.assertEqual(self.play(["?"])[0]["screen"], "?")
         self.assertEqual(self.play(["q"])[1], [("quit",)])
         self.assertEqual(self.play(["n", "UP", "UP"])[0]["sel"], 0)
+
+
+class Command(BoardCase):
+
+    def ahk_board(self, **kw) -> subprocess.Popen:
+        return subprocess.Popen([sys.executable, "-m", "aiharness", "board"], cwd=self.repo,
+                                env={**os.environ, "PYTHONPATH": str(KIT), "TERM": "xterm"}, **kw)
+
+    def test_ac_1_without_a_terminal_it_says_why_and_leaves_with_2(self):  # AC-1
+        self.write(".harness/harness.toml", "")
+        proc = self.ahk_board(stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        try:
+            said, _ = proc.communicate(timeout=20)
+        finally:
+            proc.kill()
+        self.assertEqual(proc.returncode, 2)
+        for part in ("needs a terminal", "ahk status", "ahk review decide"):
+            self.assertIn(part, said)
+
+    def test_ac_2_the_page_shows_the_question_being_asked(self):  # AC-2
+        state = {**loop.START, "screen": "n", "mode": "confirm", "key": "a", "reason": "about another change",
+                 "item": ITEM}
+        text = "\n".join(loop.render(state, SNAP, [], [], [], "2026-12-31T10:00:00+00:00", 80, 24))  # no list: the item
+        for part in ("accept", "code-reviewer", "f1", "about another change", "Type f1 and Enter"):
+            self.assertIn(part, text)
+        asked = loop.render({**state, "mode": "reason", "text": "bec"}, SNAP, [], [], [], "", 80, 24)
+        self.assertIn("> bec", asked)
+        opened = loop.render({**state, "mode": "detail", "key": ""}, SNAP, [], [], [], "", 80, 24)
+        self.assertIn("finding one", "\n".join(opened))
+        long = {**state, "mode": "detail", "item": {**ITEM, "detail": [f"finding {n}" for n in range(60)]}}
+        self.assertIn("a accept  r send back  Esc back", loop.render(long, SNAP, [], [], [], "", 80, 24))
+        for lines in (text.splitlines(), asked, opened, loop.render(loop.START, SNAP, [ITEM], [], [], "", 80, 24)):
+            self.assertEqual(len(lines), 24)
+            self.assertLessEqual(max(len(line) for line in lines), 80)
+        small = loop.render(loop.START, SNAP, [], [], [], "2026-12-31T10:00:00+00:00", 60, 20)
+        self.assertEqual(small, ["ahk board needs 80x24, this terminal is 60x20"])
+
+    def test_ac_4_what_the_terminal_sends_is_named_as_the_step_names_it(self):  # AC-4
+        sent = (("\n", "\n"), (13, "\n"), (curses.KEY_ENTER, "\n"), ("\x1b", "ESC"), (27, "ESC"), (127, "BS"),
+                (curses.KEY_BACKSPACE, "BS"), (curses.KEY_UP, "UP"), (curses.KEY_DOWN, "DOWN"), ("a", "a"), (97, "a"),
+                ("ý", "ý"), (195, ""), (curses.KEY_RESIZE, ""), ("\x07", ""), (-1, ""))
+        for got, key in sent:
+            self.assertEqual(loop._key(got, curses), key, got)
+
+    def test_ac_7_in_a_terminal_it_draws_the_overview_and_leaves_on_q(self):  # AC-7
+        seen, code = self.in_a_terminal(100, 30, [b"q"])
+        self.assertIn(b"overview", seen)
+        self.assertEqual(code, 0)
+
+    def test_ac_7_every_screen_draws_in_the_smallest_terminal(self):  # AC-7
+        keys = [b"n", b"\n", b"\x1b", b"f", b"\x1bOB", b"\n", b"?", b"p", b"h", b"q"]
+        seen, code = self.in_a_terminal(80, 24, keys)
+        for part in (b"overview", b"What needs you", b"Features by stage", b"evidence", b"Keys", b"Projects"):
+            self.assertIn(part, seen)
+        self.assertNotIn(b"needs 80x24", seen)
+        self.assertEqual(code, 0)
+
+    def in_a_terminal(self, columns: int, rows: int, keys: list[bytes]) -> tuple[bytes, int | None]:
+        """What `ahk board` wrote to a pseudo-terminal of that size, and its exit code: `keys` go in once the
+        overview stands."""
+        self.write(".harness/harness.toml", "")
+        self.feature("f1", "review", recorded=("story", "implementation"))
+        master, slave = pty.openpty()
+        try:
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
+            proc = self.ahk_board(stdin=slave, stdout=slave, stderr=slave)
+        finally:
+            os.close(slave)
+        try:
+            seen = self.read_until(master, lambda seen: b"overview" in seen)
+            if b"overview" in seen:
+                os.write(master, b"".join(keys))
+            seen += self.read_until(master, lambda new: proc.poll() is not None)
+            return seen, proc.poll()
+        finally:
+            proc.kill()
+            proc.wait()
+            os.close(master)
+
+    def read_until(self, master: int, done, seconds: float = 20) -> bytes:
+        """What the command wrote, read until `done(seen)` or the time is up. It is read all along: a command
+        whose last lines nobody reads cannot close its terminal, and so cannot leave."""
+        seen, until = b"", time.time() + seconds
+        while not done(seen) and time.time() < until:
+            if select.select([master], [], [], 0.1)[0]:
+                try:
+                    seen += os.read(master, 65536)
+                except OSError:  # Linux says so when the command has closed its side
+                    break
+        return seen
 
 
 if __name__ == "__main__":
