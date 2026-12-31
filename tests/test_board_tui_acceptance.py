@@ -92,6 +92,19 @@ class Views(unittest.TestCase):
     def test_ac_2_control_codes_are_removed(self):  # AC-2
         self.assertEqual(views.clean("Refuse \x1b[31mempty\x1b[0m note\x07\r\n"), "Refuse empty note")
 
+    def test_ac_2_direction_marks_are_removed(self):  # AC-2
+        marks = "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\u200e\u200f\u061c"
+        self.assertEqual(views.clean("Refund " + "".join(f"{m}x" for m in marks) + " note"), "Refund " + "x" * 12 + " note")
+        self.assertEqual(views.clean("ghi ch\u00fa \u2192 \u0111\u1ecf"), "ghi ch\u00fa \u2192 \u0111\u1ecf")
+
+    def test_ac_2_the_word_to_type_is_drawn_clean(self):  # AC-2
+        item = {**ITEM, "feature": "f1\x1b[31m\x07\u202e"}
+        state = {**loop.START, "screen": "n", "mode": "confirm", "key": "a", "reason": "why", "item": item}
+        drawn = loop.render(state, SNAP, [], [], [], "2026-12-31T10:00:00+00:00", 80, 24)
+        self.assertIn("Type f1 and Enter to go on. Anything else cancels.", drawn)
+        for mark in ("\x1b", "\x07", "\u202e"):
+            self.assertNotIn(mark, "".join(drawn))
+
     def test_ac_2_no_line_is_wider_than_the_terminal(self):  # AC-2
         now = "2026-12-31T10:00:00+00:00"
         screens = [views.overview(SNAP, [ITEM], 80), views.needs([ITEM], 0, now, 80),

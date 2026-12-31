@@ -7,7 +7,7 @@ import textwrap
 
 MIN_WIDTH, MIN_HEIGHT = 80, 24
 _ESCAPES = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[@-_]")
-_CONTROLS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+_CONTROLS = re.compile("[\\x00-\\x1f\\x7f-\\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")  # and the marks that turn the direction of text
 COUNTS = (("Features done", "feature_done"), ("Reviews sent back", "review_changes_requested"),
           ("Verify failed", "verify_failed"), ("Verify blocked", "verify_blocked"), ("Gates that asked", "gate_ask"))
 KEYS = (("h", "overview"), ("n", "what needs you"), ("f", "features by stage"), ("e", "evidence of the open feature"),
@@ -17,7 +17,8 @@ BAR = "h overview  n needs you  f features  e evidence  p projects  ? keys  q le
 
 
 def clean(text: object) -> str:
-    """A string from a repository, safe to draw: no escape sequence, no control character."""
+    """A string from a repository, safe to draw: no escape sequence, no control character, and in the order it
+    is stored (no mark that turns the direction of the text)."""
     return _CONTROLS.sub("", _ESCAPES.sub("", str(text if text is not None else ""))).strip()
 
 

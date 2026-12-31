@@ -75,7 +75,7 @@ ASKS = {"c": "confirm", "a": "accept", "r": "rework"}
 
 
 def _question(state: dict, item: dict, width: int) -> list[str]:
-    word = actions.confirm_word(item, state["key"])
+    word = views.clean(actions.confirm_word(item, state["key"]))
     who = views.clean(item.get("role") or item["stage"])
     lines = [f"{ASKS[state['key']]} · {who} · {views.clean(item['feature'])}", ""]
     if state["mode"] == "reason":
