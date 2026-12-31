@@ -213,6 +213,18 @@ class Decisions(BoardCase):
         self.assertEqual(actions.confirm_word(REVIEW, "r"), "y")
         self.assertEqual(actions.confirm_word(CONFIRM, "c"), "y")
 
+    def test_ac_4_a_review_is_proved_only_when_every_required_reviewer_approves(self):  # AC-4
+        self.feature("f1", "review")
+        self.write(".harness/features/f1/review/code-reviewer.json", json.dumps({"verdict": "approve"}))
+        self.write(".harness/features/f1/review/notes.v2.json", json.dumps({"verdict": "approve"}))
+        need = [{"role": "code-reviewer", "why": "always"}, {"role": "security-reviewer", "why": "auth"}]
+        with mock.patch.object(review, "required", return_value=need):
+            row = dict((name, (ok, why)) for name, ok, why in actions.evidence(self.repo, "f1"))["review"]
+        self.assertEqual(row, (False, "code-reviewer: approve, security-reviewer: missing"))
+        with mock.patch.object(review, "required", return_value=need[:1]):
+            row = dict((name, (ok, why)) for name, ok, why in actions.evidence(self.repo, "f1"))["review"]
+        self.assertEqual(row, (True, "code-reviewer: approve"))
+
     def test_ac_4_evidence_names_each_proof_and_never_raises(self):  # AC-4
         self.feature("f1", "review")
         rows = actions.evidence(self.repo, "f1")

@@ -114,13 +114,16 @@ def _row(name: str, check) -> tuple[str, bool, str]:
 
 
 def _reviews(repo: Path, fid: str) -> tuple[bool, str]:
-    folder = feature.feature_dir(repo, fid) / "review"
-    said = {}
-    for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
-        data = read_json(path)
-        said[path.stem] = data.get("verdict", "missing") if isinstance(data, dict) else "unreadable"
-    said.pop("base", None)
-    return bool(said) and set(said.values()) == {"approve"}, ", ".join(f"{r}: {v}" for r, v in said.items()) or "no verdict yet"
+    """Every reviewer the change calls for, and what each says. A verdict nobody asked for proves nothing; whether
+    an approval still fits the code is `ahk review status`."""
+    folder, said = feature.feature_dir(repo, fid) / "review", {}
+    for need in review.required(repo, fid):
+        try:
+            data = read_json(folder / f"{need['role']}.json")
+        except (OSError, ValueError):
+            data = "unreadable"
+        said[need["role"]] = data.get("verdict", "missing") if isinstance(data, dict) else data or "missing"
+    return set(said.values()) == {"approve"}, ", ".join(f"{role}: {verdict}" for role, verdict in said.items())
 
 
 def _verified(repo: Path, fid: str) -> tuple[bool, str]:
