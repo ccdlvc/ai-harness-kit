@@ -484,6 +484,13 @@ class Decisions(BoardCase):
         self.assertEqual(actions.confirm_word(REVIEW, "r"), "y")
         self.assertEqual(actions.confirm_word(CONFIRM, "c"), "y")
 
+    def test_ac_4_a_feature_is_not_busy_where_locks_do_not_work(self):  # AC-4
+        self.feature("f1", "review")
+        with mock.patch.object(feature.fcntl, "flock", side_effect=OSError("no locks on this mount")):
+            self.assertIs(feature.busy(self.repo, "f1"), False)  # `locked` goes on unserialized there, so may a decision
+        with mock.patch.object(feature.fcntl, "flock", side_effect=BlockingIOError()):
+            self.assertIs(feature.busy(self.repo, "f1"), True)
+
     def test_ac_4_the_gates_record_a_round_unless_told_to_only_read(self):  # AC-4
         self.feature("f1", "review")
         for ask in (claims.verdicts, review.status, checks.reviewers_approve):
@@ -596,6 +603,12 @@ class Steps(unittest.TestCase):
         state, calls = self.play(keys)
         self.assertEqual(calls, [("decide", self.ITEMS[0], "a", "about another change")])
         self.assertEqual(state["mode"], "result")
+
+    def test_ac_4_a_detail_opens_at_its_top_every_time(self):  # AC-4
+        state, _ = self.play(["n", "\n"])
+        self.assertEqual((state["mode"], state["scroll"]), ("detail", 0))
+        state, _ = self.play(["DOWN", "DOWN", "ESC", "\n"], state)
+        self.assertEqual((state["mode"], state["scroll"]), ("detail", 0))
 
     def test_ac_4_a_y_does_not_accept(self):  # AC-4
         state, calls = self.play(["n", "\n", "a"] + self.typed("why") + ["\n", "y", "\n"])  # an escalated review of f1
