@@ -416,6 +416,17 @@ class Decisions(BoardCase):
             self.assertEqual(actions.decide(self.repo, REVIEW, "r", "why"), "rework recorded for code-reviewer of f1")
             decide.assert_called_once_with(self.repo, "f1", "code-reviewer", "rework", "why")
 
+    def test_ac_4_a_fault_after_the_record_does_not_say_not_done(self):  # AC-4
+        for late in ("confirmed_checks", "next_action"):
+            with mock.patch.object(feature, "record") as record, mock.patch.object(feature, "next_action", return_value="x"), \
+                 mock.patch.object(feature, "confirmed_checks", return_value=[]), \
+                 mock.patch.object(feature, late, side_effect=ValueError("bad json")):
+                said = loop._decide(self.repo, self.repo, ("decide", CONFIRM, "c", ""))
+            record.assert_called_once_with(self.repo, "f1", "story", confirm=True)
+            self.assertEqual(said, "recorded story. What was confirmed and what is next could not be read: bad json")
+        with mock.patch.object(feature, "record", side_effect=feature.FeatureError("the judge is away")):
+            self.assertEqual(loop._decide(self.repo, self.repo, ("decide", CONFIRM, "c", "")), "not done: the judge is away")
+
     def test_ac_4_accept_wants_the_feature_id_the_others_a_y(self):  # AC-4
         self.assertEqual(actions.confirm_word(REVIEW, "a"), "f1")
         self.assertEqual(actions.confirm_word(REVIEW, "r"), "y")

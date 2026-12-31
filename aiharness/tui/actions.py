@@ -136,13 +136,22 @@ def decide(repo: Path, item: dict, key: str, reason: str) -> str:
         return f"{fid} is being written by another command: nothing was decided. Press the key again in a moment."
     if key == "c":
         feature.record(repo, fid, item["stage"], confirm=True)  # asks the judge again: its doubts may be others now
-        checks = feature.confirmed_checks(repo, fid, item["stage"])
-        what = ([f"You confirmed {len(checks)} check(s) the judge did not approve:"] + [f"- {c}" for c in checks]
-                if checks else ["The judge was asked again and refused no check: nothing was confirmed.",
-                                "What it said: .harness/ledger.jsonl"])
-        return "\n".join([f"recorded {item['stage']}. Next: {feature.next_action(repo, fid)}"] + what)
+        return _confirmed(repo, fid, item["stage"])
     review.decide(repo, fid, item["role"], CHOICES[key], reason)
     return f"{CHOICES[key]} recorded for {item['role']} of {fid}"
+
+
+def _confirmed(repo: Path, fid: str, stage: str) -> str:
+    """What to say once the stage is recorded. A fault from here on is about the words, not the decision."""
+    try:
+        checks = feature.confirmed_checks(repo, fid, stage)
+        after = feature.next_action(repo, fid)
+    except Exception as exc:  # recorded is recorded: the screen must not say "not done"
+        return f"recorded {stage}. What was confirmed and what is next could not be read: {exc}"
+    what = ([f"You confirmed {len(checks)} check(s) the judge did not approve:"] + [f"- {c}" for c in checks]
+            if checks else ["The judge was asked again and refused no check: nothing was confirmed.",
+                            "What it said: .harness/ledger.jsonl"])
+    return "\n".join([f"recorded {stage}. Next: {after}"] + what)
 
 
 def _row(name: str, check) -> tuple[str, bool, str]:
