@@ -59,11 +59,6 @@ class BoardTuiAcceptance(unittest.TestCase):
         # example: `ahk board` with stdin closed → the text `needs a terminal` and exit code 2
         raise NotImplementedError("AC-1 is not written yet")
 
-    def test_ac_4_calls_feature_record_repo_fid(self):  # AC-4
-        # AC-4: `c` calls `feature.record(repo, fid, stage, confirm=True)`; `a` and `r` call `review.decide(repo, fid, role, "accept" | "rework", reason)`. An empty reason, a confirmation word other than the expected one, or `Esc` calls neither. The expected word is the feature's id for accept and `y` for confirm and rework. (R3)
-        # example: `n`, `Enter`, `a`, a reason, `Enter`, `y`, `Enter` on an escalated review of `f1` → `review.decide` is not called and the screen says `cancelled: nothing was decided`
-        raise NotImplementedError("AC-4 is not written yet")
-
     def test_ac_5_waiting_repo_decide_false_returns(self):  # AC-5
         # AC-5: `waiting(repo, decide=False)` returns every item with `keys == ""`; on such an item the keys `a`, `c` and `r` leave the step function in the mode `detail` and return no call. (R3)
         # example: the same escalated review read with `decide=False` → the keys are empty
@@ -185,6 +180,44 @@ class Waiting(BoardCase):
         rows = {r["id"]: r for r in snap["features"]}
         self.assertEqual((rows["f1"]["stage"], rows["f1"]["done"], rows["f1"]["total"]), ("review", 2, 5))
         self.assertIn("unreadable state.json", rows["bad"]["error"])
+
+
+CONFIRM = {"kind": "confirm", "feature": "f1", "stage": "story", "role": None, "keys": "c"}
+REVIEW = {"kind": "review", "feature": "f1", "stage": "review", "role": "code-reviewer", "keys": "ar"}
+
+
+class Decisions(BoardCase):
+
+    def test_ac_4_confirm_records_the_stage_with_the_persons_yes(self):  # AC-4
+        with mock.patch.object(feature, "record") as record, mock.patch.object(feature, "next_action", return_value="x"):
+            said = actions.decide(self.repo, CONFIRM, "c", "")
+        record.assert_called_once_with(self.repo, "f1", "story", confirm=True)
+        self.assertIn("recorded story", said)
+
+    def test_ac_4_accept_and_rework_go_to_review_decide(self):  # AC-4
+        for key, choice in (("a", "accept"), ("r", "rework")):
+            with mock.patch.object(review, "decide") as decide:
+                actions.decide(self.repo, REVIEW, key, "the finding is about another change")
+            decide.assert_called_once_with(self.repo, "f1", "code-reviewer", choice, "the finding is about another change")
+
+    def test_ac_4_a_key_the_item_does_not_offer_decides_nothing(self):  # AC-4
+        with mock.patch.object(review, "decide") as decide, mock.patch.object(feature, "record") as record:
+            for item, key in ((CONFIRM, "a"), (REVIEW, "c"), ({**REVIEW, "keys": ""}, "a")):
+                with self.assertRaises(ValueError):
+                    actions.decide(self.repo, item, key, "why")
+        decide.assert_not_called()
+        record.assert_not_called()
+
+    def test_ac_4_accept_wants_the_feature_id_the_others_a_y(self):  # AC-4
+        self.assertEqual(actions.confirm_word(REVIEW, "a"), "f1")
+        self.assertEqual(actions.confirm_word(REVIEW, "r"), "y")
+        self.assertEqual(actions.confirm_word(CONFIRM, "c"), "y")
+
+    def test_ac_4_evidence_names_each_proof_and_never_raises(self):  # AC-4
+        self.feature("f1", "review")
+        rows = actions.evidence(self.repo, "f1")
+        self.assertEqual([name for name, _, _ in rows], ["RED → GREEN", "review", "verify", "mutation", "AC tests"])
+        self.assertTrue(all(isinstance(ok, bool) and isinstance(why, str) for _, ok, why in rows))
 
 
 if __name__ == "__main__":

@@ -83,3 +83,55 @@ def waiting(repo: Path, decide: bool = True) -> list[dict]:
     if not decide:
         items = [{**item, "keys": ""} for item in items]
     return sorted(items, key=lambda item: str(item["since"] or "9"))
+
+
+CHOICES = {"a": "accept", "r": "rework"}
+
+
+def confirm_word(item: dict, key: str) -> str:
+    """What the person types to go on. Accepting overrides a reviewer, so it takes the feature's id."""
+    return item["feature"] if key == "a" else "y"
+
+
+def decide(repo: Path, item: dict, key: str, reason: str) -> str:
+    """One decision of the person, through the function the CLI calls. Returns the line to show."""
+    if key not in item["keys"]:
+        raise ValueError(f"{item['kind']} of {item['feature']} offers no {key!r}")
+    fid = item["feature"]
+    if key == "c":
+        feature.record(repo, fid, item["stage"], confirm=True)
+        return f"recorded {item['stage']}. Next: {feature.next_action(repo, fid)}"
+    review.decide(repo, fid, item["role"], CHOICES[key], reason)
+    return f"{CHOICES[key]} recorded for {item['role']} of {fid}"
+
+
+def _row(name: str, check) -> tuple[str, bool, str]:
+    try:
+        ok, why = check()
+    except Exception as exc:  # a screen that looks at broken evidence shows the fault, it does not die of it
+        return name, False, f"cannot be read: {exc}"
+    return name, bool(ok), str(why)
+
+
+def _reviews(repo: Path, fid: str) -> tuple[bool, str]:
+    folder = feature.feature_dir(repo, fid) / "review"
+    said = {}
+    for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+        data = read_json(path)
+        said[path.stem] = data.get("verdict", "missing") if isinstance(data, dict) else "unreadable"
+    said.pop("base", None)
+    return bool(said) and set(said.values()) == {"approve"}, ", ".join(f"{r}: {v}" for r, v in said.items()) or "no verdict yet"
+
+
+def _verified(repo: Path, fid: str) -> tuple[bool, str]:
+    from ..verify import latest_signed
+    result = latest_signed(repo, fid)
+    outcome = result.get("outcome") if isinstance(result, dict) else None
+    return outcome == "pass", str(outcome or f"not run: ahk verify {fid}")
+
+
+def evidence(repo: Path, fid: str) -> list[tuple[str, bool, str]]:
+    from .. import mutation, redgreen, spectests
+    return [_row("RED → GREEN", lambda: redgreen.verdict(repo, fid)), _row("review", lambda: _reviews(repo, fid)),
+            _row("verify", lambda: _verified(repo, fid)), _row("mutation", lambda: mutation.verdict(repo, fid)),
+            _row("AC tests", lambda: spectests.acceptance_examples_tested(repo, fid))]
