@@ -661,7 +661,7 @@ class Command(BoardCase):
                     continue
         finally:
             locale.setlocale(locale.LC_CTYPE, before)
-        self.skipTest("this machine has neither C.UTF-8 nor en_US.UTF-8")
+        self.fail("this machine has neither C.UTF-8 nor en_US.UTF-8: the terminal tests cannot run, and that is no pass")
 
     def ahk_board(self, **kw) -> subprocess.Popen:
         """The command, in a terminal and a locale the test names: the caller's own (LC_ALL=C) decide nothing."""
