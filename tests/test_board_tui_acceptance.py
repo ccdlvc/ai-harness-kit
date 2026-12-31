@@ -452,9 +452,15 @@ class Steps(unittest.TestCase):
         self.assertEqual(state["mode"], "result")
 
     def test_ac_4_a_y_does_not_accept(self):  # AC-4
-        state, calls = self.play(["n", "\n", "a"] + self.typed("why") + ["\n", "y", "\n"])
+        state, calls = self.play(["n", "\n", "a"] + self.typed("why") + ["\n", "y", "\n"])  # an escalated review of f1
         self.assertEqual(calls, [])
+        with mock.patch("aiharness.review.decide") as decide:
+            for _, item, key, reason in calls:
+                actions.decide(KIT, item, key, reason)
+        decide.assert_not_called()
         self.assertEqual((state["mode"], state["message"]), ("browse", "cancelled: nothing was decided"))
+        drawn = loop.render(state, SNAP, self.ITEMS, [], [], "2026-12-31T10:00:00+00:00", 80, 24)
+        self.assertIn("cancelled: nothing was decided", drawn)
 
     def test_ac_4_an_empty_reason_goes_nowhere(self):  # AC-4
         state, calls = self.play(["n", "\n", "r", " ", "\n"])
