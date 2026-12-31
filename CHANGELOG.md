@@ -3,7 +3,7 @@
 Releases are git tags (`vX.Y.Z`) that match the plugin version in `plugin/.claude-plugin/plugin.json`.
 Earlier history: `git log`.
 
-## Unreleased
+## 0.8.3 — 2026-12-31
 
 - `ahk tests prove` runs the red for a change that holds no source file too (agent definitions, templates, documents)
   when a test changed with it. Before, it said "nothing to turn red". Tests that pass without such a change are named
