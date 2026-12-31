@@ -76,6 +76,18 @@ class BoardTuiAcceptance(unittest.TestCase):
                         "grep board aiharness/cli.py", "ahk status board", "ahk -x status board", "ahk --board"):
             self.assertIsNone(hooks._builtin_hit(command), command)
 
+    def test_ac_6_a_redirection_between_the_program_and_the_word_still_asks(self):  # AC-6
+        for command in ("ahk 2>/dev/null board", "ahk 2>&1 board", "ahk >out.txt board", "ahk >>out.txt board",
+                        "ahk <in.txt board", "ahk &>out.txt board", "ahk > out.txt board", "ahk >> out.txt board",
+                        "ahk < in.txt board", "ahk 2> err.txt board", "ahk 2>&1 -- board", "ahk board>out.txt",
+                        "ahk board 2>&1", "true & ahk board", "python3 -I -m aiharness 2>&1 board"):
+            self.assertEqual(hooks._builtin_hit(command), {"name": "human-decision", "always": "ask"}, command)
+
+    def test_ac_6_an_argument_named_as_the_module_is_not_the_program(self):  # AC-6
+        for command in ("rg aiharness -- board", "ls aiharness board", "cd aiharness && ls board",
+                        "ahk status 2>&1 board", "ahk > board", "ahk 2>board status", "grep -m aiharness board"):
+            self.assertIsNone(hooks._builtin_hit(command), command)
+
 
 SNAP = {"name": "shop", "error": None,
         "features": [{"id": "f1", "title": "Export notes", "stage": "review", "done": 2, "total": 5},
