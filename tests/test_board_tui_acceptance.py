@@ -8,6 +8,7 @@ import fcntl
 import curses
 import io
 import json
+import locale
 import os
 import pty
 import select
@@ -648,9 +649,25 @@ class Steps(unittest.TestCase):
 
 class Command(BoardCase):
 
+    def utf8(self) -> str:
+        """A UTF-8 locale this machine has: the screen writes its letters by the locale, the tests read UTF-8."""
+        before = locale.setlocale(locale.LC_CTYPE)
+        try:
+            for name in ("C.UTF-8", "en_US.UTF-8"):
+                try:
+                    locale.setlocale(locale.LC_CTYPE, name)
+                    return name
+                except locale.Error:
+                    continue
+        finally:
+            locale.setlocale(locale.LC_CTYPE, before)
+        self.skipTest("this machine has neither C.UTF-8 nor en_US.UTF-8")
+
     def ahk_board(self, **kw) -> subprocess.Popen:
+        """The command, in a terminal and a locale the test names: the caller's own (LC_ALL=C) decide nothing."""
+        env = {k: v for k, v in os.environ.items() if k != "LANG" and not k.startswith("LC_")}
         return subprocess.Popen([sys.executable, "-m", "aiharness", "board"], cwd=self.repo,
-                                env={**os.environ, "PYTHONPATH": str(KIT), "TERM": "xterm"}, **kw)
+                                env={**env, "PYTHONPATH": str(KIT), "TERM": "xterm", "LC_ALL": self.utf8()}, **kw)
 
     def test_ac_1_without_a_terminal_it_says_why_and_leaves_with_2(self):  # AC-1
         self.write(".harness/harness.toml", "")
