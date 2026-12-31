@@ -66,12 +66,13 @@ class BoardTuiAcceptance(unittest.TestCase):
 
     def test_ac_6_running_the_board_is_a_persons_decision(self):  # AC-6
         for command in ("ahk board", "bin/ahk board", "cd repo && /usr/local/bin/ahk board",
-                        "python3 -m aiharness board", "script -q /dev/null ahk board"):
+                        "python3 -m aiharness board", "script -q /dev/null ahk board", "ahk -- board",
+                        "ahk --verbose -- board", "bin/ahk -x board"):
             self.assertEqual(hooks._builtin_hit(command), {"name": "human-decision", "always": "ask"}, command)
 
     def test_ac_6_the_word_alone_is_not(self):  # AC-6
         for command in ('ahk context prepare "the board screen"', "ahk status board-tui", "ls aiharness/tui",
-                        "grep board aiharness/cli.py"):
+                        "grep board aiharness/cli.py", "ahk status board", "ahk -x status board", "ahk --board"):
             self.assertIsNone(hooks._builtin_hit(command), command)
 
 

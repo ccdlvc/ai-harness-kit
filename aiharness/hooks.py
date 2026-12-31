@@ -71,8 +71,10 @@ def _builtin_hit(command: str) -> dict | None:
         if not any(t.rsplit("/", 1)[-1] in ("ahk", "aiharness") for t in tokens) and "aiharness" not in part:
             continue
         words = set(tokens)
-        board = any(t.rsplit("/", 1)[-1] in ("ahk", "aiharness") and tokens[i + 1:i + 2] == ["board"]
-                    for i, t in enumerate(tokens))  # the screen decides on a key: only a person opens it
+        board = any(t.rsplit("/", 1)[-1] in ("ahk", "aiharness")
+                    and next((w for w in tokens[i + 1:] if not w.startswith("-")), None) == "board"
+                    for i, t in enumerate(tokens))  # the screen decides on a key: only a person opens it; the
+        # command is the first word after ahk that is no option (`ahk -- board`); ahk has no option with a value
         if board or any(DECISION_FLAG.match(t) for t in tokens) or any(a in words and b in words for a, b in DECISIONS):
             return {"name": "human-decision", "always": "ask"}
     if HARNESS_WRITE.search(command) or (".harness" in command and re.search(r"\bgit\b.*\b(?:checkout|restore|apply)\b",
