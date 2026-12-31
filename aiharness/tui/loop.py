@@ -9,7 +9,7 @@ from . import actions, views
 
 REFRESH = 5.0  # seconds between two readings of the repository
 START = {"screen": "h", "sel": 0, "mode": "browse", "key": "", "text": "", "reason": "", "message": "",
-         "feature": None, "scroll": 0}
+         "feature": None, "scroll": 0, "item": None}
 SCREENS = "hnfep?"
 NO_TERMINAL = ("ahk board needs a terminal: it is where a person looks and decides.\n"
                "The same without one: ahk status · ahk review status <id> · "
@@ -27,7 +27,7 @@ def _browse(state: dict, key: str, items: list[dict], rows: list[dict], projects
         return {**state, "sel": min(max(moved, 0), max(count - 1, 0))}, None
     if key == "\n" and state["sel"] < count:
         if state["screen"] == "n":
-            return {**state, "mode": "detail", "scroll": 0, "message": ""}, None
+            return {**state, "mode": "detail", "item": items[state["sel"]], "scroll": 0, "message": ""}, None
         if state["screen"] == "f":
             fid = rows[state["sel"]]["id"]
             return {**state, "screen": "e", "feature": fid}, ("feature", fid)
@@ -36,16 +36,20 @@ def _browse(state: dict, key: str, items: list[dict], rows: list[dict], projects
     return state, None
 
 
+def _closed(state: dict, message: str = "") -> dict:
+    """Back to the lists: the item that was open, and what was typed about it, are gone."""
+    return {**state, "mode": "browse", "item": None, "text": "", "key": "", "reason": "", "message": message}
+
+
 def step(state: dict, key: str, items: list[dict], rows: list[dict], projects: int) -> tuple[dict, tuple | None]:
-    """One key. Returns the next state and what the loop has to do: nothing, quit, open, or one decision."""
+    """One key. Returns the next state and what the loop has to do: nothing, quit, open, or one decision.
+    A decision is about `state["item"]`, the item the person opened: `items` is read again while they decide."""
     mode = state["mode"]
     if mode == "browse":
         return _browse(state, key, items, rows, projects)
-    if mode == "result":
-        return {**state, "mode": "browse", "message": ""}, None
-    if key == "ESC" or state["sel"] >= len(items):
-        return {**state, "mode": "browse", "text": "", "key": "", "reason": "", "message": ""}, None
-    item = items[state["sel"]]
+    item = state["item"]
+    if mode == "result" or key == "ESC" or item is None:
+        return _closed(state), None
     if mode == "detail":
         if key in ("UP", "DOWN"):
             return {**state, "scroll": max(state["scroll"] + (1 if key == "DOWN" else -1), 0)}, None
@@ -61,6 +65,5 @@ def step(state: dict, key: str, items: list[dict], rows: list[dict], projects: i
             return {**state, "text": "", "message": "a reason is required"}, None
         return {**state, "mode": "confirm", "reason": state["text"].strip(), "text": "", "message": ""}, None
     if state["text"] != actions.confirm_word(item, state["key"]):
-        return {**state, "mode": "browse", "text": "", "key": "", "reason": "",
-                "message": "cancelled: nothing was decided"}, None
+        return _closed(state, "cancelled: nothing was decided"), None
     return {**state, "mode": "result", "text": ""}, ("decide", item, state["key"], state["reason"])

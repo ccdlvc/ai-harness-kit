@@ -270,6 +270,24 @@ class Steps(unittest.TestCase):
             state, calls = self.play(keys)
             self.assertEqual((calls, state["mode"]), ([], "browse"))
 
+    def test_ac_4_a_decision_stays_on_the_item_the_person_opened(self):  # AC-4
+        self.assertIsNone(loop.START["item"])
+        for later in ([self.ITEMS[1], self.ITEMS[0]], []):  # the list is read again while the person decides
+            state, calls = self.play(["n", "\n"])
+            self.assertEqual(state["item"], self.ITEMS[0])
+            for key in ["DOWN", "a"] + self.typed("why") + ["\n"] + self.typed("f1"):
+                state, call = loop.step(state, key, later, self.ROWS, 2)
+                self.assertIsNone(call)
+                self.assertNotEqual(state["mode"], "browse")
+            state, call = loop.step(state, "\n", later, self.ROWS, 2)
+            self.assertEqual(call, ("decide", self.ITEMS[0], "a", "why"))
+            self.assertEqual(loop.step(state, "x", later, self.ROWS, 2)[0]["item"], None)
+
+    def test_ac_4_a_cancelled_decision_keeps_no_item(self):  # AC-4
+        for keys in (["n", "\n", "ESC"], ["n", "\n", "a", "x", "\n", "ESC"], ["n", "\n", "r", "x", "\n", "n", "\n"]):
+            state, calls = self.play(keys)
+            self.assertEqual((calls, state["mode"], state["item"]), ([], "browse", None))
+
     def test_ac_5_an_item_without_keys_takes_no_decision(self):  # AC-5
         self.ITEMS = [{**ITEM, "keys": ""}]
         state, calls = self.play(["n", "\n", "a", "c", "r"])
