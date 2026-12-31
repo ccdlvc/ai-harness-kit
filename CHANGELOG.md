@@ -3,6 +3,11 @@
 Releases are git tags (`vX.Y.Z`) that match the plugin version in `plugin/.claude-plugin/plugin.json`.
 Earlier history: `git log`.
 
+## Unreleased
+
+- `ahk init` proposes a layer `code` for source files no layer of the stack profile covers, such as
+  `src/receipts/`. Before, they were left out without a word, and no layer engineer was allowed to edit them.
+
 ## 0.8.3 — 2026-12-31
 
 - `ahk tests prove` runs the red for a change that holds no source file too (agent definitions, templates, documents)
