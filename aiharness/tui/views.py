@@ -71,7 +71,7 @@ def detail(item: dict, scroll: int, width: int, height: int) -> list[str]:
 
 def features(rows: list[dict], selected: int, width: int) -> list[str]:
     body, last = [], object()
-    for index, row in sorted(enumerate(rows), key=lambda pair: str(pair[1].get("stage") or "~")):
+    for index, row in enumerate(rows):  # in the order given, which is the order UP and DOWN move in
         if row.get("stage") != last:
             last = row.get("stage")
             body.append(clean(last) if last else "unreadable")

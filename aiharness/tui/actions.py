@@ -27,7 +27,8 @@ def _states(repo: Path) -> list[tuple[str, dict | None, str | None]]:
 
 
 def snapshot(repo: Path) -> dict:
-    """The numbers and rows of the screens. A feature that cannot be read is a row with its error."""
+    """The numbers and rows of the screens, the rows in the order they are drawn. A feature that cannot be read is
+    a row with its error."""
     rows = []
     for fid, state, error in _states(repo):
         if state is None:
@@ -38,6 +39,7 @@ def snapshot(repo: Path) -> dict:
                      "done": sum(1 for s in stages.values() if isinstance(s, dict) and s.get("status") == "recorded")})
     since = (_dt.datetime.fromisoformat(now_iso()) - WINDOW).isoformat()
     counts = Counter(e.get("type") for e in events.read(repo) if str(e.get("at", "")) >= since)
+    rows = sorted(rows, key=lambda r: (not r["stage"], str(r["stage"]), r["id"]))  # as drawn: by stage, unreadable last
     return {"name": repo.name, "features": rows, "events": dict(counts), "error": None}
 
 

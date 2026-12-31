@@ -177,6 +177,24 @@ class Waiting(BoardCase):
         self.assertIn("unreadable state.json", rows["bad"]["error"])
 
 
+    def test_ac_2_the_feature_list_moves_in_the_order_it_is_drawn(self):  # AC-2
+        self.feature("a", "story")
+        self.feature("b", "implementation", recorded=("story",))
+        self.write(".harness/features/c/state.json", "{not json")
+        self.feature("d", "implementation", recorded=("story",))
+        rows = actions.snapshot(self.repo)["features"]
+        self.assertEqual([r["id"] for r in rows], ["b", "d", "a", "c"])
+        marked = []
+        for selected in range(len(rows)):
+            lines = views.features(rows, selected, 80)
+            at = [n for n, line in enumerate(lines) if line.startswith(">")]
+            self.assertEqual(len(at), 1)
+            marked.append((at[0], lines[at[0]].split()[1]))
+        self.assertEqual([fid for _, fid in marked], ["b", "d", "a", "c"])
+        self.assertEqual([n for n, _ in marked], sorted(n for n, _ in marked))
+        drawn = views.features(list(reversed(rows)), 0, 80)  # the view draws what it is given, in that order
+        self.assertEqual([line[2:].split()[0] for line in drawn if line[:2] in ("> ", "  ")], ["c", "a", "d", "b"])
+
 CONFIRM = {"kind": "confirm", "feature": "f1", "stage": "story", "role": None, "keys": "c"}
 REVIEW = {"kind": "review", "feature": "f1", "stage": "review", "role": "code-reviewer", "keys": "ar"}
 
