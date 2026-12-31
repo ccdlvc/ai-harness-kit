@@ -43,13 +43,24 @@ def snapshot(repo: Path) -> dict:
     return {"name": repo.name, "features": rows, "events": dict(counts), "error": None}
 
 
+def _finding(found: object) -> list[str]:
+    """One finding as a reviewer writes it ({severity, file, line, problem, fix}): what is wrong and where, then
+    the fix on a line of its own. A finding in another shape is shown as it is."""
+    if not isinstance(found, dict):
+        return [str(found)]
+    where = str(found.get("file") or "") + (f":{found['line']}" if found.get("file") and found.get("line") else "")
+    head = " ".join(part for part in (str(found.get("severity") or ""), where) if part)
+    lines = [f"{head}  {found.get('problem') or ''}".strip() or str(found)]
+    return lines + ([f"  fix: {found['fix']}"] if found.get("fix") else [])
+
+
 def _findings(repo: Path, fid: str, role: str) -> list[str]:
     try:
         data = read_json(feature.feature_dir(repo, fid) / "review" / f"{role}.json")
     except (OSError, ValueError):
         return []
     found = data.get("findings") if isinstance(data, dict) else None
-    return [str(f.get("summary") or f.get("message") or f) for f in found] if isinstance(found, list) else []
+    return [line for f in found for line in _finding(f)] if isinstance(found, list) else []
 
 
 def waiting(repo: Path, decide: bool = True) -> list[dict]:

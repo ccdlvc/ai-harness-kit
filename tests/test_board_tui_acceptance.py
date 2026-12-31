@@ -102,6 +102,16 @@ class Views(unittest.TestCase):
             self.assertLessEqual(max(len(line) for line in lines), 80)
             self.assertNotIn("\x1b", "".join(lines))
 
+    def test_ac_2_a_long_finding_is_wrapped_not_cut(self):  # AC-2
+        problem = " ".join(f"word{n}" for n in range(40))
+        item = {**ITEM, "detail": [f"major a.py:1  {problem}", "  fix: do it"]}
+        lines = views.detail(item, 0, 80, 30)
+        self.assertLessEqual(max(len(line) for line in lines), 80)
+        self.assertEqual(lines[4][:19], "- major a.py:1  wor")
+        self.assertTrue(lines[5].startswith("  word"))
+        self.assertIn("word39", " ".join(lines))
+        self.assertIn("  fix: do it", lines)
+
     def test_ac_2_the_overview_counts_and_points_at_what_waits(self):  # AC-2
         text = "\n".join(views.overview(SNAP, [ITEM], 80))
         for part in ("shop", "Features done      6", "Reviews sent back  8", "Verify failed      2",
@@ -150,11 +160,15 @@ class Waiting(BoardCase):
     def test_ac_3_an_escalated_review_waits_with_both_keys(self):  # AC-3
         self.feature("f1", "review", recorded=("story", "implementation"), questions=(ESCALATED,))
         self.write(".harness/features/f1/review/code-reviewer.json",
-                   json.dumps({"verdict": "changes_requested", "findings": [{"summary": "an empty note is saved"}]}))
+                   json.dumps({"verdict": "changes_requested", "findings": [
+                       {"severity": "major", "file": "notes.py", "line": 3, "problem": "an empty note is saved",
+                        "fix": "refuse it", "owner": "code-engineer"},
+                       {"severity": "minor", "problem": "no file is named"}, "a finding in plain words", 7]}))
         item = actions.waiting(self.repo)[0]
         self.assertEqual((item["kind"], item["role"], item["keys"]), ("review", "code-reviewer", "ar"))
         self.assertEqual(item["since"], "2026-12-29T10:00:00+00:00")
-        self.assertEqual(item["detail"], ["an empty note is saved"])
+        self.assertEqual(item["detail"], ["major notes.py:3  an empty note is saved", "  fix: refuse it",
+                                          "minor  no file is named", "a finding in plain words", "7"])
 
     def test_ac_3_a_question_and_a_release_wait_with_their_command(self):  # AC-3
         self.feature("f1", "story", questions=(PLAIN,))

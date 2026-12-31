@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import re
+import textwrap
 
 MIN_WIDTH, MIN_HEIGHT = 80, 24
 _ESCAPES = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[@-_]")
@@ -62,7 +63,10 @@ def needs(items: list[dict], selected: int, now: str, width: int) -> list[str]:
 
 
 def detail(item: dict, scroll: int, width: int, height: int) -> list[str]:
-    body = [clean(item["text"]), ""] + [f"- {clean(line)}" for line in item.get("detail", [])]
+    body = [clean(item["text"]), ""]
+    for line in item.get("detail", []):  # wrapped, not cut: the page scrolls; an indented line goes on the one above
+        mark = "  " if str(line).startswith(" ") else "- "
+        body += textwrap.wrap(clean(line), max(width - 2, 1), initial_indent=mark, subsequent_indent="  ") or [mark]
     body = body[scroll:scroll + max(height - 4, 1)]
     keys = {"c": "c confirm", "a": "a accept", "r": "r send back"}
     foot = "  ".join(keys[k] for k in item["keys"]) or "run: " + clean(item["command"])
