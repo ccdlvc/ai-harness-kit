@@ -84,6 +84,15 @@ class BoardTuiAcceptance(unittest.TestCase):
                         "ahk board 2>&1", "true & ahk board", "python3 -I -m aiharness 2>&1 board"):
             self.assertEqual(hooks._builtin_hit(command), {"name": "human-decision", "always": "ask"}, command)
 
+    def test_ac_6_the_module_is_seen_in_every_plain_spelling(self):  # AC-6
+        for command in ("python3 -Bm aiharness board", "python3 -maiharness board", "python3 -m aiharness.__main__ board",
+                        "pypy3 -m aiharness board", "/usr/bin/python3.12 -Im aiharness -- board",
+                        "python3 -B -maiharness.__main__ 2>&1 board", "python3 -W ignore -m aiharness board"):
+            self.assertEqual(hooks._builtin_hit(command), {"name": "human-decision", "always": "ask"}, command)
+        for command in ("python3 -m aiharness.cli board", "python3 -m aiharness status board", "grep -Bm aiharness board",
+                        "python3 -maiharness.cli board", "python3 -m aiharnessx board", "python3 -c aiharness board"):
+            self.assertIsNone(hooks._builtin_hit(command), command)
+
     def test_ac_6_an_argument_named_as_the_module_is_not_the_program(self):  # AC-6
         for command in ("rg aiharness -- board", "ls aiharness board", "cd aiharness && ls board",
                         "ahk status 2>&1 board", "ahk > board", "ahk 2>board status", "grep -m aiharness board"):

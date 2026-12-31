@@ -63,18 +63,20 @@ def _simple_commands(command: str, background: str = "&") -> list[str]:
 
 
 REDIRECTION = re.compile(r"(?:(?<!\S)\d+)?(?:&>>?|>>?&?|<&?)\s*[^\s<>]*")  # `2>/dev/null`, `2>&1`, `> file`, `<file`, `&>file`
+MODULE = re.compile(r"-[A-Za-z]*m ?aiharness(?:\.__main__)?")  # `-m aiharness`, `-Bm aiharness`, `-maiharness.__main__`
 
 
 def _opens_board(command: str) -> bool:
     """Whether the command starts the kit's screen, which decides on a key, so only a person opens it: `board`
     is the first word after the program that is no option and no redirection (`ahk -- board`,
     `ahk 2>&1 board`; ahk has no option with a value). The program is `ahk` by any path, or the module
-    `aiharness` after `python… -m`: an argument of another command that is named `aiharness` is not it."""
+    `aiharness` (or its `__main__`) that a `python…` or `pypy…` runs with `-m`, alone, at the end of a group of
+    short options or with the module joined to it: an argument of another command named `aiharness` is not it."""
     for part in _simple_commands(command, r"(?<![<>])&(?!>)"):  # the `&` of `2>&1` and `&>file` ends no command
         tokens = REDIRECTION.sub(" ", re.sub(r"[\"'`()]", " ", part)).split()
         for i, token in enumerate(tokens):
-            module = (token == "aiharness" and tokens[i - 1:i] == ["-m"]
-                      and any(t.rsplit("/", 1)[-1].startswith("python") for t in tokens[:i - 1]))
+            module = (any(MODULE.fullmatch(form) for form in (token, " ".join(tokens[max(i - 1, 0):i + 1])))
+                      and any(t.rsplit("/", 1)[-1].startswith(("python", "pypy")) for t in tokens[:i]))
             if ((module or token.rsplit("/", 1)[-1] == "ahk")
                     and next((w for w in tokens[i + 1:] if not w.startswith("-")), None) == "board"):
                 return True

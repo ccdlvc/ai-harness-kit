@@ -90,6 +90,8 @@ waits for it as the CLI does: a lock is held for one read, modify and write.
 
 - No terminal, no screen (see Command).
 - The hook treats `ahk board` as `human-decision`, which always asks, when an agent runs it through its shell.
+  The module form counts too, however `-m` is written: `python3 -m aiharness`, `-Bm aiharness`, `-maiharness`,
+  `-m aiharness.__main__`, under `python…` or `pypy…`.
 - No flag skips the confirmation.
 
 Known limit: an agent that drives a real terminal can press keys. The same holds for typing the CLI commands
