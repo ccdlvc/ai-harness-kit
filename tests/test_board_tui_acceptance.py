@@ -64,10 +64,15 @@ class ConfirmationEvent(BoardCase):
 
 class BoardTuiAcceptance(unittest.TestCase):
 
-    def test_ac_6_the_hook_answers_human_decision(self):  # AC-6
-        # AC-6: the hook answers `human-decision` for the shell commands `ahk board`, `bin/ahk board` and `python3 -m aiharness board`, and answers nothing for `ahk status board-tui`. (R5)
-        # example: `ahk board` → `human-decision`; `ahk status board-tui` → no answer
-        raise NotImplementedError("AC-6 is not written yet")
+    def test_ac_6_running_the_board_is_a_persons_decision(self):  # AC-6
+        for command in ("ahk board", "bin/ahk board", "cd repo && /usr/local/bin/ahk board",
+                        "python3 -m aiharness board", "script -q /dev/null ahk board"):
+            self.assertEqual(hooks._builtin_hit(command), {"name": "human-decision", "always": "ask"}, command)
+
+    def test_ac_6_the_word_alone_is_not(self):  # AC-6
+        for command in ('ahk context prepare "the board screen"', "ahk status board-tui", "ls aiharness/tui",
+                        "grep board aiharness/cli.py"):
+            self.assertIsNone(hooks._builtin_hit(command), command)
 
 
 SNAP = {"name": "shop", "error": None,

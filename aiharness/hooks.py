@@ -71,7 +71,9 @@ def _builtin_hit(command: str) -> dict | None:
         if not any(t.rsplit("/", 1)[-1] in ("ahk", "aiharness") for t in tokens) and "aiharness" not in part:
             continue
         words = set(tokens)
-        if any(DECISION_FLAG.match(t) for t in tokens) or any(a in words and b in words for a, b in DECISIONS):
+        board = any(t.rsplit("/", 1)[-1] in ("ahk", "aiharness") and tokens[i + 1:i + 2] == ["board"]
+                    for i, t in enumerate(tokens))  # the screen decides on a key: only a person opens it
+        if board or any(DECISION_FLAG.match(t) for t in tokens) or any(a in words and b in words for a, b in DECISIONS):
             return {"name": "human-decision", "always": "ask"}
     if HARNESS_WRITE.search(command) or (".harness" in command and re.search(r"\bgit\b.*\b(?:checkout|restore|apply)\b",
                                                                               command)):
