@@ -119,10 +119,10 @@ here-document.
   `foo >$(ahk board)`, `echo "$(ahk 2>"a b" board)"`.
 - It asks on the safe side, whatever follows, when the first word after the program is one the shell expands
   (`ahk $(true) board`, `ahk $X`: it may expand to nothing) or a redirection target it cannot read to its end
-  (a `$(...)` with another `(` inside, a `<(...)`). An expanded word counts only where the program begins its
-  command: at the start, after `;`, `&&`, `|`, a bracket, `then`, `do`, `sh -c`, `eval`, behind assignments,
-  `env` and the like. As an argument of another command the program is a name (`grep -rn ahk $DIR`,
-  `echo "ahk $VERSION"`), and only the word `board` itself asks there.
+  (a `$(...)` with another `(` inside, a `<(...)`).
+  This also asks where `ahk` is only an argument of another command (`ln -sf "$KIT/bin/ahk" "$BIN_DIR/ahk"`,
+  `grep -rn ahk $DIR`): a rule that asked only where the program begins its command was tried and let real starts
+  of the screen through (`MSG="a b" ahk $X`, `sudo -u root ahk $X`), so it was taken out again.
 - It does not see: a command word or a program name spelled with quotes or a backslash inside it, or as a
   pattern where a file of that name is (`b""oard`, `bo\ard`, `boar[d]`, `a""hk`); a program held in a variable
   or named by `eval`, an alias or a script; a target with a blank inside a quoted command line whose quotes
