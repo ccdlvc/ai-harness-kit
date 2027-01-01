@@ -649,6 +649,21 @@ class Decisions(BoardCase):
             said = loop._decide(self.repo, self.repo, ("decide", REVIEW, "a", "why"))
         self.assertEqual((said, self.on_disk()[:2]), (f"accept {check}", ("approve", ["Q1"])))
 
+    def test_ac_4_a_decision_another_terminal_made_first_is_not_named_as_this_one(self):  # AC-4
+        self.escalated()
+        real, other = feature.locked, [("accept", "decided in the other terminal")]
+
+        def other_first(repo, fid):  # the lock goes to the other terminal, which closes the question, then to us
+            if other:
+                review.decide(repo, fid, "code-reviewer", *other.pop())
+            return real(repo, fid)
+
+        before = self.on_disk()[2]
+        with mock.patch.object(feature, "locked", side_effect=other_first):
+            said = loop._decide(self.repo, self.repo, ("decide", REVIEW, "r", "why"))
+        self.assertEqual(said, "not done: nothing to decide: code-reviewer says 'approve'")  # no rework was recorded
+        self.assertEqual(self.on_disk(), ("approve", [], before + 1))
+
     def test_ac_4_a_review_decision_that_wrote_nothing_says_not_done(self):  # AC-4
         self.escalated()
         before = self.on_disk()

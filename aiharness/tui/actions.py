@@ -149,7 +149,9 @@ def _recorded(repo: Path, fid: str, stage: str) -> bool:
 
 def _confirm(repo: Path, fid: str, stage: str) -> str:
     """Records the stage with the person's yes. A fault of `feature.record` after it saved the stage (its
-    events come after the save) is not "not done": the state says what happened."""
+    events come after the save) is not "not done": the state says what happened. The state before is read
+    outside the feature's lock, unlike in `_review`: `feature.record` asks the judge, which must not wait
+    under the lock. A stage another command records in that moment is named as recorded here."""
     before = _recorded(repo, fid, stage)
     try:
         feature.record(repo, fid, stage, confirm=True)  # asks the judge again: its doubts may be others now
@@ -176,17 +178,20 @@ def _decided(repo: Path, fid: str, role: str) -> tuple | None:
 def _review(repo: Path, fid: str, role: str, choice: str, reason: str) -> str:
     """Accepts the reviewer's findings or sends the work back. After a fault the line says what is on disk:
     nothing written is "not done"; the question closed is the decision recorded (only the round's bookkeeping
-    is left); anything between is a decision that is half written, which the person has to look at."""
-    before = _decided(repo, fid, role)
-    try:
-        review.decide(repo, fid, role, choice, reason)
-    except Exception as exc:
-        after = _decided(repo, fid, role)
-        if before is not None and after == before:
-            raise  # the screen says "not done" with these words
-        if before and after and before[2] and not after[2]:
-            return f"{choice} recorded for {role} of {fid}, but then: {exc}"
-        return f"{choice} may have been recorded for {role} of {fid}, but then: {exc}\ncheck: ahk review status {fid}"
+    is left); anything between is a decision that is half written, which the person has to look at. Before,
+    decision and after are read under the feature's lock (`review.decide` takes it again), so that what
+    another terminal decides meanwhile is not taken for this decision."""
+    with feature.locked(repo, fid):
+        before = _decided(repo, fid, role)
+        try:
+            review.decide(repo, fid, role, choice, reason)
+        except Exception as exc:
+            after = _decided(repo, fid, role)
+            if before is not None and after == before:
+                raise  # the screen says "not done" with these words
+            if before and after and before[2] and not after[2]:
+                return f"{choice} recorded for {role} of {fid}, but then: {exc}"
+            return f"{choice} may have been recorded for {role} of {fid}, but then: {exc}\ncheck: ahk review status {fid}"
     return f"{choice} recorded for {role} of {fid}"
 
 
