@@ -126,6 +126,8 @@ class BoardTuiAcceptance(unittest.TestCase):
     def test_ac_6_quotes_inside_a_quoted_substitution_are_its_own(self):  # AC-6
         for command in ('foo 2>"$(ahk 2>"a b" X)"', 'echo "$(ahk 2>"a b" X)"', 'foo 2>"$(ahk 2>" 1>$(true) " X)"',
                         'foo 2>"$(python3 -m aiharness >&\t"$(mktemp)" `true` X)"', 'x="$(echo "a" | ahk 2>"a b" X)"',
+                        # only the text inside the quotes, read again as a command, shows these
+                        """echo a >"$(ahk 2>'a b' X)\"""", """cat <"$(ahk 2>'a b' X)\"""", 'foo >"$(ahk 2>"a b" X)"',
                         # a quote left open in a substitution before: the target is read by its own quotes too
                         "`x '`; ahk 2>'a b' X", "`x '`; foo >`a;ahk 2>>'a b' X 2>&1`", "`x \"`; ahk 2>\"a b\" -- X"):
             command = command.replace("X", "board")
@@ -297,6 +299,13 @@ class Waiting(BoardCase):
     def test_ac_5_another_project_offers_no_key(self):  # AC-5
         self.feature("f1", "review", questions=(ESCALATED,))
         self.assertEqual(self.kinds(decide=False), [("f1", "review", "")])
+
+    def test_ac_3_an_event_seven_days_old_to_the_second_is_counted(self):  # AC-3
+        stamped = [("2026-12-24T10:00:00+00:00", "on the bound"), ("2026-12-24T09:59:59+00:00", "a second older")]
+        self.write(".harness/events.jsonl", "".join(
+            json.dumps({"at": at, "type": "feature_done", "feature": name}) + "\n" for at, name in stamped))
+        with mock.patch.object(actions, "now_iso", return_value="2026-12-31T10:00:00+00:00"):
+            self.assertEqual(actions.snapshot(self.repo)["events"].get("feature_done", 0), 1)
 
     def test_ac_3_the_snapshot_counts_seven_days_and_survives_a_broken_state(self):  # AC-3
         self.feature("f1", "review", recorded=("story", "implementation"))
@@ -573,10 +582,10 @@ class Decisions(BoardCase):
 
     def test_ac_4_a_feature_another_command_writes_is_not_decided(self):  # AC-4
         self.feature("f1", "review", questions=(ESCALATED,))
-        self.assertFalse(feature.busy(self.repo, "f1"))
-        self.assertFalse(feature.busy(self.repo, "no-such-feature"))
+        self.assertIs(feature.busy(self.repo, "f1"), False)
+        self.assertIs(feature.busy(self.repo, "no-such-feature"), False)  # an answer, not nothing
         with feature.locked(self.repo, "f1"):
-            self.assertFalse(feature.busy(self.repo, "f1"))  # this thread holds it: it may write
+            self.assertIs(feature.busy(self.repo, "f1"), False)  # this thread holds it: it may write
             other = []
             thread = threading.Thread(target=lambda: other.append(feature.busy(self.repo, "f1")))
             thread.start()
@@ -947,6 +956,25 @@ class Command(BoardCase):
         self.assertEqual(proc.returncode, 2)
         for part in ("needs a terminal", "ahk status", "ahk review decide"):
             self.assertIn(part, said)
+
+    def test_ac_1_one_end_that_is_no_terminal_is_enough_to_leave_with_2(self):  # AC-1
+        for stdin, stdout in ((True, False), (False, True)):
+            with mock.patch.object(sys.stdin, "isatty", return_value=stdin), redirect_stdout(io.StringIO()) as said, \
+                    mock.patch.object(said, "isatty", return_value=stdout), \
+                    mock.patch.object(curses, "wrapper") as opened:  # `said` is sys.stdout here: its answer counts
+                self.assertEqual(loop.main(self.repo), 2)
+            opened.assert_not_called()
+            self.assertIn("needs a terminal", said.getvalue())
+
+    def test_ac_4_keys_are_read_as_bytes_where_the_terminal_does_not_speak_utf_8(self):  # AC-4
+        self.write(".harness/harness.toml", "")
+        screen = mock.MagicMock()  # it has get_wch, as every curses window has
+        screen.getmaxyx.return_value = (24, 80)
+        screen.getch.side_effect = [ord("q")]  # one key: a loop that does not end on it fails, it does not spin
+        screen.get_wch.side_effect = AssertionError("a wide character was asked for in an ASCII terminal")
+        with mock.patch.object(locale, "nl_langinfo", return_value="US-ASCII"):
+            self.assertEqual(loop._run(screen, curses, self.repo), 0)
+        screen.getch.assert_called_once_with()
 
     def test_ac_2_the_page_shows_the_question_being_asked(self):  # AC-2
         state = {**loop.START, "screen": "n", "mode": "confirm", "key": "a", "reason": "about another change",

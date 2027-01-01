@@ -85,10 +85,11 @@ def _without_redirections(command: str) -> str:
     again: list[str] = []
 
     def cut(found: re.Match) -> str:
-        if found["kept"]:
-            if found[0][0] in "\"'":
-                again.append(found[0][1:-1])
-            return found[0]
+        kept = found["kept"]
+        if kept:
+            if kept[0] in "\"'":
+                again.append(kept[1:-1])
+            return kept
         if re.search(r"""["'`]|\$\(""", found["target"]):
             again.append(found["target"])
         return f" {UNREAD} " if found.string[found.end():found.end() + 1] in ('"', "'", "`", "(") else " "
