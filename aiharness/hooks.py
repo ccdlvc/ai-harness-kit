@@ -73,6 +73,8 @@ QUOTED_TARGET = re.compile(r"""(?:(?<!\S)\d+)?(?:&>>?|>>?&?|<&?)[ \t]*(?:"[^"\n]
 WHOLE_REDIRECTION = re.compile(rf"""(?P<kept>{_QUOTED})|(?:(?<!\S)\d+)?(?:&>>?|>>?&?|<&?)[ \t]*"""
                                rf"""(?P<target>(?:{_QUOTED}|\$\([^()"'`]*\)|`[^`]*`|[^\s<>;|&"'`()\\])*)""", re.S)
 UNREAD = "\x00"  # stands for a redirection whose target is not read to its end
+ARGUMENT = "\x01"  # stands before a quoted text that is read again and is no command line as far as is known
+COMMAND_TEXT = re.compile(r"(?<!\S)(?:-[A-Za-z]*c|eval)[ \t]+$")  # `sh -c`, `bash -lc`, `eval` before a quoted text
 
 
 def _without_redirections(command: str) -> str:
@@ -81,13 +83,15 @@ def _without_redirections(command: str) -> str:
     (`sh -c "ahk 2>$(mktemp) board"`, `>$(a; b)`): what is inside is read again as lines of its own, after the
     command. A target that cannot be read to its end (a `$(...)` with a quote or another `(` in it, a `<(...)`,
     a quote that is not closed) would need a real shell parser: `UNREAD` stands in its place, and
-    `_opens_board` asks when that is where `board` could be."""
+    `_opens_board` asks when that is where `board` could be. A quoted text that follows no `-c` or `eval` is
+    read again behind `ARGUMENT`: its first word begins no command."""
     again: list[str] = []
 
     def cut(found: re.Match) -> str:
         if found["kept"]:
             if found[0][0] in "\"'":
-                again.append(found[0][1:-1])
+                line = COMMAND_TEXT.search(found.string, max(found.start() - 16, 0), found.start())
+                again.append(found[0][1:-1] if line else f"{ARGUMENT} {found[0][1:-1]}")
             return found[0]
         if re.search(r"""["'`]|\$\(""", found["target"]):
             again.append(found["target"])
@@ -100,23 +104,47 @@ MODULE = re.compile(r"-[A-Za-z]*m ?aiharness(?:\.__main__)?")  # `-m aiharness`,
 COMMAND_END = r"(?<![<>])&(?!>)"  # the `&` of `2>&1` and `&>file` ends no command
 
 
+BRACKETS = ("(", ")", "`")
+# after these a command begins: a bracket, a word of the shell's grammar, and what takes a command line as the
+# next word (`sh -c`, `bash -lc`, `eval`), whose quotes may end anywhere (`sh -c "ahk "$X" board"`)
+OPENER = re.compile(r"[()`{!]|if|then|else|elif|while|until|do|time|eval|-[A-Za-z]*c")
+# what may stand before the program of a simple command: an option, a word the shell expands, an unread
+# redirection, an assignment, a command that runs its arguments
+LEADING = re.compile(rf"[-$]|{UNREAD}$|\w+\+?=|(?:env|command|exec|nohup|sudo)$")
+
+
 def _words(text: str) -> list[str]:
-    """The words of a simple command: quotes and brackets stand between words, and a backtick that begins a
-    word is a `$`, as a `$(...)` leaves one: what follows it is expanded by the shell."""
-    return re.sub(r"[\"'`()]", " ", re.sub(r"(?<!\S)`", " $ ", text)).split()
+    """The words of a simple command: quotes stand between words, a bracket or a backtick is a word of its
+    own, and a backtick that begins a word is a `$` first, as a `$(...)` leaves one: what follows it is
+    expanded by the shell."""
+    return re.sub(r"[`()]", r" \g<0> ", re.sub(r"[\"']", " ", re.sub(r"(?<!\S)`", " $ `", text))).split()
+
+
+def _begins(tokens: list[str]) -> list[bool]:
+    """For each word, whether a simple command may begin with it: nothing stands before it but what `LEADING`
+    names, since the start or the last `OPENER`."""
+    # ponytail: a closing bracket opens too (`x) cmd` in a `case`); pair the brackets if that asks too often
+    found, begins = [], True
+    for token in tokens:
+        found.append(begins)
+        begins = bool(OPENER.fullmatch(token)) or begins and bool(LEADING.match(token))
+    return found
 
 
 def _starts_board(tokens: list[str]) -> bool:
     """Whether the words of one simple command start the screen: the first word after the program that is no
-    option is `board`, a target that was not read, or a word the shell expands (`$(...)`, `$X`), to nothing
+    option is `board` or a target that was not read, or, where the program begins the command (as an argument
+    of another it is a name: `grep -rn ahk $DIR`), a word the shell expands (`$(...)`, `$X`), to nothing
     perhaps, and then `board` may be the next. Read from the end, so that a long line is read once."""
+    begins = [begin for token, begin in zip(tokens, _begins(tokens)) if token not in BRACKETS]
+    tokens = [token for token in tokens if token not in BRACKETS]
     after = None  # the first word behind the one looked at that is no option
     python = next((i for i, t in enumerate(tokens) if t.rsplit("/", 1)[-1].startswith(("python", "pypy"))), len(tokens))
     for i in range(len(tokens) - 1, -1, -1):
         token = tokens[i]
-        if after and (after in ("board", UNREAD) or after[0] == "$") and (token.rsplit("/", 1)[-1] == "ahk" or (
-                any(MODULE.fullmatch(form) for form in (token, " ".join(tokens[max(i - 1, 0):i + 1])))
-                and python < i)):
+        module = python < i and any(MODULE.fullmatch(form) for form in (token, " ".join(tokens[max(i - 1, 0):i + 1])))
+        program = i if token.rsplit("/", 1)[-1] == "ahk" else python if module else None
+        if after and program is not None and (after in ("board", UNREAD) or after[0] == "$" and begins[program]):
             return True
         if not token.startswith("-"):
             after = token
@@ -137,21 +165,25 @@ def _opens_board(command: str) -> bool:
     """Whether the command starts the kit's screen, which decides on a key, so only a person opens it: `board`
     is the first word after the program that is no option and no redirection (`ahk -- board`,
     `ahk 2>&1 board`; ahk has no option with a value), or what stands there may hide it: a redirection whose
-    target cannot be read, a word the shell expands. The program is `ahk` by any path, or the module `aiharness` (or its `__main__`)
-    that a `python…` or `pypy…` runs with `-m`, alone, at the end of a group of short options or with the
-    module joined to it: an argument of another command named `aiharness` is not it.
+    target cannot be read, a word the shell expands (that one only where the program begins its command). The
+    program is `ahk` by any path, or the module `aiharness` (or its `__main__`) that a `python…` or `pypy…`
+    runs with `-m`, alone, at the end of a group of short options or with the module joined to it: an argument
+    of another command named `aiharness` is not it.
 
-    The command is read twice, and either reading may ask. The first knows quotes and whole redirections. It
+    The command is read twice, and either reading may ask. The first knows quotes and whole redirections, and
+    takes a `\\` at the end of a line as joining it to the next, and again as not doing so after a comment. It
     is wrong where the quotes are not what they seem (an apostrophe in a comment or a here-document, a quote
     inside a `"$(...)"`), so the second takes each line as it stands, three ways: joined to the next by a `\\`
     at its end, not joined, and joined unless the line holds a comment (a comment does not go on, the command
     after it may). A quote is a character there, and a redirection goes to one bare word, or to a text in
     quotes on that line. In both `>|` is read as `>`, and `>&-` ends where it stands, as in the shell (`2>&-board`)."""
     command = re.sub(r"([<>]&-)", r"\1 ", command.replace(">|", ">"))
+    ended = _comments_ended(command)
     return (any(_starts_board(REDIRECTION.sub(" ", " ".join(_words(part))).split())
-                for part in _simple_commands(_without_redirections(command), COMMAND_END))
+                for lines in {command, ended}
+                for part in _simple_commands(_without_redirections(lines), COMMAND_END))
             or any(_starts_board(_words(REDIRECTION.sub(" ", text)))
-                   for lines in (command, re.sub(r"\\(\r?\n)", r"\1", command), _comments_ended(command))
+                   for lines in (command, re.sub(r"\\(\r?\n)", r"\1", command), ended)
                    for part in _simple_commands(lines, COMMAND_END)
                    for text in (part, QUOTED_TARGET.sub(" ", part))))
 
