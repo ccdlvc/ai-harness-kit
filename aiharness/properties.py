@@ -12,8 +12,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from . import changes, config, evidence
-from .util import read_json
+from . import config
 
 IDS = re.compile(r"\b(?:PROP|INV)-\d+\b")
 FORMAL_SPECS = ("**/*.tla", "**/*.cfg", "**/*.dfy", "**/*.smt2", "**/*.als", "**/*.lean", "**/*.v", "**/*.thy",

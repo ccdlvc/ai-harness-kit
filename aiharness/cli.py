@@ -10,11 +10,10 @@ import sys
 import tomllib
 from pathlib import Path
 
-from . import (changes, claims, config, context, doctor, egress, evals, experience, feature, feedback, hooks,
+from . import (claims, config, context, doctor, egress, evals, experience, feature, feedback, hooks,
                init, inplace, install, mutation, properties, redgreen, testaudit,
                components, guardrails, intake, mcp_server, notify, plan, replay, review, skills, stack,
                update, verify)
-from . import judge as judge_mod
 from .judge import calibrate, ledger
 from .knowledge.redact import sensitive_fields
 from .knowledge import cross, harvest, publish, scopes, search as ksearch, wiki
