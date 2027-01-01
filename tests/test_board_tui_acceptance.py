@@ -121,6 +121,13 @@ class BoardTuiAcceptance(unittest.TestCase):
                         "ahk >$(mktemp)\nboard"):
             self.assertIsNone(hooks._builtin_hit(command), command)
 
+    def test_ac_6_a_closed_descriptor_ends_before_the_word_joined_to_it(self):  # AC-6
+        for command in ("ahk 2>&-board", "ahk >&-board", "ahk <&-board x", "python3 -m aiharness 2>&-board",
+                        'sh -c "ahk 2>&-board"', "ahk 2>&- board"):  # bash reads `2>&-` and then the word
+            self.assertEqual(hooks._builtin_hit(command), {"name": "human-decision", "always": "ask"}, command)
+        for command in ("ahk status 2>&-board", "ahk 2>&-status board", "ls 2>&-board"):
+            self.assertIsNone(hooks._builtin_hit(command), command)
+
     def test_ac_6_the_module_is_seen_in_every_plain_spelling(self):  # AC-6
         for command in ("python3 -Bm aiharness board", "python3 -maiharness board", "python3 -m aiharness.__main__ board",
                         "pypy3 -m aiharness board", "/usr/bin/python3.12 -Im aiharness -- board",

@@ -125,8 +125,8 @@ def _opens_board(command: str) -> bool:
     is wrong where the quotes are not what they seem (an apostrophe in a comment or a here-document, a quote
     inside a `"$(...)"`), so the second takes each line as it stands, joined to the next by a `\\` at its end
     and not joined (a comment does not go on): a quote is a character there, and a redirection goes to one
-    bare word. `>|` is read as `>` in both."""
-    command = command.replace(">|", ">")
+    bare word. In both `>|` is read as `>`, and `>&-` ends where it stands, as in the shell (`2>&-board`)."""
+    command = re.sub(r"([<>]&-)", r"\1 ", command.replace(">|", ">"))
     return (any(_starts_board(REDIRECTION.sub(" ", re.sub(r"[\"'`()]", " ", part)).split())
                 for part in _simple_commands(_without_redirections(command), COMMAND_END))
             or any(_starts_board(re.sub(r"[\"'`()]", " ", REDIRECTION.sub(" ", part)).split())
