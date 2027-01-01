@@ -128,6 +128,15 @@ class BoardTuiAcceptance(unittest.TestCase):
         for command in ("ahk status 2>&-board", "ahk 2>&-status board", "ls 2>&-board"):
             self.assertIsNone(hooks._builtin_hit(command), command)
 
+    def test_ac_6_a_word_the_shell_expands_right_after_the_program_asks(self):  # AC-6
+        for command in ("ahk $(true) board", "ahk `true` board", "ahk $EMPTY board", 'ahk "$@"', "ahk ${X:-} board",
+                        "ahk 2>&-$(true) board", "ahk 2>&- `true` board", "python3 -m aiharness -v $(true) board",
+                        "{ python3 -m aiharness 2>&-$(true) board; }", "foo >`env ahk 2>&-$(true) board`"):
+            self.assertEqual(hooks._builtin_hit(command), {"name": "human-decision", "always": "ask"}, command)
+        for command in ("git commit -m 'run `ahk` first'", "ahk status $(true) board", "echo $(ahk status) board",
+                        "x=`ahk status`", "ahk status \"$feature\"", "ls $HOME board"):
+            self.assertIsNone(hooks._builtin_hit(command), command)
+
     def test_ac_6_the_module_is_seen_in_every_plain_spelling(self):  # AC-6
         for command in ("python3 -Bm aiharness board", "python3 -maiharness board", "python3 -m aiharness.__main__ board",
                         "pypy3 -m aiharness board", "/usr/bin/python3.12 -Im aiharness -- board",

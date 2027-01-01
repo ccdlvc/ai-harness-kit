@@ -97,14 +97,21 @@ MODULE = re.compile(r"-[A-Za-z]*m ?aiharness(?:\.__main__)?")  # `-m aiharness`,
 COMMAND_END = r"(?<![<>])&(?!>)"  # the `&` of `2>&1` and `&>file` ends no command
 
 
+def _words(text: str) -> list[str]:
+    """The words of a simple command: quotes and brackets stand between words, and a backtick that begins a
+    word is a `$`, as a `$(...)` leaves one: what follows it is expanded by the shell."""
+    return re.sub(r"[\"'`()]", " ", re.sub(r"(?<!\S)`", " $ ", text)).split()
+
+
 def _starts_board(tokens: list[str]) -> bool:
-    """Whether the words of one simple command start the screen: `board` (or a target that was not read) is the
-    first word after the program that is no option. Read from the end, so that a long line is read once."""
+    """Whether the words of one simple command start the screen: the first word after the program that is no
+    option is `board`, a target that was not read, or a word the shell expands (`$(...)`, `$X`), to nothing
+    perhaps, and then `board` may be the next. Read from the end, so that a long line is read once."""
     after = None  # the first word behind the one looked at that is no option
     python = next((i for i, t in enumerate(tokens) if t.rsplit("/", 1)[-1].startswith(("python", "pypy"))), len(tokens))
     for i in range(len(tokens) - 1, -1, -1):
         token = tokens[i]
-        if after in ("board", UNREAD) and (token.rsplit("/", 1)[-1] == "ahk" or (
+        if after and (after in ("board", UNREAD) or after[0] == "$") and (token.rsplit("/", 1)[-1] == "ahk" or (
                 any(MODULE.fullmatch(form) for form in (token, " ".join(tokens[max(i - 1, 0):i + 1])))
                 and python < i)):
             return True
@@ -116,8 +123,8 @@ def _starts_board(tokens: list[str]) -> bool:
 def _opens_board(command: str) -> bool:
     """Whether the command starts the kit's screen, which decides on a key, so only a person opens it: `board`
     is the first word after the program that is no option and no redirection (`ahk -- board`,
-    `ahk 2>&1 board`; ahk has no option with a value), or a redirection stands there whose target cannot be
-    read, which may hide it. The program is `ahk` by any path, or the module `aiharness` (or its `__main__`)
+    `ahk 2>&1 board`; ahk has no option with a value), or what stands there may hide it: a redirection whose
+    target cannot be read, a word the shell expands. The program is `ahk` by any path, or the module `aiharness` (or its `__main__`)
     that a `python…` or `pypy…` runs with `-m`, alone, at the end of a group of short options or with the
     module joined to it: an argument of another command named `aiharness` is not it.
 
@@ -127,9 +134,9 @@ def _opens_board(command: str) -> bool:
     and not joined (a comment does not go on): a quote is a character there, and a redirection goes to one
     bare word. In both `>|` is read as `>`, and `>&-` ends where it stands, as in the shell (`2>&-board`)."""
     command = re.sub(r"([<>]&-)", r"\1 ", command.replace(">|", ">"))
-    return (any(_starts_board(REDIRECTION.sub(" ", re.sub(r"[\"'`()]", " ", part)).split())
+    return (any(_starts_board(REDIRECTION.sub(" ", " ".join(_words(part))).split())
                 for part in _simple_commands(_without_redirections(command), COMMAND_END))
-            or any(_starts_board(re.sub(r"[\"'`()]", " ", REDIRECTION.sub(" ", part)).split())
+            or any(_starts_board(_words(REDIRECTION.sub(" ", part)))
                    for lines in (command, re.sub(r"\\(\r?\n)", r"\1", command))
                    for part in _simple_commands(lines, COMMAND_END)))
 
