@@ -123,7 +123,11 @@ here-document.
 - It does not see: a command word or a program name spelled with quotes or a backslash inside it, or as a
   pattern where a file of that name is (`b""oard`, `bo\ard`, `boar[d]`, `a""hk`); a program held in a variable
   or named by `eval`, an alias or a script; a target with a blank inside a quoted command line whose quotes
-  are escaped (`sh -c "ahk 2>\"a b\" board"`).
+  are escaped (`sh -c "ahk 2>\"a b\" board"`); an expansion to nothing or a brace joined to the word or to the
+  program (`ahk board$X`, `ahk$X board`, `$@ahk board`, `ahk {,} board`, `ahk b{oard,}`); a quote in a comment
+  followed by a target the line-by-line reading cannot read (`# it's`, then `ahk >$'a b' board` on the next
+  line; `# say "`, then `ahk <<<"a b" board`); escaped backticks inside a target in backticks
+  (``ahk >`echo \`echo f\`` board``).
 
 ## Safe drawing
 
