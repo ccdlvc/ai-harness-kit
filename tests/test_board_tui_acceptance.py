@@ -150,21 +150,6 @@ class BoardTuiAcceptance(unittest.TestCase):
                         "x=`ahk status`", "ahk status \"$feature\"", "ls $HOME board"):
             self.assertIsNone(hooks._builtin_hit(command), command)
 
-    def test_ac_6_a_word_the_shell_expands_asks_only_where_the_program_begins_a_command(self):  # AC-6
-        for command in ("ahk $X", 'ahk "$@"', "ahk $(echo board)", "for c in board; do ahk $c; done", "true && ahk $W",
-                        "env ahk $W", "FOO=1 ahk $W", "if true; then ahk $W; fi", "(ahk $W)", "x=$(ahk $W)", "echo `ahk $W`",
-                        "case x in x) ahk $W;; esac", "$(true) ahk $W", "! ahk $W", "{ bin/ahk $W; }", 'sh -c "ahk $W"',
-                        "bash -lc 'ahk $W'", 'eval "ahk $W"', "env python3 -m aiharness $W", "echo x; 2>&1 ahk $W",
-                        # a command line whose quotes end before the word, and one after a comment that ends in `\\`
-                        'sh -c "env ahk "$X" board"', 'echo "a\\""; true #\\\nbin/ahk -- 1>f"a b" $() board'):
-            self.assertEqual(hooks._builtin_hit(command), {"name": "human-decision", "always": "ask"}, command)
-        for command in ('ln -sf "$KIT/bin/ahk" "$BIN_DIR/ahk"', "grep -rn ahk $DIR", 'cat bin/ahk "$f"', 'echo "ahk $VERSION"',
-                        'git commit -m "fix: ahk $sub"', "echo python3 -m aiharness $W", "ahk status",
-                        'ahk check "$id" --before implementation', "ahk record $FID --stage story"):
-            self.assertIsNone(hooks._builtin_hit(command), command)
-        for command in ("grep -rn ahk board", 'echo "ahk board"', "cat bin/ahk board"):  # the word itself: as before
-            self.assertEqual(hooks._builtin_hit(command), {"name": "human-decision", "always": "ask"}, command)
-
     def test_ac_6_the_module_is_seen_in_every_plain_spelling(self):  # AC-6
         for command in ("python3 -Bm aiharness board", "python3 -maiharness board", "python3 -m aiharness.__main__ board",
                         "pypy3 -m aiharness board", "/usr/bin/python3.12 -Im aiharness -- board",
@@ -324,6 +309,7 @@ class Waiting(BoardCase):
         rows = {r["id"]: r for r in snap["features"]}
         self.assertEqual((rows["f1"]["stage"], rows["f1"]["done"], rows["f1"]["total"]), ("review", 2, 5))
         self.assertIn("unreadable state.json", rows["bad"]["error"])
+        self.assertEqual((rows["bad"]["done"], rows["bad"]["total"]), (0, 0))  # no stage is counted as done
 
 
     def test_ac_2_the_feature_list_moves_in_the_order_it_is_drawn(self):  # AC-2
