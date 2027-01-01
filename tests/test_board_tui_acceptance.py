@@ -101,6 +101,26 @@ class BoardTuiAcceptance(unittest.TestCase):
                         'ahk status >"/tmp/a b"', "diff <(ls a) <(ls b)"):
             self.assertIsNone(hooks._builtin_hit(command), command)
 
+    def test_ac_6_a_redirection_hides_neither_the_next_line_nor_a_command_in_its_target(self):  # AC-6
+        for command in ("echo hi # see -->\nahk board", "true >\r\nahk board", "echo a >\nahk board",
+                        "echo x >\t\nahk board", "true # next: a ->\npython3 -m aiharness board", "a >&\nahk board",
+                        "foo >$(ahk board)", "foo >$(a;ahk board)", "foo >`a;ahk board`", 'foo 2>"$(ahk board)"',
+                        "foo >`ahk board`", "echo ok >$(ahk board 2>&1; echo /dev/null)", "echo ok 2>`ahk board >&2`",
+                        "foo >$(ahk 2>&1 board)", "foo >`ahk 2>$(mktemp) board`", "foo >/tmp/$(ahk board).log",
+                        "ahk 2>$(ahk board) status",
+                        # quotes that are not what they seem: the line is read as it stands too
+                        "# it's\necho '>' ; ahk board 1>'a b'", "# it's >&\"$(\nsh -c \"ahk -v -> x board\"",
+                        "cat <<EOF\nit's >\"x\nEOF\nsh -c \"ahk -> b board\"", "ls > 'a\nahk board'",
+                        # a command line in quotes, with a target of more than a bare word
+                        'sh -c "ahk 1>$(mktemp).log board"', "bash -c 'ahk 2>\"/tmp/a b\" board'",
+                        'foo 2>"$(ahk >&2$(mktemp) board)"', 'foo 2>"$(env ahk 2>| "$(mktemp)" board)"',
+                        # a comment does not go on in the next line, whatever it ends in
+                        "# see --> 2>|`mktemp`\\\nahk board", "true # it's\\\npython3 -m aiharness\tboard\t>\t\r\n\\\nenv"):
+            self.assertEqual(hooks._builtin_hit(command), {"name": "human-decision", "always": "ask"}, command)
+        for command in ("ahk status >\nls board", "ahk status 2>$(mktemp) board", "ls >$(ahk status) board",
+                        "ahk >$(mktemp)\nboard"):
+            self.assertIsNone(hooks._builtin_hit(command), command)
+
     def test_ac_6_the_module_is_seen_in_every_plain_spelling(self):  # AC-6
         for command in ("python3 -Bm aiharness board", "python3 -maiharness board", "python3 -m aiharness.__main__ board",
                         "pypy3 -m aiharness board", "/usr/bin/python3.12 -Im aiharness -- board",
