@@ -93,7 +93,8 @@ One decision goes like this:
 The calls are the ones the CLI makes, so signatures, the ledger and the feature lock behave the same. A
 feature whose lock is held reports that and runs nothing. The look at the lock and the decision are two steps
 (`feature.busy`, then the call), so another writer can still take the lock in between, and the decision then
-waits for it as the CLI does: a lock is held for one read, modify and write. A review decision reads the
+waits for it as the CLI does: a lock is held for one read, modify and write. `ahk review decide` asks git for the
+state of the tree before it takes the lock; from the screen that one git call runs under the lock the screen holds. A review decision reads the
 state before it, decides and reads the state after it under one lock (`review.decide` takes it again), so
 the line names a choice as recorded only when this decision closed the question. The confirmation of a stage
 does not: `feature.record` asks the judge, which must not wait under the lock, so the state before is read
@@ -144,7 +145,8 @@ every other line is cut to the width of the terminal.
   failed; `a reason is required` and `cancelled` stand there first. An unreadable `state.json`
   is one line with its error, as on the monitor page.
 - A decision fails: its error is shown, nothing is retried. The line says what is on disk after the fault:
-  `not done: <fault>` when nothing was written; `recorded <stage>, but then: <fault>` when the stage was saved
+  `not done: <fault>` when neither the stage nor, for a review, verdict and ledger were written (a round counted
+  on the way, with its question, is no decision); `recorded <stage>, but then: <fault>` when the stage was saved
   before the fault (the events of `feature.record` come after the save); `<choice> recorded for <role> of
   <id>, but then: <fault>` when the escalation question was closed (only the round's bookkeeping was left);
   `<choice> may have been recorded for <role> of <id>, but then: <fault>` with `check: ahk review status <id>`

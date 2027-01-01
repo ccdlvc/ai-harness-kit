@@ -193,9 +193,15 @@ class RoundsTest(ReviewCase):
             path.write_text(json.dumps({"verdict": "changes_requested", "findings": [self.FINDING]}))
             review.sync(self.repo, fid)
             path.write_text(json.dumps({"verdict": "changes_requested", "findings": [{**self.FINDING, "line": 4}]}))
-            with mock.patch.object(review, "worktree_digest", wraps=review.worktree_digest) as digest:
+            lock, real, held = str(path.parent.parent / "state.lock"), review.worktree_digest, []
+
+            def asked(repo):  # whether this thread holds the feature's lock when git is asked
+                held.append(lock in feature._HELD.__dict__.get("paths", ()))
+                return real(repo)
+
+            with mock.patch.object(review, "worktree_digest", side_effect=asked):
                 review.decide(self.repo, fid, "code-reviewer", choice, "fix the injection")  # round 2, not yet counted
-            self.assertEqual(digest.call_count, 1)  # git is asked once, before the feature's lock is taken
+            self.assertEqual(held, [False])  # git is asked once, before the feature's lock is taken
             questions = feature.load(self.repo, fid)["questions"]
             self.assertEqual([(q["status"], q.get("answer")) for q in questions],
                              [("resolved", f"{choice}: fix the injection")])

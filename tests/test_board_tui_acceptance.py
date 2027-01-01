@@ -663,6 +663,15 @@ class Decisions(BoardCase):
             said = loop._decide(self.repo, self.repo, ("decide", REVIEW, "a", "why"))
         self.assertEqual((said, self.on_disk()[:2]), (f"accept {check}", ("approve", ["Q1"])))
 
+    def test_ac_4_a_review_decision_whose_outcome_cannot_be_read_says_to_check(self):  # AC-4
+        self.escalated()
+        unread = [actions._decided(self.repo, "f1", "code-reviewer"), None]  # readable before, not after
+        with mock.patch.object(actions, "_decided", side_effect=unread), \
+                mock.patch.object(review.ledger, "record", side_effect=OSError("disk full")):
+            said = loop._decide(self.repo, self.repo, ("decide", REVIEW, "r", "why"))
+        self.assertEqual(said, "rework may have been recorded for code-reviewer of f1, but then: disk full\n"
+                               "check: ahk review status f1")
+
     def test_ac_4_a_decision_another_terminal_made_first_is_not_named_as_this_one(self):  # AC-4
         self.escalated()
         real, other = feature.locked, [("accept", "decided in the other terminal")]
