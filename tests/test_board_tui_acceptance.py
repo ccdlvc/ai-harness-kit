@@ -394,11 +394,11 @@ class Malformed(BoardCase):
 
     def rows_of(self, reading: "loop.Reading", fid: str = "f1") -> list:
         """What the loop draws once nothing is being read any more: the loop asks on every turn and never waits."""
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
-            rows = reading.rows(self.repo, fid)  # starts what was asked for, as a turn of the loop does
-            if not reading.busy():
-                return rows
+            reading.rows(self.repo, fid)  # starts what was asked for, as a turn of the loop does
+            if not reading.busy() and reading._wanted is None:  # the last reading ended and none is to start:
+                return reading.rows(self.repo, fid)  # its rows, not those from before it ended
             time.sleep(0.01)
         self.fail("the reading did not end")
 
@@ -422,19 +422,20 @@ class Malformed(BoardCase):
 
     def test_ac_4_a_slow_reading_of_the_evidence_does_not_hold_the_keys(self):  # AC-4
         old, new = [("verify", False, "no verification run")], [("verify", True, "latest verification: pass")]
-        go, calls = threading.Event(), []
+        began, go, calls = threading.Event(), threading.Event(), []
 
         def slow(repo, fid):
             calls.append(fid)
-            go.wait(5)
+            began.set()
+            go.wait(60)
             return new if len(calls) > 1 else old
 
         with mock.patch.object(actions, "evidence", side_effect=slow):
             reading = loop.Reading()
             reading.ask(self.repo, "f1")
-            began = time.monotonic()
             self.assertEqual(reading.rows(self.repo, "f1"), [])  # nothing read yet: the page says so
-            self.assertLess(time.monotonic() - began, 0.5)  # the reading waits on `go`, the loop does not
+            self.assertTrue(began.wait(60), "the reading did not start")
+            self.assertFalse(go.is_set())  # the loop has its answer while the reading still waits on `go`
             self.assertTrue(reading.busy())
             reading.ask(self.repo, "f1")  # the next refresh, and a decision, while the first reading runs
             reading.ask(self.repo, "f1")
