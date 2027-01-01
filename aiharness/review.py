@@ -224,12 +224,13 @@ def decide(repo: Path, fid: str, role: str, choice: str, reason: str) -> None:
         raise ValueError("choice must be accept or rework")
     if not reason.strip():
         raise ValueError("--reason is required: it is recorded with the decision")
+    tree = worktree_digest(repo)  # git, so before the lock
     with feature.locked(repo, fid):
-        _decide(repo, fid, role, choice, reason)
+        _decide(repo, fid, role, choice, reason, tree)
 
 
-def _decide(repo: Path, fid: str, role: str, choice: str, reason: str) -> None:
-    sync(repo, fid)  # count a verdict nobody looked at yet: the question of that round must exist to be closed here
+def _decide(repo: Path, fid: str, role: str, choice: str, reason: str, tree: str | None) -> None:
+    _sync(repo, fid, tree)  # count a verdict nobody looked at yet: the question of that round must exist to be closed here
     fdir = feature.feature_dir(repo, fid)
     vfile = fdir / "review" / f"{role}.json"
     current = read_json(vfile)
@@ -249,7 +250,7 @@ def _decide(repo: Path, fid: str, role: str, choice: str, reason: str) -> None:
                   candidates=["accept", "rework"], human={"choice": choice, "override": choice == "accept" and not approved, "reason": reason})
     for q in asked:
         feature.resolve(repo, fid, q["id"], f"{choice}: {reason}")
-    sync(repo, fid)
+    _sync(repo, fid, tree)
 
 
 def doc_drift(repo: Path, cfg: dict, files: list[str]) -> list[dict]:

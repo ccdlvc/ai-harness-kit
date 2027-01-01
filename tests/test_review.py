@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 import unittest
+from unittest import mock
 
 from helpers import TempRepoCase
 from aiharness import checks, events, evidence, feature, review
@@ -184,13 +185,21 @@ class RoundsTest(ReviewCase):
 
 
     def test_a_decision_before_the_round_was_counted_closes_the_question_of_that_round(self):
-        self.verdict("code-reviewer", "changes_requested", [self.FINDING])
-        review.sync(self.repo, "PROJ-1")
-        self.verdict("code-reviewer", "changes_requested", [{**self.FINDING, "line": 4}])  # round 2, not yet counted
-        review.decide(self.repo, "PROJ-1", "code-reviewer", "rework", "fix the injection")
-        questions = feature.load(self.repo, "PROJ-1")["questions"]
-        self.assertEqual([(q["status"], q.get("answer")) for q in questions], [("resolved", "rework: fix the injection")])
-        self.assertEqual(review.status(self.repo, "PROJ-1")["required"][0]["rounds"], 2)
+        for fid, choice in (("PROJ-1", "rework"), ("PROJ-2", "accept")):
+            if fid != "PROJ-1":
+                feature.init_feature(self.repo, fid)
+            path = feature.feature_dir(self.repo, fid) / "review" / "code-reviewer.json"
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(json.dumps({"verdict": "changes_requested", "findings": [self.FINDING]}))
+            review.sync(self.repo, fid)
+            path.write_text(json.dumps({"verdict": "changes_requested", "findings": [{**self.FINDING, "line": 4}]}))
+            with mock.patch.object(review, "worktree_digest", wraps=review.worktree_digest) as digest:
+                review.decide(self.repo, fid, "code-reviewer", choice, "fix the injection")  # round 2, not yet counted
+            self.assertEqual(digest.call_count, 1)  # git is asked once, before the feature's lock is taken
+            questions = feature.load(self.repo, fid)["questions"]
+            self.assertEqual([(q["status"], q.get("answer")) for q in questions],
+                             [("resolved", f"{choice}: fix the injection")])
+            self.assertEqual(review.status(self.repo, fid)["required"][0]["rounds"], 2)
 
 
 class DocDriftNoiseTest(ReviewCase):

@@ -177,8 +177,8 @@ def _decided(repo: Path, fid: str, role: str) -> tuple | None:
 
 def _review(repo: Path, fid: str, role: str, choice: str, reason: str) -> str:
     """Accepts the reviewer's findings or sends the work back. After a fault the line says what is on disk:
-    nothing written is "not done"; the question closed is the decision recorded (only the round's bookkeeping
-    is left); anything between is a decision that is half written, which the person has to look at. Before,
+    verdict and ledger as before is "not done" (a round counted on the way is no decision); the question closed
+    is the decision recorded (only the round's bookkeeping is left); anything between is a decision that is half written, which the person has to look at. Before,
     decision and after are read under the feature's lock (`review.decide` takes it again), so that what
     another terminal decides meanwhile is not taken for this decision."""
     with feature.locked(repo, fid):
@@ -187,7 +187,7 @@ def _review(repo: Path, fid: str, role: str, choice: str, reason: str) -> str:
             review.decide(repo, fid, role, choice, reason)
         except Exception as exc:
             after = _decided(repo, fid, role)
-            if before is not None and after == before:
+            if before is not None and after is not None and after[:2] == before[:2]:
                 raise  # the screen says "not done" with these words
             if before and after and before[2] and not after[2]:
                 return f"{choice} recorded for {role} of {fid}, but then: {exc}"

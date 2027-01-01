@@ -644,7 +644,7 @@ class Decisions(BoardCase):
             self.escalated()
             before = self.on_disk()[2]
             # the first sync counts the verdict, the second is the last thing it does
-            with mock.patch.object(review, "sync", side_effect=[None, OSError("git is gone")]):
+            with mock.patch.object(review, "_sync", side_effect=[None, OSError("git is gone")]):
                 said = loop._decide(self.repo, self.repo, ("decide", REVIEW, key, "why"))
             self.assertEqual(said, f"{choice} recorded for code-reviewer of f1, but then: git is gone")
             self.assertEqual(self.on_disk(), (verdict, [], before + 1))
@@ -691,6 +691,29 @@ class Decisions(BoardCase):
                          "not done: nothing to send back: code-reviewer says 'blocked'")
         (self.repo / ".harness/features/f1/review/code-reviewer.json").unlink()
         self.assertTrue(loop._decide(self.repo, self.repo, ("decide", REVIEW, "a", "why")).startswith("not done: no verdict"))
+
+    def test_ac_4_a_review_decision_that_could_not_count_the_verdict_says_not_done(self):  # AC-4
+        for name in ("_sync", "worktree_digest"):  # the first thing `review.decide` does, and what that needs
+            self.escalated()
+            before = self.on_disk()
+            with mock.patch.object(review, name, side_effect=OSError("git is gone")):
+                said = loop._decide(self.repo, self.repo, ("decide", REVIEW, "a", "why"))
+            self.assertEqual((said, self.on_disk()), ("not done: git is gone", before))
+
+    def test_ac_4_a_round_counted_on_the_way_to_a_decision_that_failed_is_not_a_decision(self):  # AC-4
+        self.write(".harness/harness.toml", "")
+        self.feature("f1", "review", recorded=("story", "implementation"))  # the item is old: its question is closed
+        for line in (3, 4):  # the second round is written and not yet counted
+            self.write(".harness/features/f1/review/code-reviewer.json", json.dumps(
+                {"verdict": "changes_requested", "findings": [{"severity": "major", "file": "a.py", "line": line}]}))
+            if line == 3:
+                review.sync(self.repo, "f1")
+        before = self.on_disk()
+        with mock.patch.object(review.ledger, "record", side_effect=OSError("disk full")):
+            said = loop._decide(self.repo, self.repo, ("decide", REVIEW, "r", "why"))
+        self.assertEqual(said, "not done: disk full")
+        verdict, waits, lines = self.on_disk()
+        self.assertEqual((verdict, len(waits), lines), ("changes_requested", 1, before[2]))  # only the round's question
 
     def test_ac_4_accept_wants_the_feature_id_the_others_a_y(self):  # AC-4
         self.assertEqual(actions.confirm_word(REVIEW, "a"), "f1")
