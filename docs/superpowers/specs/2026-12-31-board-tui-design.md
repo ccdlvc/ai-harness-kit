@@ -41,7 +41,9 @@ beside the loop that reads the keys (`loop.Reading`): asked for on Enter on a fe
 refresh while the page is shown, the one after a decision too. The loop draws the rows it has and never waits;
 until the first rows of a feature are there the page says that the evidence is being read. One reading runs at
 a time, a fault in it is a row, and `q` does not wait for it. The readers write nothing and take no feature
-lock, so a decision made meanwhile is not held up by them.
+lock, so a decision made meanwhile is not held up by them. A reading has no time limit: one that never ends
+(a git that hangs) keeps every later reading from starting, and the page keeps the rows it has without saying
+so; the keys still answer and `q` leaves.
 
 ### A refused confirmation leaves a trace
 
@@ -91,7 +93,11 @@ One decision goes like this:
 The calls are the ones the CLI makes, so signatures, the ledger and the feature lock behave the same. A
 feature whose lock is held reports that and runs nothing. The look at the lock and the decision are two steps
 (`feature.busy`, then the call), so another writer can still take the lock in between, and the decision then
-waits for it as the CLI does: a lock is held for one read, modify and write.
+waits for it as the CLI does: a lock is held for one read, modify and write. A review decision reads the
+state before it, decides and reads the state after it under one lock (`review.decide` takes it again), so
+the line names a choice as recorded only when this decision closed the question. The confirmation of a stage
+does not: `feature.record` asks the judge, which must not wait under the lock, so the state before is read
+outside it, and a stage another command records in that moment is named as recorded by this key.
 
 ## Keeping decisions a person's
 
@@ -102,12 +108,22 @@ waits for it as the CLI does: a lock is held for one read, modify and write.
 - No flag skips the confirmation.
 
 Known limit: an agent that drives a real terminal can press keys. The same holds for typing the CLI commands
-there today, so the screen makes nothing worse. The hook reads the command as it is written: it sees through options
-and redirections between the program and `board`, also `2>| file` and a target that is quoted or a `$(...)`
-(`2>"/tmp/a b"`, `2>$(mktemp)`), not through a command word spelled with quotes inside it (`b""oard`) or held in
-a variable. It is no shell parser. A redirection target it cannot read to its end, right after the program (a
-`$(...)` with a quote or another `(` inside, a `<(...)`), makes it ask, whatever follows. Inside a quoted
-command line (`sh -c "ahk 2>&1 board"`) it knows redirections to a bare word only.
+there today, so the screen makes nothing worse. The hook reads the command as it is written, and it is no
+shell parser. It reads it twice, and either reading may ask: once with quotes and whole redirections, once
+line by line as it stands, because quotes are not what they seem after an apostrophe in a comment or a
+here-document.
+
+- It sees through options and redirections between the program and `board`: `2>&1`, `2>| file`, `2>&-board`,
+  a target that is quoted or a `$(...)` (`2>"/tmp/a b"`, `2>$(mktemp)`). Operator and target stand on one line.
+- What a quoted text or such a target holds is read as a command of its own: `sh -c "ahk 2>$(mktemp) board"`,
+  `foo >$(ahk board)`, `echo "$(ahk 2>"a b" board)"`.
+- It asks on the safe side, whatever follows, when the first word after the program is one the shell expands
+  (`ahk $(true) board`, `ahk $X`: it may expand to nothing) or a redirection target it cannot read to its end
+  (a `$(...)` with another `(` inside, a `<(...)`).
+- It does not see: a command word or a program name spelled with quotes or a backslash inside it, or as a
+  pattern where a file of that name is (`b""oard`, `bo\ard`, `boar[d]`, `a""hk`); a program held in a variable
+  or named by `eval`, an alias or a script; a target with a blank inside a quoted command line whose quotes
+  are escaped (`sh -c "ahk 2>\"a b\" board"`).
 
 ## Safe drawing
 
