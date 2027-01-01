@@ -123,6 +123,16 @@ def _starts_board(tokens: list[str]) -> bool:
     return False
 
 
+COMMENT = re.compile(r"(?:^|(?<=[\s;&|()`]))#")  # a `#` that begins a word
+
+
+def _comments_ended(command: str) -> str:
+    """The command without the `\\` at the end of a line that holds a comment: the shell does not join that
+    line to the next."""
+    return "\n".join(line[:-1] if line.endswith("\\") and COMMENT.search(line) else line
+                     for line in command.split("\n"))
+
+
 def _opens_board(command: str) -> bool:
     """Whether the command starts the kit's screen, which decides on a key, so only a person opens it: `board`
     is the first word after the program that is no option and no redirection (`ahk -- board`,
@@ -133,14 +143,15 @@ def _opens_board(command: str) -> bool:
 
     The command is read twice, and either reading may ask. The first knows quotes and whole redirections. It
     is wrong where the quotes are not what they seem (an apostrophe in a comment or a here-document, a quote
-    inside a `"$(...)"`), so the second takes each line as it stands, joined to the next by a `\\` at its end
-    and not joined (a comment does not go on): a quote is a character there, and a redirection goes to one
-    bare word, or to a text in quotes on that line. In both `>|` is read as `>`, and `>&-` ends where it stands, as in the shell (`2>&-board`)."""
+    inside a `"$(...)"`), so the second takes each line as it stands, three ways: joined to the next by a `\\`
+    at its end, not joined, and joined unless the line holds a comment (a comment does not go on, the command
+    after it may). A quote is a character there, and a redirection goes to one bare word, or to a text in
+    quotes on that line. In both `>|` is read as `>`, and `>&-` ends where it stands, as in the shell (`2>&-board`)."""
     command = re.sub(r"([<>]&-)", r"\1 ", command.replace(">|", ">"))
     return (any(_starts_board(REDIRECTION.sub(" ", " ".join(_words(part))).split())
                 for part in _simple_commands(_without_redirections(command), COMMAND_END))
             or any(_starts_board(_words(REDIRECTION.sub(" ", text)))
-                   for lines in (command, re.sub(r"\\(\r?\n)", r"\1", command))
+                   for lines in (command, re.sub(r"\\(\r?\n)", r"\1", command), _comments_ended(command))
                    for part in _simple_commands(lines, COMMAND_END)
                    for text in (part, QUOTED_TARGET.sub(" ", part))))
 

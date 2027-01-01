@@ -115,7 +115,9 @@ class BoardTuiAcceptance(unittest.TestCase):
                         'sh -c "ahk 1>$(mktemp).log board"', "bash -c 'ahk 2>\"/tmp/a b\" board'",
                         'foo 2>"$(ahk >&2$(mktemp) board)"', 'foo 2>"$(env ahk 2>| "$(mktemp)" board)"',
                         # a comment does not go on in the next line, whatever it ends in
-                        "# see --> 2>|`mktemp`\\\nahk board", "true # it's\\\npython3 -m aiharness\tboard\t>\t\r\n\\\nenv"):
+                        "# see --> 2>|`mktemp`\\\nahk board", "true # it's\\\npython3 -m aiharness\tboard\t>\t\r\n\\\nenv",
+                        # and the command after it may go on over lines of its own
+                        "true #\\\nahk \\\nboard", "echo hi # done\\\nahk 2>&1 \\\nboard", "true;# x\\\nahk\\\n board"):
             self.assertEqual(hooks._builtin_hit(command), {"name": "human-decision", "always": "ask"}, command)
         for command in ("ahk status >\nls board", "ahk status 2>$(mktemp) board", "ls >$(ahk status) board",
                         "ahk >$(mktemp)\nboard"):
