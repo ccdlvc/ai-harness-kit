@@ -10,6 +10,8 @@ Earlier history: `git log`.
   refused stage or an escalated review there, after you typed it once more. It opens only in a terminal, and
   an agent that runs it is stopped by the hook until you say yes.
 - A stage the judge does not approve now leaves the event `confirmation_needed`.
+- `ahk review decide` counts a verdict nobody looked at yet before it decides, so a decision made right after the
+  reviewer wrote closes the question of that round and no longer leaves one open behind it.
 - A `/**/` inside a path pattern also matches zero folders: `src/**/services/**` covers `src/services/a.ts`. Before,
   `ahk init` missed the usual layouts of the Node, Flutter, Go, React Native and web profiles. It holds
   for every path glob: a guardrail on `src/main/**/*.java` now also reads the files right under `src/main`.

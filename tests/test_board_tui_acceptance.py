@@ -643,7 +643,8 @@ class Decisions(BoardCase):
         for key, choice, verdict in (("a", "accept", "approve"), ("r", "rework", "changes_requested")):
             self.escalated()
             before = self.on_disk()[2]
-            with mock.patch.object(review, "sync", side_effect=OSError("git is gone")):  # the last thing it does
+            # the first sync counts the verdict, the second is the last thing it does
+            with mock.patch.object(review, "sync", side_effect=[None, OSError("git is gone")]):
                 said = loop._decide(self.repo, self.repo, ("decide", REVIEW, key, "why"))
             self.assertEqual(said, f"{choice} recorded for code-reviewer of f1, but then: git is gone")
             self.assertEqual(self.on_disk(), (verdict, [], before + 1))

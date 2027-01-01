@@ -229,6 +229,7 @@ def decide(repo: Path, fid: str, role: str, choice: str, reason: str) -> None:
 
 
 def _decide(repo: Path, fid: str, role: str, choice: str, reason: str) -> None:
+    sync(repo, fid)  # count a verdict nobody looked at yet: the question of that round must exist to be closed here
     fdir = feature.feature_dir(repo, fid)
     vfile = fdir / "review" / f"{role}.json"
     current = read_json(vfile)

@@ -183,6 +183,16 @@ class RoundsTest(ReviewCase):
         self.assertFalse([q for q in feature.load(self.repo, "PROJ-1")["questions"] if q["status"] == "open"])
 
 
+    def test_a_decision_before_the_round_was_counted_closes_the_question_of_that_round(self):
+        self.verdict("code-reviewer", "changes_requested", [self.FINDING])
+        review.sync(self.repo, "PROJ-1")
+        self.verdict("code-reviewer", "changes_requested", [{**self.FINDING, "line": 4}])  # round 2, not yet counted
+        review.decide(self.repo, "PROJ-1", "code-reviewer", "rework", "fix the injection")
+        questions = feature.load(self.repo, "PROJ-1")["questions"]
+        self.assertEqual([(q["status"], q.get("answer")) for q in questions], [("resolved", "rework: fix the injection")])
+        self.assertEqual(review.status(self.repo, "PROJ-1")["required"][0]["rounds"], 2)
+
+
 class DocDriftNoiseTest(ReviewCase):
     def test_generic_file_names_do_not_flag_docs(self):
         self.write("docs/guide.md", "# Guide\nSee the util helpers and the main entry.\n")
