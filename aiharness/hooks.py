@@ -63,7 +63,10 @@ def _simple_commands(command: str, background: str = "&") -> list[str]:
 
 
 REDIRECTION = re.compile(r"(?:(?<!\S)\d+)?(?:&>>?|>>?&?|<&?)\s*[^\s<>]*")  # `2>/dev/null`, `2>&1`, `> file`, `<file`, `&>file`
-_QUOTED = r"""\\.|"(?:[^"\\]|\\.)*"|'[^']*'"""  # an escaped character, a quoted text: one piece of a word
+# An escaped character, a quoted text: one piece of a word. A `$(...)` in double quotes has quotes of its own
+# (`"$(cat "a b")"`); one that is not read to its end is plain text. Nothing is tried twice (the atomic group).
+_QUOTED = r"""\\.|"(?>(?:[^"\\$]|\\.|\$\((?:[^()"]|"[^"]*")*\)|\$)*)"|'[^']*'"""
+QUOTED_TARGET = re.compile(r"""(?:(?<!\S)\d+)?(?:&>>?|>>?&?|<&?)[ \t]*(?:"[^"\n]*"|'[^'\n]*')""")  # on one line
 # A text that is kept as written (quoted: a `>` or `|` in it is no operator here), or a redirection with a target
 # of more than a bare word: `2>"a b"`, `2>$(mktemp).log`, `` 2>`mktemp` ``, `2>/tmp/a\ b`. Operator and target
 # stand on one line: a `>` at the end of a line (of a comment, say) takes nothing from the next one.
@@ -132,13 +135,14 @@ def _opens_board(command: str) -> bool:
     is wrong where the quotes are not what they seem (an apostrophe in a comment or a here-document, a quote
     inside a `"$(...)"`), so the second takes each line as it stands, joined to the next by a `\\` at its end
     and not joined (a comment does not go on): a quote is a character there, and a redirection goes to one
-    bare word. In both `>|` is read as `>`, and `>&-` ends where it stands, as in the shell (`2>&-board`)."""
+    bare word, or to a text in quotes on that line. In both `>|` is read as `>`, and `>&-` ends where it stands, as in the shell (`2>&-board`)."""
     command = re.sub(r"([<>]&-)", r"\1 ", command.replace(">|", ">"))
     return (any(_starts_board(REDIRECTION.sub(" ", " ".join(_words(part))).split())
                 for part in _simple_commands(_without_redirections(command), COMMAND_END))
-            or any(_starts_board(_words(REDIRECTION.sub(" ", part)))
+            or any(_starts_board(_words(REDIRECTION.sub(" ", text)))
                    for lines in (command, re.sub(r"\\(\r?\n)", r"\1", command))
-                   for part in _simple_commands(lines, COMMAND_END)))
+                   for part in _simple_commands(lines, COMMAND_END)
+                   for text in (part, QUOTED_TARGET.sub(" ", part))))
 
 
 def _builtin_hit(command: str) -> dict | None:

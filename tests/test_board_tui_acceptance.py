@@ -121,6 +121,17 @@ class BoardTuiAcceptance(unittest.TestCase):
                         "ahk >$(mktemp)\nboard"):
             self.assertIsNone(hooks._builtin_hit(command), command)
 
+    def test_ac_6_quotes_inside_a_quoted_substitution_are_its_own(self):  # AC-6
+        for command in ('foo 2>"$(ahk 2>"a b" X)"', 'echo "$(ahk 2>"a b" X)"', 'foo 2>"$(ahk 2>" 1>$(true) " X)"',
+                        'foo 2>"$(python3 -m aiharness >&\t"$(mktemp)" `true` X)"', 'x="$(echo "a" | ahk 2>"a b" X)"',
+                        # a quote left open in a substitution before: the target is read by its own quotes too
+                        "`x '`; ahk 2>'a b' X", "`x '`; foo >`a;ahk 2>>'a b' X 2>&1`", "`x \"`; ahk 2>\"a b\" -- X"):
+            command = command.replace("X", "board")
+            self.assertEqual(hooks._builtin_hit(command), {"name": "human-decision", "always": "ask"}, command)
+        for command in ('echo "$(ahk status "a b" X)"', 'foo 2>"$(ahk status 2>"a b" X)"', "`x '`; ahk status 2>'a b' X",
+                        'ahk status "$(echo "X")"'):
+            self.assertIsNone(hooks._builtin_hit(command.replace("X", "board")), command)
+
     def test_ac_6_a_closed_descriptor_ends_before_the_word_joined_to_it(self):  # AC-6
         for command in ("ahk 2>&-board", "ahk >&-board", "ahk <&-board x", "python3 -m aiharness 2>&-board",
                         'sh -c "ahk 2>&-board"', "ahk 2>&- board"):  # bash reads `2>&-` and then the word
