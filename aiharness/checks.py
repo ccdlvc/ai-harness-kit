@@ -110,13 +110,17 @@ def _tests_honest(ctx: dict) -> tuple[bool, str]:
 
 
 def _all_active_reviewers_approve(ctx: dict) -> tuple[bool, str]:
-    """Every required reviewer (design §6 triggers) approves, and so does any other verdict present."""
+    return reviewers_approve(Path(ctx["repo"]), Path(ctx["feature_dir"]).name)
+
+
+def reviewers_approve(repo: Path, fid: str, record: bool = True) -> tuple[bool, str]:
+    """Every required reviewer (design §6 triggers) approves, and so does any other verdict present.
+    `record=False` asks the same without writing: the verdicts are judged as they are, no round is recorded."""
     from . import claims, review  # review imports feature, which imports this module
-    repo, fid = Path(ctx["repo"]), Path(ctx["feature_dir"]).name
-    st = review.status(repo, fid)
+    st = review.status(repo, fid, record)
     missing = [f"{r['role']} ({r['why']})" for r in st["required"] if r["verdict"] == "missing"]
     pending = [r["role"] for r in st["required"] + st["extra"] if r["verdict"] not in ("approve", "missing")]
-    unverified = [f"{role} ({problems[0]})" for role, problems in claims.verdicts(repo, fid).items()]
+    unverified = [f"{role} ({problems[0]})" for role, problems in claims.verdicts(repo, fid, record).items()]
     problems = ([f"missing verdicts: {', '.join(missing)} — run them (ahk review status)"] if missing else []) + \
                ([f"not approved: {', '.join(pending)}"] if pending else []) + \
                ([f"unverified verdicts, run the review again: {'; '.join(unverified)}"] if unverified else [])

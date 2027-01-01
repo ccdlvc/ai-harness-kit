@@ -379,6 +379,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--no-open", action="store_true"); s.add_argument("--html", metavar="FILE")
     s.add_argument("--support", action="store_true",
                    help="print tool timings, token totals and feature stages of this repository: no content")
+    sub.add_parser("board", help="this repository in one terminal screen: what waits for you, and your decisions")
     s = sub.add_parser("update"); only = s.add_mutually_exclusive_group()
     only.add_argument("--check", action="store_true")
     only.add_argument("--plugin", action="store_true", help="only refresh the Claude Code plugin (no fetch, no Git change)")
@@ -707,6 +708,9 @@ def dispatch(a, repo) -> int:
             raise ValueError("usage: ahk judge gate <action> <intent…> | ahk judge rank <task> <candidate…>")
         _print(mcp_server.call(f"judge_{a.action}", {"action": a.args[0], "intent": " ".join(a.args[1:])}
                                if a.action == "gate" else {"task": a.args[0], "candidates": a.args[1:]}, repo=repo))
+    elif a.cmd == "board":
+        from .tui import loop  # curses only for this command
+        return loop.main(repo)
     elif a.cmd == "monitor":
         from . import monitor  # its HTTP server is a fifth of start-up; only this command needs it
         if a.support:

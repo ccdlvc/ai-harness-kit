@@ -5,6 +5,11 @@ Earlier history: `git log`.
 
 ## Unreleased
 
+- `ahk board`: this repository in one terminal screen. It shows what was shipped and sent back in seven days,
+  the features by stage, the evidence of a feature and what waits for you, and takes your decision on a
+  refused stage or an escalated review there, after you typed it once more. It opens only in a terminal, and
+  an agent that runs it is stopped by the hook until you say yes.
+- A stage the judge does not approve now leaves the event `confirmation_needed`.
 - A `/**/` inside a path pattern also matches zero folders: `src/**/services/**` covers `src/services/a.ts`. Before,
   `ahk init` missed the usual layouts of the Node, Flutter, Go, React Native and web profiles. It holds
   for every path glob: a guardrail on `src/main/**/*.java` now also reads the files right under `src/main`.

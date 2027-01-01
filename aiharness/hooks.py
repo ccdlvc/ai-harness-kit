@@ -55,10 +55,30 @@ HARNESS_WRITE = re.compile(
     r"|__import__\(\s*[\"']aiharness")
 
 
-def _simple_commands(command: str) -> list[str]:
-    """The command split into simple commands, line continuations joined: `a \\<newline>b; c` → `a b`, `c`."""
+def _simple_commands(command: str, background: str = "&") -> list[str]:
+    """The command split into simple commands, line continuations joined: `a \\<newline>b; c` → `a b`, `c`.
+    `background` is the pattern of the `&` that ends a command."""
     joined = re.sub(r"\\\r?\n", "", command)
-    return [part for part in re.split(r"\r?\n|;|&&|\|\||\||&", joined) if part.strip()]
+    return [part for part in re.split(rf"\r?\n|;|&&|\|\||\||{background}", joined) if part.strip()]
+
+
+REDIRECTION = re.compile(r"(?:(?<!\S)\d+)?(?:&>>?|>>?&?|<&?)\s*[^\s<>]*")  # `2>/dev/null`, `2>&1`, `> file`, `<file`, `&>file`
+
+
+def _opens_board(command: str) -> bool:
+    """Whether the command starts the kit's screen, which decides on a key, so only a person opens it: `board`
+    is the first word after the program that is no option and no redirection (`ahk -- board`,
+    `ahk 2>&1 board`; ahk has no option with a value). The program is `ahk` by any path, or the module
+    `aiharness` after `python… -m`: an argument of another command that is named `aiharness` is not it."""
+    for part in _simple_commands(command, r"(?<![<>])&(?!>)"):  # the `&` of `2>&1` and `&>file` ends no command
+        tokens = REDIRECTION.sub(" ", re.sub(r"[\"'`()]", " ", part)).split()
+        for i, token in enumerate(tokens):
+            module = (token == "aiharness" and tokens[i - 1:i] == ["-m"]
+                      and any(t.rsplit("/", 1)[-1].startswith("python") for t in tokens[:i - 1]))
+            if ((module or token.rsplit("/", 1)[-1] == "ahk")
+                    and next((w for w in tokens[i + 1:] if not w.startswith("-")), None) == "board"):
+                return True
+    return False
 
 
 def _builtin_hit(command: str) -> dict | None:
@@ -66,6 +86,8 @@ def _builtin_hit(command: str) -> dict | None:
     mutants, deciding a review, confirming a judge's doubt, adopting a skill…) in any spelling or order, and
     writes into .harness/ the configured patterns cannot see. Best effort for writes: the signatures on
     evidence are the real control."""
+    if _opens_board(command):
+        return {"name": "human-decision", "always": "ask"}
     for part in _simple_commands(command):
         tokens = re.sub(r"[\"'`()]", " ", part).split()
         if not any(t.rsplit("/", 1)[-1] in ("ahk", "aiharness") for t in tokens) and "aiharness" not in part:

@@ -89,6 +89,24 @@ def locked(repo: Path, fid: str):
             fcntl.flock(handle, fcntl.LOCK_UN)
 
 
+def busy(repo: Path, fid: str) -> bool:
+    """Whether another process or thread holds the feature's lock right now. Asked without waiting, and true
+    only for this moment: a writer may take the lock right after. False where `locked` does not serialize (no
+    fcntl, no feature directory, a mount without lock support) and when this thread itself holds the lock."""
+    path = feature_dir(repo, fid) / "state.lock"
+    if fcntl is None or str(path) in _HELD.__dict__.get("paths", ()) or not path.parent.is_dir():
+        return False
+    try:
+        with path.open("a") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(handle, fcntl.LOCK_UN)
+    except BlockingIOError:
+        return True
+    except OSError:  # the lock file cannot be opened, or the mount has no locks: `locked` goes on there too
+        return False
+    return False
+
+
 def update(repo: Path, fid: str, change):
     """Apply `change(state)` to the state as it is now, under the feature's lock, and save it. Every writer
     goes through here (or holds `locked` itself), so two of them never overwrite each other."""
@@ -254,7 +272,7 @@ def escalation(q: dict) -> str | None:
     return found[1] if found and q.get("owner") == "user" and "review" in q.get("affects", []) else None
 
 
-def _answer_command(fid: str, q: dict) -> str:
+def answer_command(fid: str, q: dict) -> str:
     role = escalation(q)
     if role:
         return f'ahk review decide {fid} {role} accept|rework --reason "<why>"'
@@ -266,7 +284,7 @@ def answer(repo: Path, fid: str, qid: str, text: str, assumed: bool = False) -> 
     ask about closes it."""
     question = _question(load(repo, fid), qid)
     if escalation(question):
-        raise FeatureError(f"{qid} is the user's decision: {_answer_command(fid, question)}")
+        raise FeatureError(f"{qid} is the user's decision: {answer_command(fid, question)}")
     (assume if assumed else resolve)(repo, fid, qid, text)
 
 
@@ -345,6 +363,16 @@ def _save_confirmation(fdir: Path, sid: str, failing: list[dict]) -> None:
                                                          "at": now_iso()} for c in failing})
 
 
+def confirmed_checks(repo: Path, fid: str, sid: str) -> list[str]:
+    """The checks a person confirmed against the judge for the stage as it is recorded now ([] when the judge
+    refused none, or an earlier confirmation was carried)."""
+    entry = load(repo, fid)["stages"].get(sid)
+    if not isinstance(entry, dict) or entry.get("user_confirmed") is not True:
+        return []
+    found = read_json(_confirmed_path(feature_dir(repo, fid), sid))
+    return [str(check) for check in found] if isinstance(found, dict) else []
+
+
 def _carry_confirmation(cfg: dict, fdir: Path, sid: str, failing: list[dict]) -> float | None:
     """Reuse an earlier human approval when every failing check was approved before, its verdict is
     no worse, and the text the judge read is nearly unchanged (a rename, a typo). Returns the lowest similarity."""
@@ -402,7 +430,8 @@ def record(repo: Path, fid: str, sid: str, artifacts: list[str] | None = None,
     carried = None
     if failing and not confirm:
         carried = _carry_confirmation(cfg, fdir, sid, failing)
-        if carried is None:
+        if carried is None:  # on disk, so `ahk board` can list what waits for the person
+            events.emit(repo, "confirmation_needed", feature=fid, stage=sid, checks=[i["check"] for i in failing])
             raise NeedsConfirmation(sid, failing)
     if failing:
         reason = f"earlier confirmation carried (similarity {carried:.3f})" if carried is not None else "confirmed by user"
@@ -533,7 +562,7 @@ def status(repo: Path, fid: str) -> dict:
     if stage:
         scope = set(stages_mod.upstream(stage_list, stage["id"])) | {stage["id"]}
         asked = [{"code": "question_open", "stage": stage["id"], "owner": q["owner"], "id": q["id"], "text": q["text"],
-                  "action": _answer_command(fid, q)}
+                  "action": answer_command(fid, q)}
                  for q in _blocking_questions(state, scope)]
     if not stage:
         kind = "done"
