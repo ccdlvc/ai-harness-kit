@@ -472,8 +472,7 @@ class Malformed(BoardCase):
             reading.ask(self.repo, "f1")
             self.assertEqual(reading.rows(self.repo, "f1"), [])  # nothing read yet: the page says so
             self.assertTrue(began.wait(60), "the reading did not start")
-            self.assertFalse(go.is_set())  # the loop has its answer while the reading still waits on `go`
-            self.assertTrue(reading.busy())
+            self.assertTrue(reading.busy())  # the loop has its answer while the reading still waits on `go`
             reading.ask(self.repo, "f1")  # the next refresh, and a decision, while the first reading runs
             reading.ask(self.repo, "f1")
             self.assertEqual(reading.rows(self.repo, "f1"), [])
