@@ -500,6 +500,18 @@ class Malformed(BoardCase):
         self.assertEqual([i["keys"] for i in loop._read(self.repo, home, loop.EMPTY, [])[1]], [""])
         self.assertEqual([i["keys"] for i in loop._read(self.repo, self.repo, loop.EMPTY, [])[1]], ["ar"])
 
+    def test_ac_5_the_project_picked_in_the_list_is_the_one_read_next(self):  # AC-5
+        first, second = self.tmp / "first", self.tmp / "second"
+        screen = mock.MagicMock()
+        screen.getmaxyx.return_value = (24, 80)
+        screen.getch.side_effect = [ord("p"), curses.KEY_DOWN, ord("\n"), ord("q")]  # the second row, then leave
+        with mock.patch.object(locale, "nl_langinfo", return_value="US-ASCII"), \
+                mock.patch("aiharness.projects.known", return_value=[first, second]), \
+                mock.patch.object(loop, "_read", return_value=(loop.EMPTY, [])) as read:
+            self.assertEqual(loop._run(screen, curses, self.repo), 0)
+        self.assertEqual([(c.args[0], c.args[1]) for c in read.call_args_list],
+                         [(self.repo, self.repo), (second, self.repo)])
+
     def test_ac_5_the_loop_decides_only_where_the_screen_was_opened(self):  # AC-5
         call = ("decide", REVIEW, "r", "fix it")
         with mock.patch.object(actions, "decide", return_value="rework recorded") as decide:
