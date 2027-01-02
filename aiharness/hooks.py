@@ -63,22 +63,98 @@ def _simple_commands(command: str, background: str = "&") -> list[str]:
 
 
 REDIRECTION = re.compile(r"(?:(?<!\S)\d+)?(?:&>>?|>>?&?|<&?)\s*[^\s<>]*")  # `2>/dev/null`, `2>&1`, `> file`, `<file`, `&>file`
+# An escaped character, a quoted text: one piece of a word. A `$(...)` in double quotes has quotes of its own
+# (`"$(cat "a b")"`); one that is not read to its end is plain text. Nothing is tried twice (the atomic group).
+_QUOTED = r"""\\.|"(?>(?:[^"\\$]|\\.|\$\((?:[^()"]|"[^"]*")*\)|\$)*)"|'[^']*'"""
+QUOTED_TARGET = re.compile(r"""(?:(?<!\S)\d+)?(?:&>>?|>>?&?|<&?)[ \t]*(?:"[^"\n]*"|'[^'\n]*')""")  # on one line
+# A text that is kept as written (quoted: a `>` or `|` in it is no operator here), or a redirection with a target
+# of more than a bare word: `2>"a b"`, `2>$(mktemp).log`, `` 2>`mktemp` ``, `2>/tmp/a\ b`. Operator and target
+# stand on one line: a `>` at the end of a line (of a comment, say) takes nothing from the next one.
+WHOLE_REDIRECTION = re.compile(rf"""(?P<kept>{_QUOTED})|(?:(?<!\S)\d+)?(?:&>>?|>>?&?|<&?)[ \t]*"""
+                               rf"""(?P<target>(?:{_QUOTED}|\$\([^()"'`]*\)|`[^`]*`|[^\s<>;|&"'`()\\])*)""", re.S)
+UNREAD = "\x00"  # stands for a redirection whose target is not read to its end
+
+
+def _without_redirections(command: str) -> str:
+    """The command with its redirections taken out, target and all. A quoted text stays as it is, and a target
+    of more than a bare word is taken out whole, but either may hold a command the shell runs
+    (`sh -c "ahk 2>$(mktemp) board"`, `>$(a; b)`): what is inside is read again as lines of its own, after the
+    command. A target that cannot be read to its end (a `$(...)` with a quote or another `(` in it, a `<(...)`,
+    a quote that is not closed) would need a real shell parser: `UNREAD` stands in its place, and
+    `_opens_board` asks when that is where `board` could be."""
+    again: list[str] = []
+
+    def cut(found: re.Match) -> str:
+        kept = found["kept"]
+        if kept:
+            if kept[0] in "\"'":
+                again.append(kept[1:-1])
+            return kept
+        if re.search(r"""["'`]|\$\(""", found["target"]):
+            again.append(found["target"])
+        return f" {UNREAD} " if found.string[found.end():found.end() + 1] in ('"', "'", "`", "(") else " "
+    body = WHOLE_REDIRECTION.sub(cut, re.sub(r"\\\r?\n", "", command))
+    return "\n".join([body] + [_without_redirections(inner) for inner in again])  # each is shorter: it ends
+
+
+MODULE = re.compile(r"-[A-Za-z]*m ?aiharness(?:\.__main__)?")  # `-m aiharness`, `-Bm aiharness`, `-maiharness.__main__`
+COMMAND_END = r"(?<![<>])&(?!>)"  # the `&` of `2>&1` and `&>file` ends no command
+
+
+def _words(text: str) -> list[str]:
+    """The words of a simple command: quotes and brackets stand between words, and a backtick that begins a
+    word is a `$`, as a `$(...)` leaves one: what follows it is expanded by the shell."""
+    return re.sub(r"[\"'`()]", " ", re.sub(r"(?<!\S)`", " $ ", text)).split()
+
+
+def _starts_board(tokens: list[str]) -> bool:
+    """Whether the words of one simple command start the screen: the first word after the program that is no
+    option is `board`, a target that was not read, or a word the shell expands (`$(...)`, `$X`), to nothing
+    perhaps, and then `board` may be the next. Read from the end, so that a long line is read once."""
+    after = None  # the first word behind the one looked at that is no option
+    python = next((i for i, t in enumerate(tokens) if t.rsplit("/", 1)[-1].startswith(("python", "pypy"))), len(tokens))
+    for i in range(len(tokens) - 1, -1, -1):
+        token = tokens[i]
+        if after and (after in ("board", UNREAD) or after[0] == "$") and (token.rsplit("/", 1)[-1] == "ahk" or (
+                any(MODULE.fullmatch(form) for form in (token, " ".join(tokens[max(i - 1, 0):i + 1])))
+                and python < i)):
+            return True
+        if not token.startswith("-"):
+            after = token
+    return False
+
+
+COMMENT = re.compile(r"(?:^|(?<=[\s;&|()`]))#")  # a `#` that begins a word
+
+
+def _comments_ended(command: str) -> str:
+    """The command without the `\\` at the end of a line that holds a comment: the shell does not join that
+    line to the next."""
+    return "\n".join(line[:-1] if line.endswith("\\") and COMMENT.search(line) else line
+                     for line in command.split("\n"))
 
 
 def _opens_board(command: str) -> bool:
     """Whether the command starts the kit's screen, which decides on a key, so only a person opens it: `board`
     is the first word after the program that is no option and no redirection (`ahk -- board`,
-    `ahk 2>&1 board`; ahk has no option with a value). The program is `ahk` by any path, or the module
-    `aiharness` after `python… -m`: an argument of another command that is named `aiharness` is not it."""
-    for part in _simple_commands(command, r"(?<![<>])&(?!>)"):  # the `&` of `2>&1` and `&>file` ends no command
-        tokens = REDIRECTION.sub(" ", re.sub(r"[\"'`()]", " ", part)).split()
-        for i, token in enumerate(tokens):
-            module = (token == "aiharness" and tokens[i - 1:i] == ["-m"]
-                      and any(t.rsplit("/", 1)[-1].startswith("python") for t in tokens[:i - 1]))
-            if ((module or token.rsplit("/", 1)[-1] == "ahk")
-                    and next((w for w in tokens[i + 1:] if not w.startswith("-")), None) == "board"):
-                return True
-    return False
+    `ahk 2>&1 board`; ahk has no option with a value), or what stands there may hide it: a redirection whose
+    target cannot be read, a word the shell expands. The program is `ahk` by any path, or the module `aiharness` (or its `__main__`)
+    that a `python…` or `pypy…` runs with `-m`, alone, at the end of a group of short options or with the
+    module joined to it: an argument of another command named `aiharness` is not it.
+
+    The command is read twice, and either reading may ask. The first knows quotes and whole redirections. It
+    is wrong where the quotes are not what they seem (an apostrophe in a comment or a here-document, a quote
+    inside a `"$(...)"`), so the second takes each line as it stands, three ways: joined to the next by a `\\`
+    at its end, not joined, and joined unless the line holds a comment (a comment does not go on, the command
+    after it may). A quote is a character there, and a redirection goes to one bare word, or to a text in
+    quotes on that line. In both `>|` is read as `>`, and `>&-` ends where it stands, as in the shell (`2>&-board`)."""
+    command = re.sub(r"([<>]&-)", r"\1 ", command.replace(">|", ">"))
+    return (any(_starts_board(REDIRECTION.sub(" ", " ".join(_words(part))).split())
+                for part in _simple_commands(_without_redirections(command), COMMAND_END))
+            or any(_starts_board(_words(REDIRECTION.sub(" ", text)))
+                   for lines in (command, re.sub(r"\\(\r?\n)", r"\1", command), _comments_ended(command))
+                   for part in _simple_commands(lines, COMMAND_END)
+                   for text in (part, QUOTED_TARGET.sub(" ", part))))
 
 
 def _builtin_hit(command: str) -> dict | None:

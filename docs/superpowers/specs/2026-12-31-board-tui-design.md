@@ -36,6 +36,15 @@ New package `aiharness/tui/`:
 Data is read from this repository's `state.json` files and `events.jsonl`, every 5 seconds. Not from
 `monitor.summary()`: that scans the transcripts of every project, which is too slow for a screen that refreshes.
 
+The evidence rows take most of a second to read (the review row runs git), so they are read in a thread
+beside the loop that reads the keys (`loop.Reading`): asked for on Enter on a feature, on `e` and on every
+refresh while the page is shown, the one after a decision too. The loop draws the rows it has and never waits;
+until the first rows of a feature are there the page says that the evidence is being read. One reading runs at
+a time, a fault in it is a row, and `q` does not wait for it. The readers write nothing and take no feature
+lock, so a decision made meanwhile is not held up by them. A reading has no time limit: one that never ends
+(a git that hangs) keeps every later reading from starting, and the page keeps the rows it has without saying
+so; the keys still answer and `q` leaves.
+
 ### A refused confirmation leaves a trace
 
 Today a stage the judge does not approve only prints and exits: nothing on disk says that it waits. So
@@ -84,18 +93,45 @@ One decision goes like this:
 The calls are the ones the CLI makes, so signatures, the ledger and the feature lock behave the same. A
 feature whose lock is held reports that and runs nothing. The look at the lock and the decision are two steps
 (`feature.busy`, then the call), so another writer can still take the lock in between, and the decision then
-waits for it as the CLI does: a lock is held for one read, modify and write.
+waits for it as the CLI does: a lock is held for one read, modify and write. `ahk review decide` asks git for the
+state of the tree before it takes the lock; from the screen that one git call runs under the lock the screen holds. A review decision reads the
+state before it, decides and reads the state after it under one lock (`review.decide` takes it again), so
+the line names a choice as recorded only when this decision closed the question. The confirmation of a stage
+does not: `feature.record` asks the judge, which must not wait under the lock, so the state before is read
+outside it, and a stage another command records in that moment is named as recorded by this key.
 
 ## Keeping decisions a person's
 
 - No terminal, no screen (see Command).
 - The hook treats `ahk board` as `human-decision`, which always asks, when an agent runs it through its shell.
+  The module form counts too, however `-m` is written: `python3 -m aiharness`, `-Bm aiharness`, `-maiharness`,
+  `-m aiharness.__main__`, under `python…` or `pypy…`.
 - No flag skips the confirmation.
 
 Known limit: an agent that drives a real terminal can press keys. The same holds for typing the CLI commands
-there today, so the screen makes nothing worse. The hook reads the command as it is written: it sees through options
-and redirections between the program and `board`, not through a command word spelled with quotes inside it
-(`b""oard`) or held in a variable.
+there today, so the screen makes nothing worse. The hook reads the command as it is written, and it is no
+shell parser. It reads it twice, and either reading may ask: once with quotes and whole redirections, once
+line by line as it stands, because quotes are not what they seem after an apostrophe in a comment or a
+here-document.
+
+- It sees through options and redirections between the program and `board`: `2>&1`, `2>| file`, `2>&-board`,
+  a target that is quoted or a `$(...)` (`2>"/tmp/a b"`, `2>$(mktemp)`). Operator and target stand on one line.
+- What a quoted text or such a target holds is read as a command of its own: `sh -c "ahk 2>$(mktemp) board"`,
+  `foo >$(ahk board)`, `echo "$(ahk 2>"a b" board)"`.
+- It asks on the safe side, whatever follows, when the first word after the program is one the shell expands
+  (`ahk $(true) board`, `ahk $X`: it may expand to nothing) or a redirection target it cannot read to its end
+  (a `$(...)` with another `(` inside, a `<(...)`).
+  This also asks where `ahk` is only an argument of another command (`ln -sf "$KIT/bin/ahk" "$BIN_DIR/ahk"`,
+  `grep -rn ahk $DIR`): a rule that asked only where the program begins its command was tried and let real starts
+  of the screen through (`MSG="a b" ahk $X`, `sudo -u root ahk $X`), so it was taken out again.
+- It does not see: a command word or a program name spelled with quotes or a backslash inside it, or as a
+  pattern where a file of that name is (`b""oard`, `bo\ard`, `boar[d]`, `a""hk`); a program held in a variable
+  or named by `eval`, an alias or a script; a target with a blank inside a quoted command line whose quotes
+  are escaped (`sh -c "ahk 2>\"a b\" board"`); an expansion to nothing or a brace joined to the word or to the
+  program (`ahk board$X`, `ahk$X board`, `$@ahk board`, `ahk {,} board`, `ahk b{oard,}`); a quote in a comment
+  followed by a target the line-by-line reading cannot read (`# it's`, then `ahk >$'a b' board` on the next
+  line; `# say "`, then `ahk <<<"a b" board`); escaped backticks inside a target in backticks
+  (``ahk >`echo \`echo f\`` board``).
 
 ## Safe drawing
 
@@ -108,7 +144,13 @@ every other line is cut to the width of the terminal.
 - Reading the data fails: the last data stays, with one line above the keys of every page that says what
   failed; `a reason is required` and `cancelled` stand there first. An unreadable `state.json`
   is one line with its error, as on the monitor page.
-- A decision fails: its error is shown, nothing is retried.
+- A decision fails: its error is shown, nothing is retried. The line says what is on disk after the fault:
+  `not done: <fault>` when neither the stage nor, for a review, verdict and ledger were written (a round counted
+  on the way, with its question, is no decision); `recorded <stage>, but then: <fault>` when the stage was saved
+  before the fault (the events of `feature.record` come after the save); `<choice> recorded for <role> of
+  <id>, but then: <fault>` when the escalation question was closed (only the round's bookkeeping was left);
+  `<choice> may have been recorded for <role> of <id>, but then: <fault>` with `check: ahk review status <id>`
+  when the verdict or the ledger was written and the question is still open.
 - The terminal is resized: the next refresh draws for the new size.
 
 ## Tests

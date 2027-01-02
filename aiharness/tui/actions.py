@@ -7,6 +7,7 @@ from collections import Counter
 from pathlib import Path
 
 from .. import events, feature, review
+from ..judge import ledger
 from ..util import now_iso, read_json
 
 WINDOW = _dt.timedelta(days=7)
@@ -135,10 +136,63 @@ def decide(repo: Path, item: dict, key: str, reason: str) -> str:
     if feature.busy(repo, fid):
         return f"{fid} is being written by another command: nothing was decided. Press the key again in a moment."
     if key == "c":
-        feature.record(repo, fid, item["stage"], confirm=True)  # asks the judge again: its doubts may be others now
-        return _confirmed(repo, fid, item["stage"])
-    review.decide(repo, fid, item["role"], CHOICES[key], reason)
-    return f"{CHOICES[key]} recorded for {item['role']} of {fid}"
+        return _confirm(repo, fid, item["stage"])
+    return _review(repo, fid, item["role"], CHOICES[key], reason)
+
+
+def _recorded(repo: Path, fid: str, stage: str) -> bool:
+    try:
+        return read_json(feature.state_path(repo, fid))["stages"][stage]["status"] == "recorded"
+    except Exception:  # a state that cannot be read says nothing
+        return False
+
+
+def _confirm(repo: Path, fid: str, stage: str) -> str:
+    """Records the stage with the person's yes. A fault of `feature.record` after it saved the stage (its
+    events come after the save) is not "not done": the state says what happened. The state before is read
+    outside the feature's lock, unlike in `_review`: `feature.record` asks the judge, which must not wait
+    under the lock. A stage another command records in that moment is named as recorded here."""
+    before = _recorded(repo, fid, stage)
+    try:
+        feature.record(repo, fid, stage, confirm=True)  # asks the judge again: its doubts may be others now
+    except Exception as exc:
+        if before or not _recorded(repo, fid, stage):
+            raise  # the screen says "not done" with these words
+        return f"recorded {stage}, but then: {exc}"
+    return _confirmed(repo, fid, stage)
+
+
+def _decided(repo: Path, fid: str, role: str) -> tuple | None:
+    """What `review.decide` writes, as it stands now, in the order it writes it: the verdict, the ledger (its
+    size), the escalation questions still open. None when that cannot be read."""
+    try:
+        verdict = feature.feature_dir(repo, fid) / "review" / f"{role}.json"
+        asked = [q.get("id") for q in read_json(feature.state_path(repo, fid)).get("questions") or []
+                 if isinstance(q, dict) and q.get("status") == "open" and feature.escalation(q) == role]
+        log = ledger.path(repo)
+        return verdict.read_bytes() if verdict.is_file() else None, log.stat().st_size if log.exists() else 0, asked
+    except Exception:
+        return None
+
+
+def _review(repo: Path, fid: str, role: str, choice: str, reason: str) -> str:
+    """Accepts the reviewer's findings or sends the work back. After a fault the line says what is on disk:
+    verdict and ledger as before is "not done" (a round counted on the way is no decision); the question closed
+    is the decision recorded (only the round's bookkeeping is left); anything between is a decision that is half written, which the person has to look at. Before,
+    decision and after are read under the feature's lock (`review.decide` takes it again), so that what
+    another terminal decides meanwhile is not taken for this decision."""
+    with feature.locked(repo, fid):
+        before = _decided(repo, fid, role)
+        try:
+            review.decide(repo, fid, role, choice, reason)
+        except Exception as exc:
+            after = _decided(repo, fid, role)
+            if before is not None and after is not None and after[:2] == before[:2]:
+                raise  # the screen says "not done" with these words
+            if before and after and before[2] and not after[2]:
+                return f"{choice} recorded for {role} of {fid}, but then: {exc}"
+            return f"{choice} may have been recorded for {role} of {fid}, but then: {exc}\ncheck: ahk review status {fid}"
+    return f"{choice} recorded for {role} of {fid}"
 
 
 def _confirmed(repo: Path, fid: str, stage: str) -> str:

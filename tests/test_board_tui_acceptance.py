@@ -84,6 +84,83 @@ class BoardTuiAcceptance(unittest.TestCase):
                         "ahk board 2>&1", "true & ahk board", "python3 -I -m aiharness 2>&1 board"):
             self.assertEqual(hooks._builtin_hit(command), {"name": "human-decision", "always": "ask"}, command)
 
+    def test_ac_6_a_redirection_to_more_than_a_bare_word_still_asks(self):  # AC-6
+        for command in ("ahk 2>| /dev/null board", 'ahk 2>"/tmp/a b" board', "ahk 2>$(mktemp) board",
+                        "ahk 2>'/tmp/a b' board", "ahk 2>`mktemp` board", "ahk >|out.txt board",
+                        'ahk 2>"$TMPDIR"/a.log board', "ahk 2>/tmp/a\\ b board", "ahk 2>$(mktemp).log -- board",
+                        'python3 -m aiharness 2>"/tmp/a b" board', 'echo ">"; ahk board; echo ""',
+                        "ahk 2>\\\n/dev/null board", 'sh -c "ahk 2>&1 board"', "bash -c 'ahk 2>/dev/null board'",
+                        'sh -c "ahk 2>| /dev/null board"', "echo it's > f; ahk board; echo it's"):
+            self.assertEqual(hooks._builtin_hit(command), {"name": "human-decision", "always": "ask"}, command)
+
+    def test_ac_6_a_redirection_target_the_hook_cannot_read_asks(self):  # AC-6
+        for command in ("ahk 2>$(mktemp -d $(pwd)) board", 'ahk 2>$(mktemp -t "x") status', "ahk <(echo x) board"):
+            self.assertEqual(hooks._builtin_hit(command), {"name": "human-decision", "always": "ask"}, command)
+        for command in ("ahk status 2>$(mktemp -d $(pwd)) board", "ls 2>$(mktemp -d $(pwd)) board",
+                        'ahk 2>"/tmp/a b" status board', "ahk 2>| board", 'ahk 2>"board" status', "ahk 2>$(board) status",
+                        'ahk status >"/tmp/a b"', "diff <(ls a) <(ls b)"):
+            self.assertIsNone(hooks._builtin_hit(command), command)
+
+    def test_ac_6_a_redirection_hides_neither_the_next_line_nor_a_command_in_its_target(self):  # AC-6
+        for command in ("echo hi # see -->\nahk board", "true >\r\nahk board", "echo a >\nahk board",
+                        "echo x >\t\nahk board", "true # next: a ->\npython3 -m aiharness board", "a >&\nahk board",
+                        "foo >$(ahk board)", "foo >$(a;ahk board)", "foo >`a;ahk board`", 'foo 2>"$(ahk board)"',
+                        "foo >`ahk board`", "echo ok >$(ahk board 2>&1; echo /dev/null)", "echo ok 2>`ahk board >&2`",
+                        "foo >$(ahk 2>&1 board)", "foo >`ahk 2>$(mktemp) board`", "foo >/tmp/$(ahk board).log",
+                        "ahk 2>$(ahk board) status",
+                        # quotes that are not what they seem: the line is read as it stands too
+                        "# it's\necho '>' ; ahk board 1>'a b'", "# it's >&\"$(\nsh -c \"ahk -v -> x board\"",
+                        "cat <<EOF\nit's >\"x\nEOF\nsh -c \"ahk -> b board\"", "ls > 'a\nahk board'",
+                        # a command line in quotes, with a target of more than a bare word
+                        'sh -c "ahk 1>$(mktemp).log board"', "bash -c 'ahk 2>\"/tmp/a b\" board'",
+                        'foo 2>"$(ahk >&2$(mktemp) board)"', 'foo 2>"$(env ahk 2>| "$(mktemp)" board)"',
+                        # a comment does not go on in the next line, whatever it ends in
+                        "# see --> 2>|`mktemp`\\\nahk board", "true # it's\\\npython3 -m aiharness\tboard\t>\t\r\n\\\nenv",
+                        # and the command after it may go on over lines of its own
+                        "true #\\\nahk \\\nboard", "echo hi # done\\\nahk 2>&1 \\\nboard", "true;# x\\\nahk\\\n board"):
+            self.assertEqual(hooks._builtin_hit(command), {"name": "human-decision", "always": "ask"}, command)
+        for command in ("ahk status >\nls board", "ahk status 2>$(mktemp) board", "ls >$(ahk status) board",
+                        "ahk >$(mktemp)\nboard"):
+            self.assertIsNone(hooks._builtin_hit(command), command)
+
+    def test_ac_6_quotes_inside_a_quoted_substitution_are_its_own(self):  # AC-6
+        for command in ('foo 2>"$(ahk 2>"a b" X)"', 'echo "$(ahk 2>"a b" X)"', 'foo 2>"$(ahk 2>" 1>$(true) " X)"',
+                        'foo 2>"$(python3 -m aiharness >&\t"$(mktemp)" `true` X)"', 'x="$(echo "a" | ahk 2>"a b" X)"',
+                        # only the text inside the quotes, read again as a command, shows these
+                        """echo a >"$(ahk 2>'a b' X)\"""", """cat <"$(ahk 2>'a b' X)\"""", 'foo >"$(ahk 2>"a b" X)"',
+                        # a quote left open in a substitution before: the target is read by its own quotes too
+                        "`x '`; ahk 2>'a b' X", "`x '`; foo >`a;ahk 2>>'a b' X 2>&1`", "`x \"`; ahk 2>\"a b\" -- X"):
+            command = command.replace("X", "board")
+            self.assertEqual(hooks._builtin_hit(command), {"name": "human-decision", "always": "ask"}, command)
+        for command in ('echo "$(ahk status "a b" X)"', 'foo 2>"$(ahk status 2>"a b" X)"', "`x '`; ahk status 2>'a b' X",
+                        'ahk status "$(echo "X")"'):
+            self.assertIsNone(hooks._builtin_hit(command.replace("X", "board")), command)
+
+    def test_ac_6_a_closed_descriptor_ends_before_the_word_joined_to_it(self):  # AC-6
+        for command in ("ahk 2>&-board", "ahk >&-board", "ahk <&-board x", "python3 -m aiharness 2>&-board",
+                        'sh -c "ahk 2>&-board"', "ahk 2>&- board"):  # bash reads `2>&-` and then the word
+            self.assertEqual(hooks._builtin_hit(command), {"name": "human-decision", "always": "ask"}, command)
+        for command in ("ahk status 2>&-board", "ahk 2>&-status board", "ls 2>&-board"):
+            self.assertIsNone(hooks._builtin_hit(command), command)
+
+    def test_ac_6_a_word_the_shell_expands_right_after_the_program_asks(self):  # AC-6
+        for command in ("ahk $(true) board", "ahk `true` board", "ahk $EMPTY board", 'ahk "$@"', "ahk ${X:-} board",
+                        "ahk 2>&-$(true) board", "ahk 2>&- `true` board", "python3 -m aiharness -v $(true) board",
+                        "{ python3 -m aiharness 2>&-$(true) board; }", "foo >`env ahk 2>&-$(true) board`"):
+            self.assertEqual(hooks._builtin_hit(command), {"name": "human-decision", "always": "ask"}, command)
+        for command in ("git commit -m 'run `ahk` first'", "ahk status $(true) board", "echo $(ahk status) board",
+                        "x=`ahk status`", "ahk status \"$feature\"", "ls $HOME board"):
+            self.assertIsNone(hooks._builtin_hit(command), command)
+
+    def test_ac_6_the_module_is_seen_in_every_plain_spelling(self):  # AC-6
+        for command in ("python3 -Bm aiharness board", "python3 -maiharness board", "python3 -m aiharness.__main__ board",
+                        "pypy3 -m aiharness board", "/usr/bin/python3.12 -Im aiharness -- board",
+                        "python3 -B -maiharness.__main__ 2>&1 board", "python3 -W ignore -m aiharness board"):
+            self.assertEqual(hooks._builtin_hit(command), {"name": "human-decision", "always": "ask"}, command)
+        for command in ("python3 -m aiharness.cli board", "python3 -m aiharness status board", "grep -Bm aiharness board",
+                        "python3 -maiharness.cli board", "python3 -m aiharnessx board", "python3 -c aiharness board"):
+            self.assertIsNone(hooks._builtin_hit(command), command)
+
     def test_ac_6_an_argument_named_as_the_module_is_not_the_program(self):  # AC-6
         for command in ("rg aiharness -- board", "ls aiharness board", "cd aiharness && ls board",
                         "ahk status 2>&1 board", "ahk > board", "ahk 2>board status", "grep -m aiharness board"):
@@ -223,6 +300,13 @@ class Waiting(BoardCase):
         self.feature("f1", "review", questions=(ESCALATED,))
         self.assertEqual(self.kinds(decide=False), [("f1", "review", "")])
 
+    def test_ac_3_an_event_seven_days_old_to_the_second_is_counted(self):  # AC-3
+        stamped = [("2026-12-24T10:00:00+00:00", "on the bound"), ("2026-12-24T09:59:59+00:00", "a second older")]
+        self.write(".harness/events.jsonl", "".join(
+            json.dumps({"at": at, "type": "feature_done", "feature": name}) + "\n" for at, name in stamped))
+        with mock.patch.object(actions, "now_iso", return_value="2026-12-31T10:00:00+00:00"):
+            self.assertEqual(actions.snapshot(self.repo)["events"].get("feature_done", 0), 1)
+
     def test_ac_3_the_snapshot_counts_seven_days_and_survives_a_broken_state(self):  # AC-3
         self.feature("f1", "review", recorded=("story", "implementation"))
         self.write(".harness/features/bad/state.json", "{not json")
@@ -234,6 +318,7 @@ class Waiting(BoardCase):
         rows = {r["id"]: r for r in snap["features"]}
         self.assertEqual((rows["f1"]["stage"], rows["f1"]["done"], rows["f1"]["total"]), ("review", 2, 5))
         self.assertIn("unreadable state.json", rows["bad"]["error"])
+        self.assertEqual((rows["bad"]["done"], rows["bad"]["total"]), (0, 0))  # no stage is counted as done
 
 
     def test_ac_2_the_feature_list_moves_in_the_order_it_is_drawn(self):  # AC-2
@@ -339,26 +424,93 @@ class Malformed(BoardCase):
         fine = loop.render({**loop.START, "screen": "n"}, {**snap, "error": None}, items, [], [], self.NOW, 80, 24)
         self.assertEqual(fine[-2:], ["", views.BAR])
 
+    def rows_of(self, reading: "loop.Reading", fid: str = "f1") -> list:
+        """What the loop draws once nothing is being read any more: the loop asks on every turn and never waits."""
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            reading.rows(self.repo, fid)  # starts what was asked for, as a turn of the loop does
+            if not reading.busy() and reading._wanted is None:  # the last reading ended and none is to start:
+                return reading.rows(self.repo, fid)  # its rows, not those from before it ended
+            time.sleep(0.01)
+        self.fail("the reading did not end")
+
     def test_ac_4_the_evidence_is_read_again_while_its_page_is_shown(self):  # AC-4
-        old, new = [("verify", False, "no verification run")], [("verify", True, "latest verification: pass")]
+        new = [("verify", True, "latest verification: pass")]
         shown = {**loop.START, "screen": "e", "feature": "f1"}
         with mock.patch.object(actions, "evidence", return_value=new) as read:
-            self.assertEqual(loop._proof(self.repo, shown, old), new)  # the key e, Enter on a feature, the refresh
+            reading = loop.Reading()
+            loop._ask(reading, self.repo, shown)  # the key e, Enter on a feature, the refresh
+            self.assertEqual(self.rows_of(reading), new)
             read.assert_called_once_with(self.repo, "f1")
             read.reset_mock()
             for state in (loop.START, {**loop.START, "screen": "n", "feature": "f1"}, {**loop.START, "screen": "e"}):
-                self.assertEqual(loop._proof(self.repo, state, old), old)  # no page that shows it: nothing is read
+                loop._ask(reading, self.repo, state)  # no page that shows it: nothing is read
+                self.assertEqual(self.rows_of(reading), new)
             read.assert_not_called()
         opened, call = loop.step({**loop.START, "screen": "f"}, "\n", [], SNAP["features"], 0)
         again, _ = loop.step({**opened, "screen": "n"}, "e", [], SNAP["features"], 0)
-        for state in (opened, again):  # both ways onto the page are a state `_proof` reads for
+        for state in (opened, again):  # both ways onto the page are a state `_ask` reads for
             self.assertEqual((state["screen"], state["feature"]), ("e", "f1"))
+
+    def test_ac_4_a_slow_reading_of_the_evidence_does_not_hold_the_keys(self):  # AC-4
+        old, new = [("verify", False, "no verification run")], [("verify", True, "latest verification: pass")]
+        began, go, calls = threading.Event(), threading.Event(), []
+
+        def slow(repo, fid):
+            calls.append(fid)
+            began.set()
+            go.wait(60)
+            return new if len(calls) > 1 else old
+
+        with mock.patch.object(actions, "evidence", side_effect=slow):
+            reading = loop.Reading()
+            reading.ask(self.repo, "f1")
+            self.assertEqual(reading.rows(self.repo, "f1"), [])  # nothing read yet: the page says so
+            self.assertTrue(began.wait(60), "the reading did not start")
+            self.assertTrue(reading.busy())  # the loop has its answer while the reading still waits on `go`
+            reading.ask(self.repo, "f1")  # the next refresh, and a decision, while the first reading runs
+            reading.ask(self.repo, "f1")
+            self.assertEqual(reading.rows(self.repo, "f1"), [])
+            self.assertEqual(calls, ["f1"])  # no second reading beside the first
+            go.set()
+            self.assertEqual(self.rows_of(reading), new)  # what was asked meanwhile is read after it, once
+            self.assertEqual(calls, ["f1", "f1"])
+            self.assertEqual(self.rows_of(reading), new)
+            self.assertEqual(calls, ["f1", "f1"])  # nothing asked, nothing read
+            self.assertTrue(reading._thread.daemon)  # q leaves at once, a reading does not hold the process
+        self.assertEqual(views.evidence("f1", [], 80)[2:], ["  The evidence is being read."])
+
+    def test_ac_4_the_rows_of_one_feature_are_not_shown_for_another(self):  # AC-4
+        with mock.patch.object(actions, "evidence", side_effect=lambda repo, fid: [("verify", True, fid)]):
+            reading = loop.Reading()
+            reading.ask(self.repo, "f1")
+            self.assertEqual(self.rows_of(reading), [("verify", True, "f1")])
+            self.assertEqual(reading.rows(self.repo, "f2"), [])
+            self.assertEqual(reading.rows(self.repo / "other", "f1"), [])
+
+    def test_ac_4_a_fault_of_the_reading_is_a_row_not_a_crash(self):  # AC-4
+        with mock.patch.object(actions, "evidence", side_effect=RuntimeError("git is gone")):
+            reading = loop.Reading()
+            reading.ask(self.repo, "f1")
+            self.assertEqual(self.rows_of(reading), [("evidence", False, "cannot be read: git is gone")])
 
     def test_ac_5_the_loop_reads_another_project_without_keys(self):  # AC-5
         self.feature("f1", "review", questions=(ESCALATED,))
         home = self.tmp / "home-repo"
         self.assertEqual([i["keys"] for i in loop._read(self.repo, home, loop.EMPTY, [])[1]], [""])
         self.assertEqual([i["keys"] for i in loop._read(self.repo, self.repo, loop.EMPTY, [])[1]], ["ar"])
+
+    def test_ac_5_the_project_picked_in_the_list_is_the_one_read_next(self):  # AC-5
+        first, second = self.tmp / "first", self.tmp / "second"
+        screen = mock.MagicMock()
+        screen.getmaxyx.return_value = (24, 80)
+        screen.getch.side_effect = [ord("p"), curses.KEY_DOWN, ord("\n"), ord("q")]  # the second row, then leave
+        with mock.patch.object(locale, "nl_langinfo", return_value="US-ASCII"), \
+                mock.patch("aiharness.projects.known", return_value=[first, second]), \
+                mock.patch.object(loop, "_read", return_value=(loop.EMPTY, [])) as read:
+            self.assertEqual(loop._run(screen, curses, self.repo), 0)
+        self.assertEqual([(c.args[0], c.args[1]) for c in read.call_args_list],
+                         [(self.repo, self.repo), (second, self.repo)])
 
     def test_ac_5_the_loop_decides_only_where_the_screen_was_opened(self):  # AC-5
         call = ("decide", REVIEW, "r", "fix it")
@@ -442,10 +594,10 @@ class Decisions(BoardCase):
 
     def test_ac_4_a_feature_another_command_writes_is_not_decided(self):  # AC-4
         self.feature("f1", "review", questions=(ESCALATED,))
-        self.assertFalse(feature.busy(self.repo, "f1"))
-        self.assertFalse(feature.busy(self.repo, "no-such-feature"))
+        self.assertIs(feature.busy(self.repo, "f1"), False)
+        self.assertIs(feature.busy(self.repo, "no-such-feature"), False)  # an answer, not nothing
         with feature.locked(self.repo, "f1"):
-            self.assertFalse(feature.busy(self.repo, "f1"))  # this thread holds it: it may write
+            self.assertIs(feature.busy(self.repo, "f1"), False)  # this thread holds it: it may write
             other = []
             thread = threading.Thread(target=lambda: other.append(feature.busy(self.repo, "f1")))
             thread.start()
@@ -478,6 +630,120 @@ class Decisions(BoardCase):
             self.assertEqual(said, "recorded story. What was confirmed and what is next could not be read: bad json")
         with mock.patch.object(feature, "record", side_effect=feature.FeatureError("the judge is away")):
             self.assertEqual(loop._decide(self.repo, self.repo, ("decide", CONFIRM, "c", "")), "not done: the judge is away")
+
+    def test_ac_4_a_fault_after_the_stage_was_saved_says_recorded(self):  # AC-4
+        call = ("decide", CONFIRM, "c", "")
+
+        def saves_then_fails(repo, fid, stage, confirm=False):  # as feature.record: the state, then the event
+            self.feature(fid, "implementation", recorded=(stage,))
+            raise OSError("events.jsonl: disk full")
+
+        self.feature("f1", "story")
+        with mock.patch.object(feature, "record", side_effect=saves_then_fails):
+            self.assertEqual(loop._decide(self.repo, self.repo, call), "recorded story, but then: events.jsonl: disk full")
+        self.feature("f1", "story")
+        with mock.patch.object(feature, "record", side_effect=OSError("state.json: disk full")):  # before the save
+            self.assertEqual(loop._decide(self.repo, self.repo, call), "not done: state.json: disk full")
+        self.feature("f1", "implementation", recorded=("story",))  # recorded before the key, not by it
+        with mock.patch.object(feature, "record", side_effect=feature.FeatureError("cannot record story")):
+            self.assertEqual(loop._decide(self.repo, self.repo, call), "not done: cannot record story")
+
+    def escalated(self) -> None:
+        self.write(".harness/harness.toml", "")
+        self.feature("f1", "review", recorded=("story", "implementation"), questions=(ESCALATED,))
+        self.write(".harness/features/f1/review/code-reviewer.json", json.dumps({"verdict": "changes_requested"}))
+
+    def on_disk(self) -> tuple[str, list[str], int]:
+        """What `review.decide` writes: the verdict, the open questions, the lines of the ledger."""
+        verdict = json.loads((self.repo / ".harness/features/f1/review/code-reviewer.json").read_text())["verdict"]
+        waits = [q["id"] for q in feature.load(self.repo, "f1")["questions"] if q["status"] == "open"]
+        ledger = self.repo / ".harness" / "ledger.jsonl"
+        return verdict, waits, len(ledger.read_text().splitlines()) if ledger.exists() else 0
+
+    def test_ac_4_a_fault_after_the_review_was_decided_says_recorded(self):  # AC-4
+        for key, choice, verdict in (("a", "accept", "approve"), ("r", "rework", "changes_requested")):
+            self.escalated()
+            before = self.on_disk()[2]
+            # the first sync counts the verdict, the second is the last thing it does
+            with mock.patch.object(review, "_sync", side_effect=[None, OSError("git is gone")]):
+                said = loop._decide(self.repo, self.repo, ("decide", REVIEW, key, "why"))
+            self.assertEqual(said, f"{choice} recorded for code-reviewer of f1, but then: git is gone")
+            self.assertEqual(self.on_disk(), (verdict, [], before + 1))
+
+    def test_ac_4_a_fault_in_the_middle_of_a_review_decision_says_to_check(self):  # AC-4
+        check = "may have been recorded for code-reviewer of f1, but then: disk full\ncheck: ahk review status f1"
+        for key, choice, verdict in (("a", "accept", "approve"), ("r", "rework", "changes_requested")):
+            self.escalated()
+            before = self.on_disk()[2]
+            with mock.patch.object(feature, "resolve", side_effect=OSError("disk full")):  # verdict and ledger are written
+                said = loop._decide(self.repo, self.repo, ("decide", REVIEW, key, "why"))
+            self.assertEqual(said, f"{choice} {check}")
+            self.assertEqual(self.on_disk(), (verdict, ["Q1"], before + 1))
+        self.escalated()
+        with mock.patch.object(review.ledger, "record", side_effect=OSError("disk full")):  # the verdict is written
+            said = loop._decide(self.repo, self.repo, ("decide", REVIEW, "a", "why"))
+        self.assertEqual((said, self.on_disk()[:2]), (f"accept {check}", ("approve", ["Q1"])))
+
+    def test_ac_4_a_review_decision_whose_outcome_cannot_be_read_says_to_check(self):  # AC-4
+        self.escalated()
+        unread = [actions._decided(self.repo, "f1", "code-reviewer"), None]  # readable before, not after
+        with mock.patch.object(actions, "_decided", side_effect=unread), \
+                mock.patch.object(review.ledger, "record", side_effect=OSError("disk full")):
+            said = loop._decide(self.repo, self.repo, ("decide", REVIEW, "r", "why"))
+        self.assertEqual(said, "rework may have been recorded for code-reviewer of f1, but then: disk full\n"
+                               "check: ahk review status f1")
+
+    def test_ac_4_a_decision_another_terminal_made_first_is_not_named_as_this_one(self):  # AC-4
+        self.escalated()
+        real, other = feature.locked, [("accept", "decided in the other terminal")]
+
+        def other_first(repo, fid):  # the lock goes to the other terminal, which closes the question, then to us
+            if other:
+                review.decide(repo, fid, "code-reviewer", *other.pop())
+            return real(repo, fid)
+
+        before = self.on_disk()[2]
+        with mock.patch.object(feature, "locked", side_effect=other_first):
+            said = loop._decide(self.repo, self.repo, ("decide", REVIEW, "r", "why"))
+        self.assertEqual(said, "not done: nothing to decide: code-reviewer says 'approve'")  # no rework was recorded
+        self.assertEqual(self.on_disk(), ("approve", [], before + 1))
+
+    def test_ac_4_a_review_decision_that_wrote_nothing_says_not_done(self):  # AC-4
+        self.escalated()
+        before = self.on_disk()
+        with mock.patch.object(review.ledger, "record", side_effect=OSError("disk full")):  # rework writes it first
+            said = loop._decide(self.repo, self.repo, ("decide", REVIEW, "r", "why"))
+        self.assertEqual((said, self.on_disk()), ("not done: disk full", before))
+        self.write(".harness/features/f1/review/code-reviewer.json", json.dumps({"verdict": "blocked"}))
+        said = loop._decide(self.repo, self.repo, ("decide", REVIEW, "r", "why"))
+        self.assertEqual(said, "not done: nothing to send back: code-reviewer says 'blocked'")
+        self.assertEqual(loop._decide(self.repo, self.repo, ("decide", REVIEW, "a", "why")),
+                         "not done: nothing to send back: code-reviewer says 'blocked'")
+        (self.repo / ".harness/features/f1/review/code-reviewer.json").unlink()
+        self.assertTrue(loop._decide(self.repo, self.repo, ("decide", REVIEW, "a", "why")).startswith("not done: no verdict"))
+
+    def test_ac_4_a_review_decision_that_could_not_count_the_verdict_says_not_done(self):  # AC-4
+        for name in ("_sync", "worktree_digest"):  # the first thing `review.decide` does, and what that needs
+            self.escalated()
+            before = self.on_disk()
+            with mock.patch.object(review, name, side_effect=OSError("git is gone")):
+                said = loop._decide(self.repo, self.repo, ("decide", REVIEW, "a", "why"))
+            self.assertEqual((said, self.on_disk()), ("not done: git is gone", before))
+
+    def test_ac_4_a_round_counted_on_the_way_to_a_decision_that_failed_is_not_a_decision(self):  # AC-4
+        self.write(".harness/harness.toml", "")
+        self.feature("f1", "review", recorded=("story", "implementation"))  # the item is old: its question is closed
+        for line in (3, 4):  # the second round is written and not yet counted
+            self.write(".harness/features/f1/review/code-reviewer.json", json.dumps(
+                {"verdict": "changes_requested", "findings": [{"severity": "major", "file": "a.py", "line": line}]}))
+            if line == 3:
+                review.sync(self.repo, "f1")
+        before = self.on_disk()
+        with mock.patch.object(review.ledger, "record", side_effect=OSError("disk full")):
+            said = loop._decide(self.repo, self.repo, ("decide", REVIEW, "r", "why"))
+        self.assertEqual(said, "not done: disk full")
+        verdict, waits, lines = self.on_disk()
+        self.assertEqual((verdict, len(waits), lines), ("changes_requested", 1, before[2]))  # only the round's question
 
     def test_ac_4_accept_wants_the_feature_id_the_others_a_y(self):  # AC-4
         self.assertEqual(actions.confirm_word(REVIEW, "a"), "f1")
@@ -703,6 +969,25 @@ class Command(BoardCase):
         for part in ("needs a terminal", "ahk status", "ahk review decide"):
             self.assertIn(part, said)
 
+    def test_ac_1_one_end_that_is_no_terminal_is_enough_to_leave_with_2(self):  # AC-1
+        for stdin, stdout in ((True, False), (False, True)):
+            with mock.patch.object(sys.stdin, "isatty", return_value=stdin), redirect_stdout(io.StringIO()) as said, \
+                    mock.patch.object(said, "isatty", return_value=stdout), \
+                    mock.patch.object(curses, "wrapper") as opened:  # `said` is sys.stdout here: its answer counts
+                self.assertEqual(loop.main(self.repo), 2)
+            opened.assert_not_called()
+            self.assertIn("needs a terminal", said.getvalue())
+
+    def test_ac_4_keys_are_read_as_bytes_where_the_terminal_does_not_speak_utf_8(self):  # AC-4
+        self.write(".harness/harness.toml", "")
+        screen = mock.MagicMock()  # it has get_wch, as every curses window has
+        screen.getmaxyx.return_value = (24, 80)
+        screen.getch.side_effect = [ord("q")]  # one key: a loop that does not end on it fails, it does not spin
+        screen.get_wch.side_effect = AssertionError("a wide character was asked for in an ASCII terminal")
+        with mock.patch.object(locale, "nl_langinfo", return_value="US-ASCII"):
+            self.assertEqual(loop._run(screen, curses, self.repo), 0)
+        screen.getch.assert_called_once_with()
+
     def test_ac_2_the_page_shows_the_question_being_asked(self):  # AC-2
         state = {**loop.START, "screen": "n", "mode": "confirm", "key": "a", "reason": "about another change",
                  "item": ITEM}
@@ -735,8 +1020,8 @@ class Command(BoardCase):
         self.assertEqual(code, 0)
 
     def test_ac_7_every_screen_draws_in_the_smallest_terminal(self):  # AC-7
-        keys = [b"n", b"\n", b"\x1b", b"f", b"\x1bOB", b"\n", b"?", b"p", b"h", b"q"]
-        seen, code = self.in_a_terminal(80, 24, keys)
+        keys = [b"n", b"\n", b"\x1b", b"f", b"\x1bOB", b"\n"]  # the evidence is read beside the keys: its rows
+        seen, code = self.in_a_terminal(80, 24, keys, b"AC tests", [b"?", b"p", b"h", b"q"])  # come with no key pressed
         for part in (b"overview", b"What needs you", b"Features by stage", b"evidence", b"Keys", b"Projects"):
             self.assertIn(part, seen)
         for title in (" · overview", "Last 7 days", "f1 · evidence", "AC tests", "Projects (to look, not to decide)"):
@@ -744,9 +1029,10 @@ class Command(BoardCase):
         self.assertNotIn(b"needs 80x24", seen)
         self.assertEqual(code, 0)
 
-    def in_a_terminal(self, columns: int, rows: int, keys: list[bytes]) -> tuple[bytes, int | None]:
+    def in_a_terminal(self, columns: int, rows: int, keys: list[bytes], shown: bytes = b"",
+                      later: tuple | list = ()) -> tuple[bytes, int | None]:
         """What `ahk board` wrote to a pseudo-terminal of that size, and its exit code: `keys` go in once the
-        overview stands."""
+        overview stands, `later` once it wrote `shown` after them."""
         self.write(".harness/harness.toml", "")
         self.feature("f1", "review", recorded=("story", "implementation"))
         master, slave = pty.openpty()
@@ -759,6 +1045,9 @@ class Command(BoardCase):
             seen = self.read_until(master, lambda seen: b"overview" in seen)
             if b"overview" in seen:
                 os.write(master, b"".join(keys))
+            if later:
+                seen += self.read_until(master, lambda new: shown in new)
+                os.write(master, b"".join(later))
             seen += self.read_until(master, lambda new: proc.poll() is not None)
             seen += self.read_until(master, lambda new: False, seconds=0.5)  # what it wrote last, still in the terminal
             return seen, proc.poll()
