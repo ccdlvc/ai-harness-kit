@@ -1050,7 +1050,10 @@ class Command(BoardCase):
                 os.write(master, b"".join(later))
             seen += self.read_until(master, lambda new: proc.poll() is not None)
             seen += self.read_until(master, lambda new: False, seconds=0.5)  # what it wrote last, still in the terminal
-            return seen, proc.poll()
+            try:  # Linux says the terminal is closed a moment before the command has left: its code is waited for
+                return seen, proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                return seen, None
         finally:
             proc.kill()
             proc.wait()
